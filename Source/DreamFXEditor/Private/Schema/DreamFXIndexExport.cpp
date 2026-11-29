@@ -463,20 +463,32 @@ namespace UE::DreamFX::Editor
 				return true;
 			}
 
-			// The quarantine first, and whatever was in flight with it: both mean "this module ended a run".
+			// The quarantine first, and whatever was in flight with it: both mean "this module ended a run". A file that
+			// cannot be read now (held open, no permission) stays where it is, so the next import reads it again: deleting
+			// it would forget a module that ends the process.
 			TArray<FString> Quarantined;
 			FString Text;
-			if (bQuarantine && FFileHelper::LoadFileToString(Text, *QuarantineFile))
+			const bool bQuarantineRead = bQuarantine && FFileHelper::LoadFileToString(Text, *QuarantineFile);
+			if (bQuarantineRead)
 			{
 				Text.ParseIntoArrayLines(Quarantined);
 			}
-			if (bJournal && FFileHelper::LoadFileToString(Text, *JournalFile))
+			const bool bJournalRead = bJournal && FFileHelper::LoadFileToString(Text, *JournalFile);
+			if (bJournalRead)
 			{
 				Text.TrimStartAndEndInline();
 				if (!Text.IsEmpty())
 				{
 					Quarantined.Add(Text);
 				}
+			}
+			if (bQuarantine && !bQuarantineRead)
+			{
+				UE_LOG(LogDreamFX, Warning, TEXT("DreamFX: could not read '%s'; it is left where it is and imported next time."), *QuarantineFile);
+			}
+			if (bJournal && !bJournalRead)
+			{
+				UE_LOG(LogDreamFX, Warning, TEXT("DreamFX: could not read '%s'; it is left where it is and imported next time."), *JournalFile);
 			}
 
 			if (!Database.Begin())
@@ -537,8 +549,14 @@ namespace UE::DreamFX::Editor
 				}
 			}
 
-			Files.Delete(*JournalFile);
-			Files.Delete(*QuarantineFile);
+			if (bJournalRead)
+			{
+				Files.Delete(*JournalFile);
+			}
+			if (bQuarantineRead)
+			{
+				Files.Delete(*QuarantineFile);
+			}
 			if (bIndexConsumed)
 			{
 				Files.Delete(*IndexFile);
