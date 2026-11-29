@@ -257,7 +257,7 @@ bool FDreamFXVerifyExistingAssetRegressionTest::RunTest(const FString& Parameter
 	if (TestTrue(TEXT("verification preserves provenance"), FProvenance::Read(Built.System, StampAfter)))
 	{
 		TestEqual(TEXT("provenance source path unchanged"), StampAfter.SourceRelativePath, StampBefore.SourceRelativePath);
-		TestEqual(TEXT("provenance full path unchanged"), StampAfter.SourceFullPath, StampBefore.SourceFullPath);
+		TestEqual(TEXT("provenance source root unchanged"), StampAfter.SourceRoot, StampBefore.SourceRoot);
 		TestEqual(TEXT("provenance source hash unchanged"), StampAfter.SourceHash, StampBefore.SourceHash);
 		TestEqual(TEXT("provenance generator version unchanged"), StampAfter.GeneratorVersion, StampBefore.GeneratorVersion);
 		TestTrue(TEXT("provenance dependencies unchanged"), StampAfter.ModuleDependencies == StampBefore.ModuleDependencies);

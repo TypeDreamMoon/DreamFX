@@ -140,11 +140,12 @@ dependency graph and the newly discovered sources; a watched directory that was 
 subscribed again. External sources trigger their in-root dependents; they do not acquire standalone
 build targets merely by being watched.
 
-A source's location is its source root plus its path inside that root. Moving or renaming a source
-without changing its contents makes an ordinary build regenerate the asset and update its
-provenance. The same tree checked out at another absolute path — a teammate's machine, CI, the test
-host — is the same location, so it is not rebuilt; commands that open or rebuild from the stamp
-resolve the recorded absolute path first and the root-relative path second. Verify remains
+A source's location is its source root plus its path inside that root, and that is all the stamp
+records ([where the source is recorded](../generation/provenance.md#where-the-source-is-recorded)).
+Moving or renaming a source without changing its contents makes an ordinary build regenerate the
+asset and update its provenance. The same tree checked out at another absolute path — a teammate's
+machine, CI, the test host — is the same location, so it is not rebuilt; commands that open or
+rebuild from the stamp look the root up on this machine and join the path to it. Verify remains
 read-only.
 
 | Toast | Condition |

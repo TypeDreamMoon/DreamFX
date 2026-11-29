@@ -13,6 +13,7 @@ namespace UE::DreamFX::Editor
 	namespace
 	{
 		const TCHAR* const KeySourcePath     = TEXT("DreamFX.SourcePath");
+		/** Read, never written: older stamps kept the building machine's absolute path here. */
 		const TCHAR* const KeySourceFullPath = TEXT("DreamFX.SourceFullPath");
 		const TCHAR* const KeySourceRoot     = TEXT("DreamFX.SourceRoot");
 		const TCHAR* const KeySourceHash     = TEXT("DreamFX.SourceHash");
@@ -72,7 +73,9 @@ namespace UE::DreamFX::Editor
 		}
 
 		MetaData->SetValue(Asset, KeySourcePath, *Stamp.SourceRelativePath);
-		MetaData->SetValue(Asset, KeySourceFullPath, *Stamp.SourceFullPath);
+		// Whatever the stamp says: an absolute path is exactly what a committed asset must not carry,
+		// and this is where one written by an older DreamFX leaves it.
+		MetaData->RemoveValue(Asset, KeySourceFullPath);
 		MetaData->SetValue(Asset, KeySourceRoot, *Stamp.SourceRoot);
 		MetaData->SetValue(Asset, KeySourceHash, *Stamp.SourceHash);
 		MetaData->SetValue(Asset, KeyGenerator, *Stamp.GeneratorVersion);
@@ -108,7 +111,7 @@ namespace UE::DreamFX::Editor
 		}
 
 		OutStamp.SourceRelativePath = MetaData->GetValue(Asset, KeySourcePath);
-		OutStamp.SourceFullPath = MetaData->GetValue(Asset, KeySourceFullPath);
+		OutStamp.LegacySourceFullPath = MetaData->GetValue(Asset, KeySourceFullPath);
 		OutStamp.SourceRoot = MetaData->GetValue(Asset, KeySourceRoot);
 		OutStamp.SourceHash = MetaData->GetValue(Asset, KeySourceHash);
 		OutStamp.GeneratorVersion = MetaData->GetValue(Asset, KeyGenerator);
@@ -184,23 +187,52 @@ namespace UE::DreamFX::Editor
 		{
 			return Root.RootToken.IsEmpty() ? FString(TEXT("Game")) : Root.RootToken;
 		}
+
+		/** The project directory, absolute, with the trailing slash a prefix test needs. */
+		FString ProjectDirectory()
+		{
+			FString Directory = NormalizeFullPath(FPaths::ProjectDir());
+			if (!Directory.EndsWith(TEXT("/")))
+			{
+				Directory += TEXT("/");
+			}
+			return Directory;
+		}
 	}
 
 	void FProvenance::SetSourceLocation(FProvenanceStamp& Stamp, const FString& SourceFilePath)
 	{
-		Stamp.SourceFullPath = SourceFilePath;
+		Stamp.LegacySourceFullPath.Reset();
+		Stamp.SourceRoot.Reset();
+		Stamp.SourceRelativePath.Reset();
+		if (SourceFilePath.IsEmpty())
+		{
+			return;
+		}
+
+		const FString FullPath = NormalizeFullPath(SourceFilePath);
 		FSourceRoot OwningRoot;
-		if (!SourceFilePath.IsEmpty() && FDreamFXPaths::FindOwningRoot(SourceFilePath, OwningRoot))
+		if (FDreamFXPaths::FindOwningRoot(FullPath, OwningRoot))
 		{
 			Stamp.SourceRoot = RootName(OwningRoot);
-			Stamp.SourceRelativePath = NormalizeFullPath(SourceFilePath);
+			Stamp.SourceRelativePath = FullPath;
 			FPaths::MakePathRelativeTo(Stamp.SourceRelativePath, *(OwningRoot.Directory / TEXT("")));
+			return;
 		}
-		else
+
+		// Outside every DFX root: a test fixture under Saved/, a scratch file next to the project. The
+		// project directory is still a root every checkout has.
+		const FString ProjectDir = ProjectDirectory();
+		if (FullPath.StartsWith(ProjectDir, ESearchCase::IgnoreCase))
 		{
-			Stamp.SourceRoot.Reset();
-			Stamp.SourceRelativePath = FPaths::GetCleanFilename(SourceFilePath);
+			Stamp.SourceRoot = ProjectRootName;
+			Stamp.SourceRelativePath = FullPath.RightChop(ProjectDir.Len());
+			return;
 		}
+
+		// Outside the project as well, nothing about the location is portable, and a path relative to
+		// the project would still spell out the directories above it. Only the name is kept.
+		Stamp.SourceRelativePath = FPaths::GetCleanFilename(FullPath);
 	}
 
 	bool FProvenance::IsSourceLocationCurrent(const UObject* Asset, const FString& SourceFilePath)
@@ -210,44 +242,71 @@ namespace UE::DreamFX::Editor
 		{
 			return false;
 		}
+		// Written by an older DreamFX: the stamp names the machine that built it. Not current, so the
+		// next build rewrites it, and the absolute path leaves the asset without anyone touching it.
+		if (!Stamp.LegacySourceFullPath.IsEmpty())
+		{
+			return false;
+		}
 		FProvenanceStamp Current;
 		SetSourceLocation(Current, SourceFilePath);
-		if (!Current.SourceRoot.IsEmpty())
-		{
-			// Portable identity: the same root and the same path inside it, wherever the checkout is.
-			return Stamp.SourceRoot.Equals(Current.SourceRoot, ESearchCase::IgnoreCase)
-				&& !Stamp.SourceRelativePath.IsEmpty()
-				&& FPaths::IsSamePath(Stamp.SourceRelativePath, Current.SourceRelativePath);
-		}
-		// Outside every root there is nothing portable to compare.
-		return !Stamp.SourceFullPath.IsEmpty()
-			&& NormalizeFullPath(Stamp.SourceFullPath) == NormalizeFullPath(SourceFilePath);
+		// Portable identity: the same root and the same path inside it, wherever the checkout is.
+		// Outside the project that is the file name alone, which is also all a rebuild would record.
+		return Stamp.SourceRoot.Equals(Current.SourceRoot, ESearchCase::IgnoreCase)
+			&& !Stamp.SourceRelativePath.IsEmpty()
+			&& FPaths::IsSamePath(Stamp.SourceRelativePath, Current.SourceRelativePath);
 	}
 
 	bool FProvenance::ResolveSourceFile(const FProvenanceStamp& Stamp, FString& OutFile)
 	{
-		if (!Stamp.SourceFullPath.IsEmpty() && FPaths::FileExists(Stamp.SourceFullPath))
+		if (!Stamp.SourceRoot.IsEmpty() && !Stamp.SourceRelativePath.IsEmpty())
 		{
-			OutFile = Stamp.SourceFullPath;
+			TArray<FString> Directories;
+			if (Stamp.SourceRoot.Equals(ProjectRootName, ESearchCase::IgnoreCase))
+			{
+				Directories.Add(ProjectDirectory());
+			}
+			else
+			{
+				for (const FSourceRoot& Root : FDreamFXPaths::GetSourceRoots())
+				{
+					if (RootName(Root).Equals(Stamp.SourceRoot, ESearchCase::IgnoreCase))
+					{
+						Directories.Add(Root.Directory);
+					}
+				}
+			}
+			for (const FString& Directory : Directories)
+			{
+				const FString Candidate = NormalizeFullPath(Directory / Stamp.SourceRelativePath);
+				if (FPaths::FileExists(Candidate))
+				{
+					OutFile = Candidate;
+					return true;
+				}
+			}
+		}
+
+		// An older stamp's absolute path, second: on a machine with two checkouts of one tree it names
+		// whichever one built the asset, and the root-relative path names the one in use.
+		if (!Stamp.LegacySourceFullPath.IsEmpty() && FPaths::FileExists(Stamp.LegacySourceFullPath))
+		{
+			OutFile = NormalizeFullPath(Stamp.LegacySourceFullPath);
 			return true;
 		}
-		if (Stamp.SourceRoot.IsEmpty() || Stamp.SourceRelativePath.IsEmpty())
-		{
-			return false;
-		}
-		for (const FSourceRoot& Root : FDreamFXPaths::GetSourceRoots())
-		{
-			if (!RootName(Root).Equals(Stamp.SourceRoot, ESearchCase::IgnoreCase))
-			{
-				continue;
-			}
-			const FString Candidate = NormalizeFullPath(Root.Directory / Stamp.SourceRelativePath);
-			if (FPaths::FileExists(Candidate))
-			{
-				OutFile = Candidate;
-				return true;
-			}
-		}
 		return false;
+	}
+
+	FString FProvenance::DescribeSourceLocation(const FProvenanceStamp& Stamp)
+	{
+		if (!Stamp.SourceRoot.IsEmpty() && !Stamp.SourceRelativePath.IsEmpty())
+		{
+			return Stamp.SourceRoot + TEXT(":") + Stamp.SourceRelativePath;
+		}
+		if (!Stamp.LegacySourceFullPath.IsEmpty())
+		{
+			return Stamp.LegacySourceFullPath;
+		}
+		return Stamp.SourceRelativePath;
 	}
 }
