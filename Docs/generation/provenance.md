@@ -27,7 +27,7 @@ as a root and a path inside that root:
 
 | Key | Holds |
 | --- | --- |
-| `DreamFX.SourceRoot` | `Game` for the project's `DFX/`, `Plugin.<Name>` for a plugin's `DFX/` (the spelling `Root=` uses), `Project` for a source outside every `DFX/` but inside the project directory, empty for a source outside the project |
+| `DreamFX.SourceRoot` | `Game` for the project's FX source directory (`DreamSource/FX/`, or `DFX/` before a migration), `Plugin.<Name>` for a plugin's (the spelling `Root=` uses), `Project` for a source outside every source directory but inside the project directory, empty for a source outside the project |
 | `DreamFX.SourcePath` | the path inside that root, e.g. `FX/NS_DreamCityFallingLeaves.dfs`; only the file name when the root is empty |
 | `DreamFX.SourceHash` | the source hash, including the `.dfe` files and parents it reads |
 | `DreamFX.GeneratorVersion` | the generator version |
@@ -38,14 +38,15 @@ The file is found when a command needs it — Open Source, Rebuild from Source, 
 Source, the link on the generated-asset banner: the root is looked up among this machine's roots
 (`Project` is the project directory) and the path is joined to it. The same tree checked out
 anywhere else is the same location, so an asset built on one machine is up to date on another and
-opens its source there.
+opens its source there. The root is recorded by name, not by folder, so moving the sources from
+`DFX/` to `DreamSource/FX/` leaves every stamp current.
 
 Moving or renaming a source without changing its text changes its location, so the next ordinary
 build regenerates the asset and rewrites the stamp. Verify does not compare locations.
 
 A source outside the project has no location that means anything elsewhere, so only its file name is
 recorded. Such an asset builds and verifies as usual, but the editor commands cannot find its
-source. Keep sources under a `DFX/` directory.
+source. Keep sources under a source directory.
 
 ### Stamps written by older DreamFX versions
 
