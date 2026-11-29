@@ -105,6 +105,9 @@ bool FDreamFXDreamSourceDatabaseTest::RunTest(const FString& Parameters)
 	{
 		FDreamFXDatabase Index;
 		TestTrue(TEXT("index opens"), Index.Open(IndexDb, FDreamFXDatabase::EKind::Index));
+		FString Ignore;
+		TestTrue(TEXT(".dreamfx ignores itself"), FFileHelper::LoadFileToString(Ignore, *(Scratch / TEXT(".dreamfx/.gitignore"))));
+		TestEqual(TEXT(".gitignore ignores everything"), Ignore, FString(TEXT("*\n")));
 		Index.Execute(TEXT("INSERT INTO quarantine(package, quarantined_utc) VALUES('/Niagara/Bad', 'x');"));
 		Index.SetMeta(TEXT("schema"), TEXT("2"));
 	}

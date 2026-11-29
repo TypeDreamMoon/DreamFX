@@ -5,6 +5,7 @@
 #include "HAL/FileManager.h"
 #include "Interfaces/IPluginManager.h"
 #include "Misc/DateTime.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "SQLitePreparedStatement.h"
 
@@ -32,7 +33,19 @@ namespace UE::DreamFX::Editor
 		Path = InPath;
 		Kind = InKind;
 		FString Error;
-		IFileManager::Get().MakeDirectory(*FPaths::GetPath(InPath), /*Tree=*/true);
+		const FString Directory = FPaths::GetPath(InPath);
+		IFileManager::Get().MakeDirectory(*Directory, /*Tree=*/true);
+		if (Kind == EKind::Index)
+		{
+			// index.db sits in the source directory, which is usually committed: the folder ignores itself, so the
+			// database, its -wal and -shm never show up as untracked files whether or not the project's .gitignore
+			// knows about `.dreamfx/`.
+			const FString IgnoreFile = FPaths::Combine(Directory, TEXT(".gitignore"));
+			if (!IFileManager::Get().FileExists(*IgnoreFile))
+			{
+				FFileHelper::SaveStringToFile(TEXT("*\n"), *IgnoreFile, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+			}
+		}
 		if (!Database.Open(*InPath, ESQLiteDatabaseOpenMode::ReadWriteCreate))
 		{
 			Error = FString::Printf(TEXT("could not open '%s': %s"), *InPath, *Database.GetLastError());

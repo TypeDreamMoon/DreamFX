@@ -155,9 +155,8 @@ The [VSCode extension](../tools/vscode.md#the-dreamsource-layout) offers the sam
 1. Close the editor.
 2. Move the folder: `DFX/` → `DreamSource/FX/` (or wherever *Source Directory* points). Keep it whole,
    `.git` included. With git: `git mv DFX DreamSource/FX`.
-3. Add `.dreamfx/` to `.gitignore`.
-4. Delete `Saved/DreamFX/Bridge/`.
-5. Start the editor. Old `.dfx-index.json*` files that moved with the folder are imported into
+3. Delete `Saved/DreamFX/Bridge/`.
+4. Start the editor. Old `.dfx-index.json*` files that moved with the folder are imported into
    `.dreamfx/index.db` and deleted by the next `dfx.ps1 index` (or the bridge's `refreshIndex`). A
    `DreamFX.code-workspace` is rewritten by the next *Open DreamFX Workspace*.
 
@@ -281,5 +280,7 @@ The generated `.uasset` files are a team decision, and both answers work:
   ([DFX5100](../diagnostics/DFX5xxx.md#dfx5100) / [DFX5107](../diagnostics/DFX5xxx.md#dfx5107)).
 
 The one directory that should stay out is `.dreamfx/` in the source directory: `index.db` records
-the engine path and the enabled plugin list, so it is wrong on the next machine. Add `.dreamfx/` to
-`.gitignore`. `Intermediate/` and `Saved/` are outside version control already.
+the engine path and the enabled plugin list, so it is wrong on the next machine. It keeps itself out:
+DreamFX writes a `.gitignore` of `*` into it when it creates the folder, so nothing in it shows up as
+untracked, whether the sources are in `DreamSource/FX/` or still in `DFX/`. `Intermediate/` and
+`Saved/` are outside version control already.

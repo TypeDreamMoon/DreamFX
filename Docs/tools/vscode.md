@@ -152,5 +152,5 @@ whatever was in flight are always merged in; the modules only when the database 
 
 ## Committing it
 
-Do not commit `.dreamfx/`: `index.db` carries this machine's engine path. Add `.dreamfx/` to
-`.gitignore`. See [layout and naming](../getting-started/project-layout.md#what-belongs-in-version-control).
+Do not commit `.dreamfx/`: `index.db` carries this machine's engine path. The folder holds a
+`.gitignore` of `*`, so git leaves it out by itself. See [layout and naming](../getting-started/project-layout.md#what-belongs-in-version-control).
