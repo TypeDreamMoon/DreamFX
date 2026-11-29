@@ -15,8 +15,8 @@ namespace UE::DreamFX::Editor
 		/** Source path relative to the directory SourceRoot names, e.g. "Systems/NS_ToonHitSpark.dfs". */
 		FString SourceRelativePath;
 		/**
-		 * The directory SourceRelativePath is relative to: `Game` for the project's DFX root,
-		 * `Plugin.<Name>` for a plugin's DFX root, `Project` for a source outside every DFX root but
+		 * The directory SourceRelativePath is relative to: `Game` for the project's source root,
+		 * `Plugin.<Name>` for a plugin's source root, `Project` for a source outside every root but
 		 * inside the project directory, and empty for a source outside the project too -- then
 		 * SourceRelativePath is only the file name.
 		 *
@@ -89,7 +89,7 @@ namespace UE::DreamFX::Editor
 		/** True when the asset was generated from this source and the source has not changed since. */
 		static bool IsUpToDate(const UObject* Asset, const FString& SourceHash);
 
-		/** The pseudo-root of a source outside every DFX root but inside the project directory. */
+		/** The pseudo-root of a source outside every source root but inside the project directory. */
 		static constexpr const TCHAR* ProjectRootName = TEXT("Project");
 
 		/** Fills SourceRoot and SourceRelativePath for a source file, and clears LegacySourceFullPath. */
