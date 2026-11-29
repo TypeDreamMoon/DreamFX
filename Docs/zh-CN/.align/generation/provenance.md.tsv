@@ -1,4 +1,4 @@
-#dreamdocs-align 1	source=Docs/generation/provenance.md	rev=37dd25b1940d	model=deepseek-flash	page=0f98594fc8b2
+#dreamdocs-align 1	source=Docs/generation/provenance.md	rev=efcccb337c29	model=deepseek-v4.1-flash	page=22190a27ea31
 meta:title	b73498e29fda	36f18ab1	m
 meta:description	6873c62a9798	712a71f7	m
 h2	94952984fc42	2e3f0813	m
@@ -9,6 +9,21 @@ row2	12a31d842b0d	746c11f0	m
 row2	9a6ba2cc9e72	1e00f3c4	m
 row2	b59d93e6e259	3fe4d192	m
 p	82f05e36f1fd	1e6ec90c	m
+h2	85c2d495f402	c4d27a95	m
+p	641aea361d47	e56db755	m
+row2	0a7d2ab24ca5	c9fee85f	m
+row2	4d660297d7ae	1b8cfa83	m
+row2	a05879a3d580	b31d7b0c	m
+row2	afe3d17b8f77	859e2161	m
+row2	95c3aeda773c	69f062d2	m
+row2	179b16161a37	9303fac5	m
+row2	aebdb2e399c7	1b7d45f9	m
+p	7533b2f0ff4f	855034ef	m
+p	f60f786e6098	2d23ee44	m
+p	4c6847ce8cbc	a6780fc1	m
+h3	499b06c82a4d	6f4a1d49	m
+p	40c98b7acf91	d11f5751	m
+p	ffc996011c80	d49fc129	m
 h2	ac567d1d7dab	cc6cb1ea	m
 p	b616c1c53846	aeacfc47	m
 row2	d569a353a908	06d46e5f	m
