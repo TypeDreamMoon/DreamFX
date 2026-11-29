@@ -193,12 +193,16 @@ bool FDreamFXDreamSourceWorkspaceRebaseTest::RunTest(const FString& Parameters)
 		TEXT("{\n\t\"folders\": [\n")
 		TEXT("\t\t{ \"name\": \"DreamFX Source\", \"path\": \".\" },\n")
 		TEXT("\t\t{ \"name\": \"Plugin: MoonToon\", \"path\": \"../Plugins/MoonToon/DFX\" },\n")
+		TEXT("\t\t{ \"name\": \"Systems\", \"path\": \"Systems\" },\n")
+		TEXT("\t\t{ \"name\": \"Shared\", \"path\": \"./Shared/Emitters\" },\n")
 		TEXT("\t\t{ \"name\": \"Plugin: Engine\", \"path\": \"F:/UE/Engine/Plugins/X/DFX\" }\n")
 		TEXT("\t]\n}\n");
 	FString Rebased;
 	TestTrue(TEXT("workspace parsed"), FDreamFXSourceMigration::RebaseWorkspaceFolders(
 		Text, TEXT("C:/Project/DFX"), TEXT("C:/Project/DreamSource/FX"), Rebased));
 	TestTrue(TEXT("relative plugin folder rebased"), Rebased.Contains(TEXT("\"../../Plugins/MoonToon/DFX\"")));
+	TestTrue(TEXT("folder inside the sources unchanged"), Rebased.Contains(TEXT("\"path\": \"Systems\"")));
+	TestTrue(TEXT("dotted folder inside the sources unchanged"), Rebased.Contains(TEXT("\"path\": \"./Shared/Emitters\"")));
 	TestTrue(TEXT("project folder unchanged"), Rebased.Contains(TEXT("\"path\": \".\"")));
 	TestTrue(TEXT("absolute folder unchanged"), Rebased.Contains(TEXT("\"F:/UE/Engine/Plugins/X/DFX\"")));
 	TestTrue(TEXT("layout kept"), Rebased.StartsWith(TEXT("{\n\t\"folders\": [\n")));

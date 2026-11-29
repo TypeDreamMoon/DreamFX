@@ -218,6 +218,9 @@ namespace UE::DreamFX::Editor
 		FString NewBase = InNewDirectory;
 		FPaths::NormalizeDirectoryName(NewBase);
 		NewBase += TEXT("/");
+		FString OldBase = InOldDirectory;
+		FPaths::NormalizeDirectoryName(OldBase);
+		OldBase.RemoveFromEnd(TEXT("/"));
 		for (const TSharedPtr<FJsonValue>& Folder : *Folders)
 		{
 			const TSharedPtr<FJsonObject>* Object = nullptr;
@@ -233,6 +236,11 @@ namespace UE::DreamFX::Editor
 			}
 			FString Absolute = FPaths::ConvertRelativePathToFull(InOldDirectory, Path);
 			FPaths::NormalizeDirectoryName(Absolute);
+			// A folder inside the source directory moved with it, so the same relative path still names it.
+			if (Absolute.Equals(OldBase, ESearchCase::IgnoreCase) || Absolute.StartsWith(OldBase + TEXT("/"), ESearchCase::IgnoreCase))
+			{
+				continue;
+			}
 			FString Rebased = Absolute;
 			if (!FPaths::MakePathRelativeTo(Rebased, *NewBase))
 			{
