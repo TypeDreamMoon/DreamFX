@@ -111,7 +111,7 @@ namespace UE::DreamFX::Editor
 				// The same resolution the menu commands use: the stamp, then the file it names.
 				FProvenanceStamp Stamp;
 				FString SourceFile;
-				if (!FProvenance::Read(System, Stamp) || Stamp.SourceFullPath.IsEmpty()
+				if (!FProvenance::Read(System, Stamp) || !Stamp.HasSourceLocation()
 					|| !FProvenance::ResolveSourceFile(Stamp, SourceFile)
 					|| !FPaths::GetExtension(SourceFile).Equals(TEXT("dfs"), ESearchCase::IgnoreCase))
 				{
