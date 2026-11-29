@@ -23,19 +23,19 @@ $dfx = '<ProjectDir>\Plugins\DreamFX\.skill\dfx.ps1'
 $eng = '<EngineDir>'
 
 # Dry run: report proposed line edits without writing any source bytes (the default).
-pwsh -File $dfx pull DFX/Decompiled/Game/FX/NS_Spark.dfs -Engine $eng
+pwsh -File $dfx pull DreamSource/FX/Decompiled/Game/FX/NS_Spark.dfs -Engine $eng
 
 # Apply: back up the source before writing values.
-pwsh -File $dfx pull DFX/Decompiled/Game/FX/NS_Spark.dfs -Apply -Engine $eng
+pwsh -File $dfx pull DreamSource/FX/Decompiled/Game/FX/NS_Spark.dfs -Apply -Engine $eng
 
 # Read another asset: exported source targets a mirror, but the tuned values are in the original.
-pwsh -File $dfx pull DFX/Decompiled/Game/FX/NS_Spark.dfs -Asset /Game/FX/NS_Spark -Apply -Engine $eng
+pwsh -File $dfx pull DreamSource/FX/Decompiled/Game/FX/NS_Spark.dfs -Asset /Game/FX/NS_Spark -Apply -Engine $eng
 
 # Structural edits: add/remove lines only when correspondence is unambiguous (section 4d).
-pwsh -File $dfx pull DFX/Decompiled/Game/FX/NS_Spark.dfs -Structure -Apply -Engine $eng
+pwsh -File $dfx pull DreamSource/FX/Decompiled/Game/FX/NS_Spark.dfs -Structure -Apply -Engine $eng
 
 # Ignore the baseline and compare all declared values (section 4c; also used when no baseline exists).
-pwsh -File $dfx pull DFX/Decompiled/Game/FX/NS_Spark.dfs -NoBaseline -Apply -Engine $eng
+pwsh -File $dfx pull DreamSource/FX/Decompiled/Game/FX/NS_Spark.dfs -NoBaseline -Apply -Engine $eng
 ```
 
 | 参数 | 含义 |
@@ -54,10 +54,10 @@ pwsh -File $dfx pull DFX/Decompiled/Game/FX/NS_Spark.dfs -NoBaseline -Apply -Eng
 
 | 内容 | 位置 |
 |---|---|
-| 写入前的源，每个文件一个备份 | `Saved/DreamFX/Pull/<source path relative to project root>`，例如 `Saved/DreamFX/Pull/DFX/Decompiled/Game/FX/NS_Spark.dfs` |
+| 写入前的源文件，每个文件一个备份 | `Saved/DreamFX/Pull/<source path relative to project root>`, e.g. `Saved/DreamFX/Pull/DreamSource/FX/Decompiled/Game/FX/NS_Spark.dfs` |
 | 本次运行的报告，包括试运行 | 相同路径，扩展名为 `.report.txt` |
 
-备份和报告保存在 `Saved/` 中，**位于 `DFX/` 之外**。存储于资产中但未在文本中声明的输入会**逐一报告，不截断**。真实资产可能有数十个： `破空灰尘` 有 94 个。这些名称仅出现在此报告中，每个代表一个输入，重建必须从其模块默认值恢复。截断会隐藏该风险。
+备份和报告保存在 `Saved/` 中，**位于源目录之外**。存储于资产中但未在文本中声明的输入会**逐一报告，不截断**。真实资产可能有数十个：`破空灰尘` 有 94 个。这些名称仅出现在此报告中，每个都代表一个输入，重建时必须从其模块默认值恢复。截断会掩盖这一风险。
 
 编辑器通过资产上下文菜单中的 **Write Back to Source** 以及 Niagara 系统编辑器工具栏的 DreamFX 菜单暴露相同的操作。它等同于 `-Apply`，其中 `-Structure` 由 `bPullStructuralEdits` 控制。资产保存时的可选写回使用 `bPullOnAssetSave` （默认关闭）。写入文件后，编辑器通知源监视器，使其不会重建它刚刚读取的资产。参见[编辑器集成](editor-integration.md#write-back-to-source)。
 
@@ -202,7 +202,7 @@ V1 会拒绝结构不同的整个栈（`DFX7109`）。现在可用显式开关�
 
 ## 4e. 编辑器入口点：桥接 `pull` 操作
 
-命令行 `pull` 启动无头编辑器并**从磁盘**读取资产。VS Code 扩展的情况不同：编辑器已在运行，在 Niagara 中调整的值可能未保存，且文本缓冲区可能比磁盘上的文件更新。桥接的 `pull` 操作（`Saved/DreamFX/Bridge/`；参见[编辑器集成](editor-integration.md)）通过相同的实现 `FPuller::PullBuffer` 处理此情况。
+命令行的 `pull` 会启动无头编辑器并**从磁盘**读取资产。VS Code 扩展的情况不同：编辑器已在运行，在 Niagara 中调整的值可能尚未保存，文本缓冲区也可能比磁盘上的文件更新。桥接的 `pull` 操作（`Intermediate/DreamSource/FX/Bridge/`；参见[编辑器集成](editor-integration.md#the-bridge)）通过相同的实现 `FPuller::PullBuffer` 处理此情况。
 
 请求使用与其他操作相同的 `protocol`：
 

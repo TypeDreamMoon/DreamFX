@@ -8,7 +8,7 @@ description: 插件自带的四个技能，以及编码代理在编写 DreamFXLa
 | 技能 | 做什么 |
 | --- | --- |
 | `dream-fx-create` | 按自然语言描述编写新的 `.dfs` / `.dfe` / `.dfm`，然后**构建它以证明它能编译** |
-| `dream-fx-verify` | 以 headless 方式构建或检查：单个文件，或整棵 DFX 树。其他三个技能调用的执行环境 |
+| `dream-fx-verify` | 以 headless 方式构建或检查：单个文件，或每个源根目录。其他三个技能调用的执行环境 |
 | `dream-fx-diagnose` | 接收一个 `DFXnnnn`，查找成因、解释它、修复源码 |
 | `dream-fx-decompile` | 将现有 Niagara 系统导出为源码，或回答“这个项目的 VFX 有多少可以表达” |
 
@@ -52,7 +52,7 @@ Before writing or fixing any DreamFX source, read Plugins/DreamFX/AGENTS.md and 
 <a id="write-the-file"></a>
 
 ### 编写文件
-放在一个 `DFX/` 根目录下。
+放在某个源根目录下：项目自身的或某个插件的 `DreamSource/FX/`（参见 [DreamSource 布局](../getting-started/project-layout.md#the-dreamsource-layout)）。
 
 <a id="build-it"></a>
 

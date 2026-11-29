@@ -24,7 +24,7 @@ description: 仓库结构、两个模块、在测试宿主中构建、ci.ps1 门
 | `Tests/Corpus/` | 自动化套件的测试夹具：`Parse`、`Generate`、`RoundTrip`、`WriteBack`、`Support`。`*.bad.*` 文件是故意无效的；它们是测试用例，不是示例 |
 | `Tests/Tools/` | 无需引擎即可运行的驱动程序和 L3 回归测试 |
 | `Tools/TestHost/` | `New-DreamFXTestHost.ps1` 以及最小测试项目的模板 |
-| `DFX/` | 插件自带的示例、发射器和模块 |
+| `DreamSource/FX/` | 插件自带的示例、发射器和模块（[DreamSource layout](../getting-started/project-layout.md#the-dreamsource-layout) 之前的 `DFX/`） |
 | `Docs/` | 本手册的英文版；`Docs/zh-CN/` 是中文翻译 |
 | `Content/` | 在仓库中为空；构建会将生成的资产写入此处，而这些资产会被 Git 忽略 |
 
@@ -72,7 +72,7 @@ pwsh -NoProfile -File <HostDir>/Plugins/DreamFX/.skill/ci.ps1 -Project <HostDir>
 1. `diagnostics`：生成的诊断页面是最新的（`gen-diagnostics.ps1 -Check`）。
 2. `driver regressions`: `Tests/Tools/Test-Driver.ps1`.
 3. `lint -All`，然后 `build -All -Force`，然后 `verify -All`。
-4. `DreamFX automation`：每个 `DreamFX` 自动化套件，包括语料库。
+4. `DreamFX automation`：每个 `DreamFX` 自动化套件（包括语料库），以及随之针对 [DreamSource layout](../getting-started/project-layout.md#the-dreamsource-layout) 的 `DreamFX.DreamSource.{Database,IndexImport,WorkspaceRebase,Layout}`。
 
 每个步骤会捕获什么，以及有哪些开关，见 [ci.ps1 与门禁](../tools/ci.md)。有两项检查完全不需要引擎：
 

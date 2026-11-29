@@ -22,7 +22,7 @@ Could not read source file '%s'.
 
 **原因。** 路径不存在，或者进程读不了它。``from`` 引用和 ``-File=`` 参数都落在这里。
 
-**修复。** 检查路径。相对的 ``from`` 路径先相对引用它的文件解析，再相对每一个 DFX 根解析。
+**修复。** 检查路径。相对 `from` 路径会先相对于引用它的文件解析，然后相对于每个源根解析。开头的 `DFX/` 或 `DreamSource/FX/` 会先被去掉，因此，在 [DreamSource 布局](../getting-started/project-layout.md#the-dreamsource-layout) 之前编写的路径仍可解析。
 
 <a id="dfx1001"></a>
 

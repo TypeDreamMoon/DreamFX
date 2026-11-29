@@ -84,7 +84,7 @@ System(Name="Effects/NS_Hello", Root="Game")
 ```
 
 ```bash
-pwsh -File Plugins/DreamFX/.skill/dfx.ps1 build DFX/Effects/NS_Hello.dfs
+pwsh -File Plugins/DreamFX/.skill/dfx.ps1 build DreamSource/FX/Effects/NS_Hello.dfs
 ```
 
 这会写出 `/Game/Effects/NS_Hello`，全程无需编辑器参与。编辑器打开时，保存源文件即重建——把生成的资产在 Niagara 编辑器中开着，它就是这套工作流的实时预览。

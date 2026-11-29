@@ -30,7 +30,7 @@ DreamFX 在**源码构建版引擎**（MoonEngine，5.8.1）和**安装版引擎
 ```bash
 # force the reflection backend on an engine that does not need it —
 # this is how the two paths are diffed on one machine
-pwsh -File Plugins/DreamFX/.skill/dfx.ps1 build DFX/Modules/ToonSpin.dfm -ForceReflectionBackend
+pwsh -File Plugins/DreamFX/.skill/dfx.ps1 build DreamSource/FX/Modules/ToonSpin.dfm -ForceReflectionBackend
 ```
 
 > **注意：**

@@ -482,7 +482,7 @@ A DynamicInput cannot return a data interface; its Output must be a value type.
 
 **原因。** `from` 路径在磁盘上没解析到 `.dfe`。
 
-**修复。** 路径先相对引用它的文件解析，再相对每一个 DFX 根解析。扩展名可省。
+**修复。** 路径先相对引用它的文件解析，再相对每一个源根解析。开头的 `DFX/` 或 `DreamSource/FX/` 会先被去掉，因此在 [DreamSource 布局](../getting-started/project-layout.md#the-dreamsource-layout) 之前写下的路径仍可解析。扩展名可省略。
 
 <a id="dfx3041"></a>
 

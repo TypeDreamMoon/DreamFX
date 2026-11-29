@@ -26,18 +26,18 @@ DreamFX 生成的每个资产都带有一份溯源记录：
 
 | 键 | 保存内容 |
 | --- | --- |
-| `DreamFX.SourceRoot` | `Game` 表示项目的 `DFX/`，`Plugin.<Name>` 表示插件的 `DFX/`（`Root=` 使用的拼写），`Project` 表示位于所有 `DFX/` 之外但在项目目录内的源文件，位于项目外的源文件则留空 |
+| `DreamFX.SourceRoot` | `Game` 表示项目的 FX 源目录（`DreamSource/FX/`，迁移前为 `DFX/`），`Plugin.<Name>` 表示插件的 FX 源目录（`Root=` 使用的拼写），`Project` 表示位于所有源目录之外但在项目目录内的源文件，位于项目外的源文件则留空 |
 | `DreamFX.SourcePath` | 该根内的路径，例如 `FX/NS_DreamCityFallingLeaves.dfs`；根为空时仅记录文件名 |
 | `DreamFX.SourceHash` | 源哈希，包含它读取的 `.dfe` 文件及父级 |
 | `DreamFX.GeneratorVersion` | 生成器版本 |
 | `DreamFX.ModuleDependencies`, `DreamFX.ModuleVersions` | 所使用的模块，以及每个模块的版本 |
 | `DreamFX.PlanDigest` | [增量构建](../tools/incremental-builds.md)基线（仅系统） |
 
-命令需要时才会查找该文件——Open Source、Rebuild from Source、Verify、Write Back to Source，以及生成资产横幅上的链接：会在这台机器的各个根中查找根（`Project` 是项目目录），再把路径拼接到该根上。同一棵树检出到其他任何位置时仍是同一位置，因此在一台机器上构建的资产在另一台机器上仍是最新的，并能在那里打开其源文件。
+命令需要时才会查找该文件——Open Source、Rebuild from Source、Verify、Write Back to Source，以及生成资产横幅上的链接：会在这台机器的各个根中查找根（`Project` 是项目目录），再把路径拼接到该根上。同一棵树检出到其他任何位置时仍是同一位置，因此在一台机器上构建的资产在另一台机器上仍是最新的，并能在那里打开其源文件。根按名称记录，而不是按文件夹记录，因此将源文件从 `DFX/` 移到 `DreamSource/FX/` 后，所有戳记仍保持最新。
 
 在不改变源文件文本的情况下移动或重命名源文件会改变其位置，因此下一次普通构建会重新生成资产并重写标记。Verify 不比较位置。
 
-位于项目外的源文件，其位置在其他地方没有意义，因此只记录其文件名。此类资产会照常构建和验证，但编辑器命令无法找到其源文件。请将源文件放在 `DFX/` 目录下。
+位于项目外的源文件，其位置在其他地方没有意义，因此只记录其文件名。此类资产会照常构建和验证，但编辑器命令无法找到其源文件。请将源文件放在源目录下。
 
 <a id="stamps-written-by-older-dreamfx-versions"></a>
 

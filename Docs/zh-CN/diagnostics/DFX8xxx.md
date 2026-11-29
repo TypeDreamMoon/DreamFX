@@ -157,7 +157,7 @@ Could not read emitter '%s': %s
 '%s' cannot be adopted: '%s' has no DreamFXLang form yet, so adopting would destroy it on the first rebuild. Export .dfs instead.
 ```
 
-**触发位置** `Source/DreamFXEditor/Private/UI/DreamFXAssetCommands.cpp:538`
+**触发位置** `Source/DreamFXEditor/Private/UI/DreamFXAssetCommands.cpp:536`
 <!-- generated:end DFX8010 -->
 
 **原因。** **Adopt** 会拒绝带有 DreamFXLang 表达不了的特性的资产。每一项特性报一行。
@@ -179,7 +179,7 @@ Could not read emitter '%s': %s
 Cannot adopt '%s': source destination or another source already exists at '%s'. Edit that file instead; Adopt never replaces existing source.
 ```
 
-**触发位置** `Source/DreamFXEditor/Private/UI/DreamFXAssetCommands.cpp:454`
+**触发位置** `Source/DreamFXEditor/Private/UI/DreamFXAssetCommands.cpp:452`
 <!-- generated:end DFX8011 -->
 
 **原因。** 已经有另一个 `.dfs` 声明了同一个目标资产。两份源码生成同一个资产会轮流互相覆盖，谁后构建谁赢。
@@ -201,7 +201,7 @@ Cannot adopt '%s': source destination or another source already exists at '%s'. 
 '%s' was adopted, but re-exporting the rebuilt asset does not reproduce this file. First difference at %s
 ```
 
-**触发位置** `Source/DreamFXEditor/Private/UI/DreamFXAssetCommands.cpp:634`
+**触发位置** `Source/DreamFXEditor/Private/UI/DreamFXAssetCommands.cpp:632`
 <!-- generated:end DFX8012 -->
 
 **原因。** 资产被 adopt 并重建了，但把重建后的资产再导出一次，得不到刚写下的那份文件。第一处差异行在消息里。
@@ -226,13 +226,13 @@ This file sits in the decompiled output directory but Name=\"%s\" builds '%s', o
 **触发位置** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4843`
 <!-- generated:end DFX8013 -->
 
-**原因。** 这个文件住在 *Decompiled Output Directory*（默认 `DFX/Decompiled`）里，但它的 `Name=` 解析出的资产位于 `Decompiled/` 内容命名空间之外。构建它会盖掉它当初被导出的那个资产 —— 而那通常是作者只打算读一读的第三方内容。
+**原因。** 该文件位于 *Decompiled Output Directory* 下（`Decompiled/` 位于源目录内，默认为 `DreamSource/FX/Decompiled`），但它的 `Name=` 解析出的资产位于 `Decompiled/` 内容命名空间之外。构建它会覆写它当初被导出的那个资产 —— 而那通常是作者只想读取的第三方内容。
 
 几乎每一次都是插件开始给导出「换家」之前写下的导出：那些文件命名的是原资产，当时是靠把整棵反编译树排除在构建之外来兜底的。现在这棵树是普通源码，所以这项检查搬到了文件自己身上。
 
 **修复。** 重新导出该资产（右键 > *Export .dfs*，或 `dfx decompile-all -Path=...`）。新文件命名 `Decompiled/<original directory>/<asset>`，在原件旁边重建一个镜像 —— 这正是它可以安全地编辑和保存的原因。
 
-如果你的本意确实是让这段文本成为该资产的真相来源，那件事叫 *Adopt* 而不是 *Export*：把文件从反编译树里挪进某个 `DFX/` 目录，名字保持不变。Adopt 写出的正是这个安排，并且在导出会丢掉语言还表达不了的东西时拒绝执行（DFX8010）。
+如果本意确实是让这段文本成为该资产的真相来源，那叫 *Adopt* 而不是 *Export*：把文件从反编译树里挪进源目录（`DreamSource/FX/`），并保持它现有的名字。Adopt 写出的正是这个安排，并且在导出会丢掉语言还表达不了的东西时拒绝执行（DFX8010）。
 
 <a id="dfx8014"></a>
 

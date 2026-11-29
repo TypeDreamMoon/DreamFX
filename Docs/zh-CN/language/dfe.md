@@ -34,7 +34,7 @@ Emitter Flash from "../Emitters/E_MoonFlashCard"
 }
 ```
 
-路径先相对引用它的文件解析,再相对每一个 DFX 根解析。扩展名可省略。
+路径先相对引用它的文件解析，再相对每一个源根解析。开头的 `DFX/` 或 `DreamSource/FX/` 会先被去掉，因此按 [DreamSource layout](../getting-started/project-layout.md#the-dreamsource-layout) 之前写法书写的路径仍可解析。扩展名可省略。
 
 <a id="copy-not-inheritance"></a>
 
