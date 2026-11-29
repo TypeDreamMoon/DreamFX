@@ -157,7 +157,7 @@ Could not read emitter '%s': %s
 '%s' cannot be adopted: '%s' has no DreamFXLang form yet, so adopting would destroy it on the first rebuild. Export .dfs instead.
 ```
 
-**触发位置** `Source/DreamFXEditor/Private/UI/DreamFXAssetCommands.cpp:540`
+**触发位置** `Source/DreamFXEditor/Private/UI/DreamFXAssetCommands.cpp:538`
 <!-- generated:end DFX8010 -->
 
 **原因。** **Adopt** 会拒绝带有 DreamFXLang 表达不了的特性的资产。每一项特性报一行。
@@ -179,7 +179,7 @@ Could not read emitter '%s': %s
 Cannot adopt '%s': source destination or another source already exists at '%s'. Edit that file instead; Adopt never replaces existing source.
 ```
 
-**触发位置** `Source/DreamFXEditor/Private/UI/DreamFXAssetCommands.cpp:456`
+**触发位置** `Source/DreamFXEditor/Private/UI/DreamFXAssetCommands.cpp:454`
 <!-- generated:end DFX8011 -->
 
 **原因。** 已经有另一个 `.dfs` 声明了同一个目标资产。两份源码生成同一个资产会轮流互相覆盖，谁后构建谁赢。
@@ -201,7 +201,7 @@ Cannot adopt '%s': source destination or another source already exists at '%s'. 
 '%s' was adopted, but re-exporting the rebuilt asset does not reproduce this file. First difference at %s
 ```
 
-**触发位置** `Source/DreamFXEditor/Private/UI/DreamFXAssetCommands.cpp:636`
+**触发位置** `Source/DreamFXEditor/Private/UI/DreamFXAssetCommands.cpp:634`
 <!-- generated:end DFX8012 -->
 
 **原因。** 资产被 adopt 并重建了，但把重建后的资产再导出一次，得不到刚写下的那份文件。第一处差异行在消息里。
