@@ -19,7 +19,7 @@ Niagara 会将引用的模块内联到系统可执行文件中。在更改并重
 命令行构建默认是完整重建：CI 和验证门想要的是完整重建给出的答案，而不是取决于资产之前状态的答案。`-Incremental` 会选择启用编辑器在保存时使用的[增量构建](incremental-builds.md)：
 
 ```powershell
-pwsh -File Plugins/DreamFX/.skill/dfx.ps1 build DFX/Samples/NS_Spark.dfs -Incremental
+pwsh -File Plugins/DreamFX/.skill/dfx.ps1 build DreamSource/FX/Samples/NS_Spark.dfs -Incremental
 UnrealEditor-Cmd.exe <Project>.uproject -run=DreamFX -File=<file> -Incremental
 ```
 
@@ -35,3 +35,11 @@ full rebuild (the asset changed since its last build)
 在一个 1230 行的系统上编辑一个值，写入约需 0.2 秒；commandlet 运行约需 3 秒，其中大部分是进程启动和一次冷模块探测，而正在运行的编辑器会缓存该探测。规划在每个进程中复用一个模块库，因此这些探测每次运行只做一次，而不是每次构建一次。
 
 不要在门中使用 `-Incremental`。`verify` 和 `ci.ps1` 不需要它，而用来构建的门应当进行完整构建。
+
+<a id="sources-and-output"></a>
+
+## 来源与输出
+
+`-All` 读取的源根目录与编辑器相同：项目的源目录（`DreamSource/FX/`，在 `Config/DefaultDreamSource.ini` 中设置）以及每个已启用插件的 `DreamSource/FX/`，当某个旧版 `DFX/` 是唯一来源时也会读取它。每次运行 commandlet 都会重新解析这些目录，并针对它读取到的每个已弃用的 `DFX/` 记录一次 `LogDreamFX: Warning`；参见 [DreamSource 布局](../getting-started/project-layout.md#the-dreamsource-layout)。
+
+commandlet 会将其诊断信息输出到控制台和日志。它不会写入 `Intermediate/DreamSource/fx.db`：该数据库保存的是正在运行的编辑器的 [桥接](editor-integration.md#the-bridge) 的最后一次响应。

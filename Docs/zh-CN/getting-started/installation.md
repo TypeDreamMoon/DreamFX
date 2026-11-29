@@ -3,13 +3,13 @@ title: 安装与探活
 description: 启用 DreamFX 插件、确认驱动脚本能摸到引擎，以及运行环境的三条硬要求。
 ---
 
-DreamFX 是一个 Unreal 插件，装法和别的插件没有区别：把 `DreamFX/` 放进项目的 `Plugins/` 目录（或引擎的 `Engine/Plugins/`），重启编辑器。它依赖 `Niagara`，`.uplugin` 里声明了这条依赖。
+DreamFX 是一个 Unreal 插件，装法和别的插件没有区别：把 `DreamFX/` 放进项目的 `Plugins/` 目录（或引擎的 `Engine/Plugins/`），重启编辑器。它依赖 `Niagara` 和 `SQLiteCore`（一个引擎插件，用于 [DreamSource 布局](project-layout.md#old-and-new-paths) 中描述的数据库），`.uplugin` 声明了这两项依赖。
 
 | | |
 | --- | --- |
 | 模块 | `DreamFX`（Runtime）、`DreamFXEditor`（Editor，`LoadingPhase = Default`） |
 | 默认启用 | 是（`EnabledByDefault: true`） |
-| 依赖插件 | `Niagara` |
+| 插件依赖 | `Niagara`, `SQLiteCore` |
 | 引擎 | Unreal Engine `5.8` |
 | 平台 | Win64（驱动脚本是 PowerShell，`dfx.ps1` 需要 `pwsh`） |
 
@@ -33,13 +33,15 @@ pwsh -File Plugins/DreamFX/.skill/dfx.ps1 list
 2. `UE_ENGINE_ROOT` 环境变量；
 3. `.uproject` 的 `EngineAssociation` —— 源码引擎查注册表 `HKCU:\SOFTWARE\Epic Games\Unreal Engine\Builds`，安装版查 `HKLM:\SOFTWARE\EpicGames\Unreal Engine\<version>`。
 
-项目本身是从目标文件（再是当前工作目录）向上走找出来的，所以在 `DFX/` 里的任何位置调用驱动脚本都能找对项目；找不到就传 `-Project`。
+项目本身是从目标文件（再是当前工作目录）向上逐级查找出来的，所以在 `DreamSource/FX/`（或旧式的 `DFX/`）下的任何位置调用驱动都能找对项目。找不到时传入 `-Project`。
 
 <a id="confirming-it-editor-side"></a>
 
 ## 编辑器侧确认
 
 编辑器起来以后，*Tools ▸ DreamFX* 里应该有三项：**Rebuild DFX**、**Verify DFX**、 **Open DreamFX Workspace (VSCode)**。关卡编辑器工具栏上还有一个 **DFX** 按钮。
+
+源码仍位于旧的 `DFX/` 目录的项目还会在启动时收到一条通知：该目录已弃用，通知会提供将其迁移到 `DreamSource/FX/` 的选项。参见[迁移通知](project-layout.md#the-migration-notice)。
 
 没有这些项，只有两种可能：模块没加载，或者进程带了 `-NoDreamFXEditor`。后者是有意为之的开关 —— 它关掉全部交互面（菜单、file watcher、生成资产守卫），但**不**关 commandlet 和解析器。调试 DreamFX 自己的时候用它。
 
@@ -81,14 +83,14 @@ DreamFX 建在引擎的 Niagara 外部编辑 API（`UNiagaraExternalEditUtilitie
 
 ## 目录：源码放哪
 
-源码放在 `DFX/` 下 —— 项目自己的，或者任意插件的：
+源码放在 `DreamSource/FX/` 下——项目自己的，或者任意插件的：
 
 ```
-DevTest/DFX/                        Root=""  or  Root="Game"     -> /Game
-DevTest/Plugins/MoonToon/DFX/       Root="Plugin.MoonToon"       -> /MoonToon
+DevTest/DreamSource/FX/                     Root=""  or  Root="Game"     -> /Game
+DevTest/Plugins/MoonToon/DreamSource/FX/    Root="Plugin.MoonToon"       -> /MoonToon
 ```
 
-每个 `DFX/` 目录都是一个源码根：被发现、被 watcher 监视、被 `build -All` 收进来。展开讲在[目录与命名](project-layout.md)。
+每个这样的目录都是一个源码根：会被发现、被监视，并由 `build -All` 收拢进来。项目的目录在 *Project Settings ▸ Dream Source ▸ FX*（`Config/DefaultDreamSource.ini`）中设置，仍使用旧的 `DFX/` 的项目或插件会继续正常工作，但会给出弃用警告。完整说明以及如何迁移见[目录与命名](project-layout.md#the-dreamsource-layout)。
 
 <a id="next"></a>
 

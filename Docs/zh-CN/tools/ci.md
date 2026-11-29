@@ -72,7 +72,7 @@ pwsh -File Plugins/DreamFX/.skill/gen-diagnostics.ps1 -Check
 pwsh -File Plugins/DreamFX/.skill/gen-knowledge.ps1 -Check
 ```
 
-另外两个文件由这些页面以及速查表的源生成，`.skill/cheatsheet/cheatsheet.src.md`：`Docs/diagnostics/codes.json`，将每个代码作为数据供工具和代理使用；还有 `Docs/cheatsheet.md` 及其示例 `DFX/CheatSheet/NS_CheatSheetSparks.dfs`，随后由 `lint`、`build` 和 `verify` 步骤像任何其他源一样构建。任一文件过期时，`-Check` 就会失败。这两项检查都不需要引擎；仓库自身的 CI 会在每个拉取请求上运行它们。
+另外两个文件由这些页面以及速查表的源 `.skill/cheatsheet/cheatsheet.src.md` 生成：`Docs/diagnostics/codes.json`，将每个代码作为数据供工具和代理使用；以及 `Docs/cheatsheet.md` 及其示例 `DreamSource/FX/CheatSheet/NS_CheatSheetSparks.dfs`，随后由 `lint`、`build` 和 `verify` 步骤像任何其他源一样构建。任一文件过期时 `-Check` 就会失败。这两项检查都不需要引擎；仓库自身的 CI 会在每个拉取请求上运行它们。
 
 <a id="a-minimal-pipeline"></a>
 
@@ -87,6 +87,8 @@ steps:
 ```
 
 它首先需要：一台 Windows 机器、一个可解析的引擎（`UE_ENGINE_ROOT` 或已注册的 `EngineAssociation`）、与创作项目所启用的相同内容插件，以及**没有编辑器打开该项目**。
+
+该门禁读取源的位置与编辑器相同：`DreamSource/FX/`（或 `Config/DefaultDreamSource.ini` 指定的内容）以及每个插件的 `DreamSource/FX/`。仍使用已弃用的 `DFX/` 的检出会像以前一样构建，并带有说明这一点的 `LogDreamFX: Warning`；它只是一行日志，而不是诊断。诊断会输出到控制台和日志；`Intermediate/DreamSource/fx.db` 只由正在运行的编辑器的 [bridge](editor-integration.md#the-bridge) 写入，而 `.dreamfx/index.db` 由 `dfx.ps1 index`（或编辑器）写入，而不是由该门禁写入。不要将 `.dreamfx/` 纳入版本控制。参见 [DreamSource 布局](../getting-started/project-layout.md#the-dreamsource-layout)。
 
 <a id="deeper-checks"></a>
 

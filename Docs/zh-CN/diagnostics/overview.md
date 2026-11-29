@@ -6,7 +6,7 @@ description: 每个 DFXnnnn 代码 —— 如何阅读一个代码、每个系�
 每个 DreamFX 诊断都是一个 `DFXnnnn`，带有**文件、行和列**：
 
 ```text
-DFX/Effects/NS_Hello.dfs(31,17): error DFX3003: Module 'GravityForce' has no input named 'Gravty'.
+DreamSource/FX/Effects/NS_Hello.dfs(31,17): error DFX3003: Module 'GravityForce' has no input named 'Gravty'.
 Did you mean 'Gravity'? Available inputs: Gravity, CoordinateSpace
 ```
 

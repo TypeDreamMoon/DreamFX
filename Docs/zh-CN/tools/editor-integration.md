@@ -25,7 +25,7 @@ DreamFX 挂接到 Unreal 编辑器 UI 的每一处：Tools 菜单、关卡编辑
 | :-- | :-- | :-- | :-- |
 | `DreamFX.RebuildAll` | **Rebuild DFX** | `Icons.Refresh` | 把每个 `.dfs` / `.dfe` / `.dfm` 压进 watcher 的构建队列，就像它们各自被保存过一样。队列排空后一条汇总 toast |
 | `DreamFX.VerifyAll` | **Verify DFX** | `Icons.Adjust` | 对照生成资产校验每个源码，什么都不写。一条 toast：干净，或者一个指向 Output Log 的漂移计数 |
-| `DreamFX.OpenWorkspace` | **Open DreamFX Workspace (VSCode)** | `Icons.OpenInExternalEditor` | 按当前源码根重写 `DFX/DreamFX.code-workspace`，然后启动它 |
+| `DreamFX.OpenWorkspace` | **Open DreamFX Workspace (VSCode)** | `Icons.OpenInExternalEditor` | 按当前源码根重写项目源码目录中的 `DreamFX.code-workspace`，然后启动它 |
 
 <a id="level-editor-toolbar"></a>
 
@@ -122,9 +122,9 @@ DreamFX 挂接到 Unreal 编辑器 UI 的每一处：Tools 菜单、关卡编辑
 
 *Rebuild DFX* 永远是全量重建：它是从保存所用的[增量构建](#incremental-build-on-save)里逃出来的出口。
 
-watcher 还会跟随 DFX 根之外的 `.dfs` `Parent` 链和发射器 `from` 引用。只有 DFX 根会被递归监视。每个根所在的目录、每个外部引用所在的目录以及该目录的父目录采用浅层监视——只监视直接子项——这样根或依赖目录被重命名、删除或替换时能被发现，而无需接收项目下的每一次写入（`Saved/`、`Intermediate/`、`DerivedDataCache/`）。缺失的引用通过其最近的现有祖先被监视，因此创建缺失的父目录或发射器源会恢复重建。目录移动、重命名、删除和重新扫描事件会使先前的依赖图和新发现的源都失效；一个被替换掉的被监视目录会重新订阅。外部源会触发其在根内的依赖项；它们不会仅仅因为被监视而获得独立构建目标。
+watcher 还会跟随源码根之外的 `.dfs` `Parent` 链和发射器 `from` 引用。只有源码根会被递归监视。每个根所在的目录、每个外部引用所在的目录以及该目录的父目录采用浅层监视——只监视直接子项——这样根或依赖目录被重命名、删除或替换时能被发现，而无需接收项目下的每一次写入（`Saved/`、`Intermediate/`、`DerivedDataCache/`）。缺失的引用通过其最近的现有祖先被监视，因此创建缺失的父目录或发射器源会恢复重建。目录移动、重命名、删除和重新扫描事件会使先前的依赖图和新发现的源都失效；一个被替换掉的被监视目录会重新订阅。外部源会触发其在根内的依赖项；它们不会仅仅因为被监视而获得独立构建目标。
 
-源的位置是它的 DFX 根加上它在该根内的路径，这也是戳记记录的全部内容（[源被记录的位置](../generation/provenance.md#where-the-source-is-recorded)）。移动或重命名一个源而不改变其内容，会使普通构建重新生成资产并更新其溯源。同一棵树在另一个绝对路径下签出——队友的机器、CI、测试主机——仍是相同位置，因此不会重建；从戳记打开或重建的命令会在本机查找该根，再把路径拼接到它上面。Verify 始终是只读的。
+源的位置是其源码根加上它在该根内的路径，这也是戳记记录的全部内容（[源被记录的位置](../generation/provenance.md#where-the-source-is-recorded)）。移动或重命名一个源而不改变其内容，会使普通构建重新生成资产并更新其溯源。同一棵树在另一个绝对路径下签出——队友的机器、CI、测试主机——仍是相同位置，因此不会重建；从戳记打开或重建的命令会在本机查找该根，再把路径拼接到它上面。Verify 始终是只读的。
 
 | Toast | 条件 |
 | :-- | :-- |
@@ -219,14 +219,14 @@ full rebuild (the asset changed since its last build)
 
 | | **Export .dfs** | **Adopt** |
 | :-- | :-- | :-- |
-| 写入到 | `DecompiledOutputDirectory`（默认 `DFX/Decompiled`） | 真实的源根目录——`<Project>/DFX/…` 或 `<Plugin>/DFX/…` |
+| 写入位置 | `DecompiledOutputDirectory`（默认 `<source directory>/Decompiled`） | 真正的源码根 —— `<Project>/DreamSource/FX/…` 或 `<Plugin>/DreamSource/FX/…`（当旧版 `DFX/` 正是当前使用的目录时，就是它） |
 | `Name=` 名称 | `Decompiled/<original directory>/<asset>`——一个**镜像** | 原始资产 |
 | 被构建拾取 | 是——保存其中一个会重建其镜像 | 是 |
 | 修改资产 | **永不** | 是：从新源文件重建它并标记来源 |
 | 无法表示的功能 | 警告，并在文件中列出它们 | **拒绝** |
 | 含义 | “让我以文本形式阅读和试玩这个” | “从现在起，这段文本是唯一的真相” |
 
-将两者区分开的是结构性的，而非流程性的：导出无法命名它来自哪个资产。 `/Game/FX/NS_X` 导出到 `DFX/Decompiled/Game/FX/NS_X.dfs`，其 `Name=` 是 `Decompiled/FX/NS_X`，因此构建会写入 `/Game/Decompiled/FX/NS_X`，而无论文件如何被编辑，原始资产都不会被触及。整个反编译树因此就是普通源文件——被监视、保存时构建、被 lint 并纳入 CI。
+将两者区分开的是结构性的，而非流程性的：导出无法命名它来自哪个资产。`/Game/FX/NS_X` 导出到 `DreamSource/FX/Decompiled/Game/FX/NS_X.dfs`，其 `Name=` 是 `Decompiled/FX/NS_X`，因此构建会写入 `/Game/Decompiled/FX/NS_X`，而无论文件如何被编辑，原始资产都不会被触及。整个反编译树因此就是普通源文件——被监视、保存时构建、被 lint 并纳入 CI。
 
 在此安排之前写入的导出仍会命名原始资产。它们会被以 [DFX8013](../diagnostics/DFX8xxx.md#dfx8013) 拒绝而不是被照样执行；重新导出会替换它们。
 
@@ -236,7 +236,7 @@ full rebuild (the asset changed since its last build)
 
 ### Adopt
 
-1. 根据资产的挂载点算出源路径：`/Game/FX/NS_X` → `<Project>/DFX/FX/NS_X.dfs`， `/MoonToon/FX/NS_X` → `<MoonToon>/DFX/FX/NS_X.dfs`。
+1. 根据资产的挂载点算出源路径：`/Game/FX/NS_X` → `<Project>/DreamSource/FX/FX/NS_X.dfs`，`/MoonToon/FX/NS_X` → `<MoonToon>/DreamSource/FX/FX/NS_X.dfs`。目录由[布局规则](../getting-started/project-layout.md#which-directory-is-read)选定，因此仍使用 `DFX/` 的项目或插件会收编进它的 `DFX/`。
 2. 如果该目标已存在，则**拒绝**，包括不完整或无效的源文件，或另一个 `.dfs` 已经声明了相同的目标资产。
 3. 反编译。如果有任何内容无法表示，则**拒绝**，并列出具体内容。
 4. 确认，列出要写入的文件和要重建的资产。
@@ -255,13 +255,13 @@ full rebuild (the asset changed since its last build)
 
 ### Open DreamFX Workspace (VSCode)
 
-重写 `DFX/DreamFX.code-workspace`，然后通过 VSCode → 操作系统默认编辑器 → Notepad 启动它。该文件**每次都会被完全重写，绝不合并**：手动添加的 `launch` 或 `tasks` 块会丢失。每用户的配置应放在 `DFX/.vscode/` 中。
+重写项目源码目录（`DreamSource/FX/`）中的 `DreamFX.code-workspace`，然后通过 VSCode → 操作系统默认编辑器 → Notepad 启动它。该文件**每次都会被完全重写，绝不合并**：手动添加的 `launch` 或 `tasks` 块会丢失。每用户配置应放在 `DreamSource/FX/.vscode/` 中。
 
 ```json
 {
   "folders": [
     { "name": "DreamFX Source", "path": "." },
-    { "name": "Plugin: DreamFX", "path": "../Plugins/DreamFX/DFX" }
+    { "name": "Plugin: DreamFX", "path": "../../Plugins/DreamFX/DreamSource/FX" }
   ],
   "settings": {
     "files.associations": { "*.dfs": "dreamfxlang", "*.dfe": "dreamfxlang", "*.dfm": "dreamfxlang" }
@@ -312,7 +312,9 @@ full rebuild (the asset changed since its last build)
 | **Incremental Build on Save** (*Workspace*) | `true` | watcher 由存盘触发的重建只写入自上次构建以来发生变化的内容，无法做到时回退为完整重建。*Rebuild DFX*、*Rebuild from Source* 和 **Rebuild them now** 始终完整重建。见[增量构建](incremental-builds.md) |
 | **Write Back to Source on Asset Save** (*Workspace*) | `false` | 保存一个生成系统时，把它的存储值写回它的 `.dfs`，就像 *Write Back to Source* 那样。DreamFX 自身的保存、自动保存、cook、commandlet 或运行时永远不会这样。见 [Write Back to Source](#write-back-to-source) |
 | **Write Back Structural Edits** (*Workspace*) | `false` | 允许写回不仅重写值，还可以添加和删除语句；关闭时只会报告这些改动，stack 保持不动。由命令和保存钩子读取 |
-| **Decompiled Output Directory** | `DFX/Decompiled` | *Export .dfs* / *Export .dfe* 的写入位置，相对项目目录。它是普通源码：被发现、被监视并被构建。这里的文件必须命名到 `Decompiled/` 命名空间（DFX8013） |
+| **Decompiled Output Directory** | 空 | *Export .dfs* / *Export .dfe* 的写入位置，相对项目目录。空表示项目源码目录（`DreamSource/FX/Decompiled`）内的 `Decompiled/`；旧默认值 `DFX/Decompiled` 也按同样方式读取。它是普通源码：会被发现、监视并构建。此处的文件必须命名到 `Decompiled/` 命名空间中的资产（DFX8013） |
+
+源码本身所在的位置是另一个页面：*Project Settings ▸ Dream Source ▸ FX ▸ Source Directory*，存储于 `Config/DefaultDreamSource.ini`，默认 `DreamSource/FX`。它在编辑器重启后生效。参见 [DreamSource 布局](../getting-started/project-layout.md#the-dreamsource-layout)。
 
 <a id="scripting-the-same-commands"></a>
 
@@ -347,8 +349,38 @@ UnrealEditor.exe "<Project>.uproject" -NoDreamFXEditor
 | 本页所有菜单、工具栏和右键菜单条目 | `-run=DreamFX` commandlet，它从来不用这些 |
 | source watcher 与存盘即重建 | 解析器、生成器、反编译器和设置对象 |
 | 生成资产守卫 | 已经生成并保存在磁盘上的资产 |
+| [桥接](#the-bridge) | Output Log 中针对旧版 `DFX/` 的弃用警告 |
+| [DreamSource 迁移提示](../getting-started/project-layout.md#the-migration-notice) | |
 
-commandlet 运行会经另一条路到达同样的状态：`IsRunningCommandlet()` 返回真，模块什么都不注册。
+commandlet 运行会经另一条路径到达同样的状态：`IsRunningCommandlet()` 返回 true，并且该模块不注册上述任何内容；与 `-NoDreamFXEditor` 一样，它只记录旧版 `DFX/` 警告。
+
+<a id="the-bridge"></a>
+
+## 桥接
+
+外部工具——[VSCode 扩展](vscode.md)、dream-mcp——与正在运行的编辑器之间的投放文件夹通道。请求是一个 JSON 文件；编辑器用另一个 JSON 文件作答。以此方式发送的构建由编辑器自身保存，因此不会有第二个进程写入相同的包，也不会产生引擎启动开销。桥接仅在交互式编辑器中运行：不在 `-NoDreamFXEditor` 下运行，也不在 commandlet 中运行。
+
+| 路径 | 存放内容 |
+| :-- | :-- |
+| `Intermediate/DreamSource/FX/Bridge/Requests/<id>.json` | 客户端写入的请求；编辑器关闭时写入的请求会留在磁盘上等待 |
+| `Intermediate/DreamSource/FX/Bridge/Responses/<id>.json` | 编辑器的应答：`protocol`、`requestId`、`ok`、`durationMs`、`message`、有则包含 `outputPath`、`diagnostics`。编辑器启动时会删除早前会话留下的应答 |
+| `Intermediate/DreamSource/FX/Bridge/status.json` | 心跳：`protocol`、`pid`、`project`、`projectDir`、`engineDir`、`pluginVersion`、`busy`、`busyAction`、`lastResult`、`heartbeatUtc` |
+| `Intermediate/DreamSource/fx.db` | 上一次应答的诊断信息，供未发送该请求的工具使用 |
+
+协议版本 `1`。操作有 `ping`、`build`、`verify`、`decompile`、`adopt`、`openAsset`、`revealSource`、`refreshIndex` 和 `pull`（[pull](pull.md#4e-editor-entry-point-the-bridge-pull-action)）。`refreshIndex` 写入[模块索引](#the-module-index)，不探测输入。
+
+在 [DreamSource 布局](../getting-started/project-layout.md#old-and-new-paths) 之前，该文件夹是 `Saved/DreamFX/Bridge/`，最后的诊断信息是其中的 `diagnostics.json`。除此之外，文件和协议没有变化；*Migrate* 会删除旧文件夹。
+
+`fx.db` 是一个 SQLite 数据库。每次应答后，编辑器会在一个事务中替换其 `diagnostics` 表：
+
+```sql
+meta(key, value)             -- schema = '1', producer = 'DreamFX@<version>', revision,
+                             -- diagnostics_revision, diagnostics_updated_utc
+diagnostics(seq, file, json) -- one row per diagnostic, seq from 0 in the response's order;
+                             -- json = {"file", "line", "column", "severity", "code", "message"}
+```
+
+它能像 `diagnostics.json` 那样在编辑器重启后保留。它是可重建的数据：当其模式不是此构建所写入的模式时，编辑器会删除其表并重新开始。
 
 <a id="the-module-index"></a>
 
@@ -358,7 +390,7 @@ commandlet 运行会经另一条路到达同样的状态：`IsRunningCommandlet(
 pwsh -File .skill/dfx.ps1 index
 ```
 
-写入 `DFX/.dfx-index.json`：搜索路径暴露的每个模块和动态输入，带其声明的 stack、分类、描述和 **input signature**。编辑器扩展读取该文件以提供补全和悬停——它不能询问引擎，因为每次 `dfx` 调用都会启动引擎，而有人正在打字时发生的任何事情都不能花掉几十秒。
+在项目源码目录（`DreamSource/FX/.dreamfx/index.db`，或项目仍使用 `DFX/` 时的 `DFX/.dreamfx/index.db`）中写入 `.dreamfx/index.db`：搜索路径暴露的每个模块和动态输入，以及其声明的 stack、分类、描述和 **input signature**。编辑器扩展读取该数据库以提供补全和悬停——它不能询问引擎，因为每次 `dfx` 调用都会启动引擎，而有人正在打字时发生的任何事情都不能花掉几十秒。
 
 两半，代价差异极大。stack 和元数据来自资产的 usage 位掩码，这是免费的——和引擎自带的 stack UI 用来过滤的是同一份列表。input signature 则是*探测*出来的，因为资产级 schema 完全遗漏了内联编辑条件和 static switch，而一个不含枚举形输入的补全列表比没有还糟。此处实测：571 个模块，不探测 2.9 秒，探测 8.1 秒。
 
@@ -367,17 +399,20 @@ pwsh -File .skill/dfx.ps1 index
 
 | 标志 | |
 | :-- | :-- |
-| `-Out <path>` | 写到 `DFX/.dfx-index.json` 以外的地方 |
+| `-Out <path>` | 写入 JSON 文件而不是数据库，并在其旁边放置 `.inflight` / `.quarantine` 文件 |
 | `-NoInputs` | 跳过探测。快，足以回答“存在什么” |
 | `-Retry` | 清除隔离并重新尝试每个模块——用于引擎升级之后 |
 
 索引会记录引擎路径和已启用的插件列表，因为正是它们令索引失效：不同的引擎就是不同的模块集合，而启用一个内容插件会多出一整个家族。目前还没有任何东西比较它们——那需要有一个实时编辑器来对照——所以重建是一条命令，而不是靠猜。
+
+数据库的表、为什么在模式不匹配时从不删除它，以及如何将旧的 `.dfx-index.json` 导入其中：[VSCode 与模块索引](vscode.md#what-is-in-indexdb)。
 
 <a id="see-also"></a>
 
 ## 另见
 
 - [快速上手](../getting-started/quickstart.md) —— 编辑器侧工作流，按顺序
+- [布局与命名](../getting-started/project-layout.md#the-dreamsource-layout)——源码、桥接和数据库所在的位置，以及从 `DFX/` 迁移
 - [语言参考](../language/README.md) —— 导出的文本是什么意思
 - [增量构建](incremental-builds.md) —— 一次保存会写什么，以及何时回退为完整重建
 - [pull](pull.md) —— *Write Back to Source* 背后的写回：它可以碰什么，拒绝什么

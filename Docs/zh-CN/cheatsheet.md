@@ -16,14 +16,14 @@ DreamFXLang 不是 HLSL、C++ 或任何其他 Niagara 工具的语法。**模块
 | `.dfe` | `Emitter(Name="…", Root="…") { … }` | 自身不构建任何内容 — 通过 `Emitter X from "…"` 复制到系统中 |
 | `.dfm` | `Module(…) { … }` 或 `DynamicInput(…) { … }` | a `UNiagaraScript` |
 
-源文件位于 `DFX/` 下。`Root="Game"`（或留空）构建到 `/Game` 下，`Root="Plugin.MyPlugin"` 构建到该插件下；`Name="Effects/NS_Spark"` 是它下面的路径。
+源文件位于 `DreamSource/FX/` 下（Project Settings > Dream Source > FX；仍在使用已弃用的 `DFX/` 的项目依然可以正常工作）。`Root="Game"`（或留空）构建到 `/Game` 下，`Root="Plugin.MyPlugin"` 构建到该插件下；`Name="Effects/NS_Spark"` 是它下面的路径。
 
 <a id="a-system"></a>
 
 ## 系统
 
 ```cpp
-// DFX/CheatSheet/NS_CheatSheetSparks.dfs -- a burst of sparks that fly out, fall and fade, once a second
+// DreamSource/FX/CheatSheet/NS_CheatSheetSparks.dfs -- a burst of sparks that fly out, fall and fade, once a second
 System(Name="CheatSheet/NS_CheatSheetSparks", Root="Game")
 {
     Settings = {
