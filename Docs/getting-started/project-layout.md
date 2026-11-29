@@ -137,10 +137,13 @@ buttons:
 2. Imports the old `.dfx-index.json`, `.inflight` and `.quarantine` files into `.dreamfx/index.db`,
    then deletes them. If that fails, nothing is lost: the files stay, and the next `dfx index` imports
    them.
-3. Rewrites the relative folder paths in `DreamFX.code-workspace` so they point where they did from
-   one level deeper.
+3. Rewrites the relative folder paths in `DreamFX.code-workspace` that lead outside the moved folder
+   so they point where they did from one level deeper; a folder inside it moved along and keeps its
+   path.
 4. Deletes `Saved/DreamFX/Bridge/`.
-5. Offers **Restart Now** / **Later**. The running editor keeps reading the old place until it restarts.
+5. Offers **Restart Now** / **Later**. Until the restart, the editor writes new sources, the index and
+   the workspace file into the new place, but builds on save watch the old one, so restart before you
+   go on editing.
 
 Close VSCode windows that have files in `DFX/` open before you press it. The notice appears only in
 an interactive editor: never in a commandlet, an automation run, an unattended session or under

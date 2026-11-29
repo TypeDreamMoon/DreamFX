@@ -73,6 +73,13 @@ namespace UE::DreamFX::Editor
 		 */
 		static FProjectSourceDirectory ResolveProjectSourceDirectory();
 
+		/**
+		 * The one exception to "fixed for the session": after a migration has moved the sources, the answer is worked
+		 * out again and the source roots rescanned, so nothing written before the restart recreates the folder that was
+		 * moved away. The watcher still follows the old folder until the restart the migration asks for.
+		 */
+		static void ReresolveAfterMigration();
+
 		/** ResolveProjectSourceDirectory().Directory. */
 		static FString GetProjectSourceDirectory();
 

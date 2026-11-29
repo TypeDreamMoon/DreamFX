@@ -106,6 +106,15 @@ namespace UE::DreamFX::Editor
 		return Memo.Resolved;
 	}
 
+	void FDreamFXPaths::ReresolveAfterMigration()
+	{
+		DreamFXPaths_FProjectSourceDirectoryMemo& Memo = DreamFXPaths_GProjectSourceDirectoryMemo;
+		Memo.ConfiguredRelative = DreamFXPaths_ConfiguredRelativeSourceDirectory();
+		Memo.Resolved = DreamFXPaths_ResolveProjectSourceDirectoryUncached(Memo.ConfiguredRelative);
+		Memo.bInitialized = true;
+		InvalidateSourceRoots();
+	}
+
 	FString FDreamFXPaths::GetProjectSourceDirectory()
 	{
 		return ResolveProjectSourceDirectory().Directory;

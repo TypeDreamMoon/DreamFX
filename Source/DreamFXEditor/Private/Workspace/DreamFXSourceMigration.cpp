@@ -279,7 +279,8 @@ namespace UE::DreamFX::Editor
 		// keeping its effects in their own repository) goes along untouched. The editor's own directory watcher can
 		// refuse it on Windows; then copy and delete, and if the delete is what fails, both folders exist and the
 		// configured one wins after the restart -- the notice then says to delete the old one, and nothing was lost.
-		if (!FileManager.Move(*Project.ConfiguredDirectory, *Project.LegacyDirectory, /*Replace=*/false, /*EvenIfReadOnly=*/true))
+		if (!FileManager.Move(*Project.ConfiguredDirectory, *Project.LegacyDirectory, /*Replace=*/false, /*EvenIfReadOnly=*/true,
+				/*Attributes=*/false, /*bDoNotRetryOrError=*/true))
 		{
 			IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
 			if (!PlatformFile.CopyDirectoryTree(*Project.ConfiguredDirectory, *Project.LegacyDirectory, /*bOverwriteAllExisting=*/false))
@@ -320,6 +321,10 @@ namespace UE::DreamFX::Editor
 		// What the DreamSource layout replaced: the old bridge folder, with its diagnostics.json. The next editor session
 		// listens in Intermediate/DreamSource/FX/Bridge instead.
 		DeleteTree(FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("DreamFX"), TEXT("Bridge"))));
+
+		// Until the restart, whatever writes a source, the index or the workspace file has to land in the new folder: the
+		// answer the session started with names a folder that is gone, and writing there would create it again.
+		FDreamFXPaths::ReresolveAfterMigration();
 
 		UE_LOG(LogDreamFX, Display, TEXT("DreamFX: moved '%s' to '%s'. Restart the editor to use it."),
 			*Project.LegacyDirectory, *Project.ConfiguredDirectory);
