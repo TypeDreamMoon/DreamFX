@@ -166,9 +166,8 @@ namespace UE::DreamFX::Editor
 
 			FGenerateOptions Options;
 			Options.bSave = true;
-			// The hash is what the watcher exists to react to, but the file may also have been
-			// rebuilt already by a manual run; forcing avoids a confusing "nothing happened" on save.
-			Options.bForce = true;
+			// 自动监听沿用生成器的时效检查，显式重建仍可绕过缓存。
+			Options.bForce = bAnnounceSuccess;
 
 			// A save is the iteration loop, so it patches what changed. A batch somebody asked for by
 			// name -- Rebuild DFX, Rebuild from Source, the bulk-backlog link -- is the escape hatch
@@ -202,8 +201,8 @@ namespace UE::DreamFX::Editor
 					const FGenerateResult Result = FEditorGeneration::GenerateFromFile(File, Options, Diagnostics);
 					bSucceeded = Result.bSucceeded;
 					UE_LOG(LogDreamFX, Display, TEXT("'%s' %s in %.2f s: %s"), *FPaths::GetCleanFilename(File),
-						bSucceeded ? TEXT("built") : TEXT("failed"), FPlatformTime::Seconds() - StartSeconds,
-						*Result.Incremental.ToString());
+						Result.bSkipped ? TEXT("skipped") : (bSucceeded ? TEXT("built") : TEXT("failed")), FPlatformTime::Seconds() - StartSeconds,
+						Result.bSkipped ? TEXT("up to date") : *Result.Incremental.ToString());
 					if (Result.bSkipped)
 					{
 						++Batch.Skipped;
