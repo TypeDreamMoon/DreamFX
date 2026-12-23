@@ -283,6 +283,9 @@ namespace UE::DreamFX::Editor
 			}
 			if (GPendingFiles.Num() == 0)
 			{
+				// An explicit command with no sources must not leak its success toast or force flag
+				// into the next ordinary save.
+				GAnnounceSuccess = false;
 				return true;
 			}
 
@@ -414,7 +417,14 @@ namespace UE::DreamFX::Editor
 		}
 
 		GLastChangeTime = FPlatformTime::Seconds();
-		GAnnounceSuccess |= bAnnounceSuccess;
+		if (Files.Num() == 0)
+		{
+			GAnnounceSuccess = false;
+		}
+		else
+		{
+			GAnnounceSuccess |= bAnnounceSuccess;
+		}
 		return Files.Num();
 	}
 

@@ -160,8 +160,8 @@ carried a position all along; before this it only reached the log.
 ### Rebuild from Source
 
 Queues the source named in the asset's stamp into the same watcher queue a save uses, and drains the
-queue at once instead of after the debounce. So it is the same forced rebuild as a save, with the same
-toasts as *Rebuild DFX*, and it cannot succeed where saving the file would fail. It rebuilds in full, never incrementally, so it is
+queue at once instead of after the debounce. It is an explicit forced rebuild with the same toasts as
+*Rebuild DFX*, and it cannot succeed where saving the file would fail. It rebuilds in full, never incrementally, so it is
 also the way to get the reference answer for an asset that looks wrong after a save.
 
 A standalone script (`.dfm`) whose editor is open gets one more step. The Niagara script editor edits

@@ -42,7 +42,7 @@
 
 ### 修复
 
-- 编辑器监听到重复保存时跳过已是最新的资产，避免重复写包。显式重建仍会强制执行。
+- 编辑器监听到重复保存时跳过已是最新的资产，避免重复写包。显式重建仍会强制执行；空项目执行重建后不会把强制状态泄漏到下一次普通保存。
 
 - **往返后值被静默改变（[#53](https://github.com/TypeDreamMoon/DreamFX/issues/53)）**：`DynamicMesh` 为生成的 writer / draw 发射器写了 `FixedBounds`，却没有把 `CalculateBoundsMode` 设为 `Fixed`，发射器仍是 Dynamic，引擎不读这个盒子，`Bounds` 成了死值，反编译器按模式跳过盒子，往返后回到默认 ±100；现在这些发射器同时写 `CalculateBoundsMode = Fixed`。系统设置表（生成器 `SystemSettings` 与反编译器 `SystemSettingFields`）补上 `Determinism`、`RandomSeed`、`InitialOwnerVelocityFromActor`，系统级的这三项往返后不再回到引擎默认值。这两处 `mirror-diff` L1/L2 都看不出来，只有 `asset-diff -DumpFacts` 逐值对比才会发现。
 

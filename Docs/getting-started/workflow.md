@@ -5,7 +5,8 @@ description: Save-to-rebuild, live preview, the bulk-rebuild gate, the two hard 
 
 ## Save to rebuild
 
-The editor watches every source root (`DreamSource/FX/` and each plugin's). Save a source, it rebuilds, and the generated asset refreshes.
+The editor watches every source root (`DreamSource/FX/` and each plugin's). Save a source, the watcher
+runs the rebuild path, and an asset whose plan is already current is reported as up to date without a package write.
 Leave that asset open in the Niagara editor and it is your live preview, at no setup cost.
 
 A failed build toasts with an **Open in VSCode** link that jumps to the offending line and column.
@@ -86,7 +87,7 @@ Completion and hover come from the module index, `DreamSource/FX/.dreamfx/index.
 or when a new content plugin is enabled.
 
 ### Save
-Saving rebuilds. The Niagara preview refreshes. On a failure, the toast's **Open in VSCode** link
+Saving runs the watcher. Current assets are skipped without a package write, while stale assets rebuild and the Niagara preview refreshes. On a failure, the toast's **Open in VSCode** link
 lands on the line.
 
 ### Check
