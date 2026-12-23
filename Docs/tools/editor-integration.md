@@ -160,8 +160,8 @@ carried a position all along; before this it only reached the log.
 ### Rebuild from Source
 
 Queues the source named in the asset's stamp into the same watcher queue a save uses, and drains the
-queue at once instead of after the debounce. So it is the same forced rebuild as a save, with the same
-toasts as *Rebuild DFX*, and it cannot succeed where saving the file would fail. It rebuilds in full, never incrementally, so it is
+queue at once instead of after the debounce. It is an explicit forced rebuild with the same toasts as
+*Rebuild DFX*, and it cannot succeed where saving the file would fail. It rebuilds in full, never incrementally, so it is
 also the way to get the reference answer for an asset that looks wrong after a save.
 
 A standalone script (`.dfm`) whose editor is open gets one more step. The Niagara script editor edits
@@ -172,6 +172,8 @@ prompt keeps the editor and skips the rebuild, with a toast saying so. A script 
 open is rebuilt without opening one. System editors work on the asset itself and are left open.
 
 ### Incremental build on save
+
+When the watcher receives a save event for a source whose generated asset is already up to date, it logs a skip and leaves the package untouched. Use **Rebuild DFX** or **Rebuild from Source** to force a rebuild.
 
 A save does not clear and rewrite the whole system. Each successful build stores a *plan digest* in the
 asset's package metadata (`DreamFX.PlanDigest`, next to the provenance stamp), and the watcher's next
