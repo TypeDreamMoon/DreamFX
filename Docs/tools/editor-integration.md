@@ -173,6 +173,8 @@ open is rebuilt without opening one. System editors work on the asset itself and
 
 ### Incremental build on save
 
+When the watcher receives a save event for a source whose generated asset is already up to date, it logs a skip and leaves the package untouched. Use **Rebuild DFX** or **Rebuild from Source** to force a rebuild.
+
 A save does not clear and rewrite the whole system. Each successful build stores a *plan digest* in the
 asset's package metadata (`DreamFX.PlanDigest`, next to the provenance stamp), and the watcher's next
 build compares the new plan with it and writes only the difference: changed argument values, a stack
