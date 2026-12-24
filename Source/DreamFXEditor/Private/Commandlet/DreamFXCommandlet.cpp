@@ -1129,8 +1129,84 @@ UDreamFXCommandlet::UDreamFXCommandlet()
 	ShowErrorCount = false;
 }
 
+bool UDreamFXCommandlet::ParseLossConfirmation(const FString& Params, FString& OutId)
+{
+	OutId.Reset();
+	if (!Params.Contains(TEXT("AllowLossyRebuild"))) { return true; }
+
+	// Inspect each token, including duplicate or empty values that FParse::Value would hide.
+	const TCHAR* Cursor = *Params;
+	FString Token;
+	FString File;
+	int32 IdCount = 0;
+	int32 FileCount = 0;
+	bool bForce = false;
+	bool bConflict = false;
+	while (*Cursor)
+	{
+		FParse::Token(Cursor, Token, false);
+		if (!Token.RemoveFromStart(TEXT("-")) && !Token.RemoveFromStart(TEXT("/")))
+		{
+			bConflict = true;
+			continue;
+		}
+		FString Key, Value;
+		if (!Token.Split(TEXT("="), &Key, &Value)) { Key = Token; }
+		if (Key.StartsWith(TEXT("AllowLossyRebuild")))
+		{
+			++IdCount;
+			if (!Key.Equals(TEXT("AllowLossyRebuild"), ESearchCase::IgnoreCase)) { return false; }
+			OutId = Value.TrimQuotes();
+		}
+		else if (Key.Equals(TEXT("File"), ESearchCase::IgnoreCase))
+		{
+			++FileCount;
+			File = Value.TrimQuotes();
+		}
+		else if (Token.Equals(TEXT("Force"), ESearchCase::IgnoreCase))
+		{
+			bForce = true;
+		}
+		else
+		{
+			static const TSet<FName> Conflicts = {
+				TEXT("All"), TEXT("NoSave"), TEXT("Incremental"), TEXT("Verify"), TEXT("Lint"),
+				TEXT("Schema"), TEXT("Index"), TEXT("ListModules"), TEXT("ListDynamicInputs"),
+				TEXT("Decompile"), TEXT("DecompileAll"), TEXT("Coverage"), TEXT("AssetDiff"),
+				TEXT("MirrorDiff"), TEXT("Rename"), TEXT("Graph"), TEXT("Pull"), TEXT("DreamFXSaveFailedBuilds")
+			};
+			bConflict |= Conflicts.Contains(FName(*Key));
+		}
+	}
+	// FParse searches the whole command line. Reject the same alternate dispatch keys even
+	// if a malformed quoted token hid them from token-level validation above.
+	FString Selected;
+	for (const TCHAR* Mode : { TEXT("Schema="), TEXT("Decompile="), TEXT("Rename="), TEXT("Pull=") })
+	{
+		if (FParse::Value(*Params, Mode, Selected)) { return false; }
+	}
+	if (IdCount != 1 || FileCount != 1 || !bForce || bConflict || OutId.Len() != 40
+		|| !File.EndsWith(TEXT(".dfs")) || !FParse::Value(*Params, TEXT("File="), Selected)
+		|| !Selected.Equals(File, ESearchCase::CaseSensitive) || !FParse::Param(*Params, TEXT("Force")))
+	{
+		return false;
+	}
+	for (TCHAR Character : OutId)
+	{
+		if (!FChar::IsHexDigit(Character)) { return false; }
+	}
+	return true;
+}
+
 int32 UDreamFXCommandlet::Main(const FString& Params)
 {
+	FString ConfirmedLossId;
+	if (!ParseLossConfirmation(Params, ConfirmedLossId))
+	{
+		UE_LOG(LogDreamFX, Error, TEXT("Use -AllowLossyRebuild=<40-hex LossId> only with one -File=<system.dfs> -Force. No other mode, -All, -NoSave or -Incremental is allowed."));
+		return 1;
+	}
+
 	// plan-v6 P2. An editor open on this project writes the same packages this run is about to write,
 	// and the loser of that race is whichever one saves second. A warning rather than a refusal: this
 	// cannot tell *which* project the editor has open, and being wrong about that should cost a line
@@ -1245,11 +1321,10 @@ int32 UDreamFXCommandlet::Main(const FString& Params)
 	Options.bVerifyOnly = FParse::Param(*Params, TEXT("Verify"));
 	Options.bStrictVersions = FParse::Param(*Params, TEXT("StrictVersions"));
 	Options.bForce = FParse::Param(*Params, TEXT("Force"));
-	// The same switch read twice, because it answers two different questions and only a human at a
-	// command line has answered both: "rebuild even though the hash says it is current", and "write
-	// even though the rebuild drops facts the text cannot express". The in-editor callers set the
-	// first without meaning the second (see FGenerateOptions::bForceLossyRebuild).
-	Options.bForceLossyRebuild = Options.bForce;
+	Options.ConfirmedLossId = ConfirmedLossId;
+	Options.bSafetyPreflight = FParse::Param(*Params, TEXT("NoSave")) && !Options.bVerifyOnly;
+	TSet<FName> ClaimedPackages;
+	Options.ClaimedPackages = Options.bVerifyOnly ? nullptr : &ClaimedPackages;
 	Options.bSave = !FParse::Param(*Params, TEXT("NoSave")) && !Options.bVerifyOnly;
 	// Off by default here: a command-line build is what CI and the gate run, and those want the
 	// full rebuild's answer, not a patch on top of whatever the last build left.

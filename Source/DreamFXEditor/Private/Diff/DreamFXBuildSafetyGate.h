@@ -7,6 +7,9 @@ class UNiagaraSystem;
 
 namespace UE::DreamFX::Editor
 {
+	struct FGenerateOptions;
+	struct FLossReview;
+
 	/**
 	 * What one asset held when a build opened it.
 	 *
@@ -116,7 +119,7 @@ namespace UE::DreamFX::Editor
 
 			/**
 			 * How the decision was reached, because the reader is the one who decides whether to reach
-			 * for -Force: None -- the fact vanished, or a copy of it did, and no rule could have
+			 * for confirmation: None -- the fact vanished, or a copy of it did, and no rule could have
 			 * allowed it; Deterministic -- the source's declarations were consulted and do not name
 			 * it; Suspected -- there is no declaration record for that structure at all.
 			 */
@@ -181,15 +184,12 @@ namespace UE::DreamFX::Editor
 		 * Compares the snapshot against the asset as it stands now -- after the build, after the
 		 * compile, immediately before the save -- and reports every fact that is about to be lost.
 		 *
-		 * @param bForceFromCommandLine  `-Force`: report the losses and write anyway, instead of
-		 *                               refusing. Overriding a refusal is allowed because the losses
-		 *                               are still logged at warning severity with the same detail, so
-		 *                               the run is accountable afterwards either way.
-		 * @return true when the caller may save. False means nothing was written, so the asset still
-		 *         holds every fact the diagnostics name.
+		 * Returns true for a clean build or a matching confirmation after a verified package backup.
+		 * A preflight reports exactly the same losses without granting permission or saving anything.
 		 */
 		static bool CheckBeforeSave(UNiagaraSystem* System, const FBuildSafetySnapshot& Before,
-			const FDeclaredFacts& Declared, bool bForceFromCommandLine, const FString& AssetPath,
+			const FDeclaredFacts& Declared, const FGenerateOptions& Options, FLossReview& Review,
+			const FString& AssetPath, const FString& SourceFile, const FString& SourceHash,
 			const FSourceLocation& Location, FDiagnosticSink& Diagnostics);
 	};
 }

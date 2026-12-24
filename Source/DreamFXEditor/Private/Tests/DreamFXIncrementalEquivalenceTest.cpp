@@ -151,7 +151,7 @@ namespace UE::DreamFX::Editor::IncrementalEquivalence
 		ForceIncremental = 1 << 1,
 
 		/**
-		 * Both tracks build with `-Force`'s override of the safety gate, for an edit the gate refuses
+		 * Both disposable tracks record warnings for an edit the gate refuses
 		 * in the full rebuild too. It reads an edit as a loss whenever a stored constant stops being the
 		 * value it held and the text does not name that input: a stage added or removed (the engine
 		 * re-derives `SimStageExecutionLoops`), an argument inside a dynamic input chain, a gated input
@@ -838,13 +838,13 @@ namespace UE::DreamFX::Editor::IncrementalEquivalence
 				Incremental.bSave = true;
 				Incremental.bIncremental = true;
 				Incremental.bForce = (Mutation.Flags & ForceIncremental) != 0;
-				Incremental.bForceLossyRebuild = (Mutation.Flags & AllowLoss) != 0;
+				if (Mutation.Flags & AllowLoss) { Incremental.DisposableAutomationPackage = A.PackageName; }
 
 				FGenerateOptions Full;
 				Full.bSave = true;
 				Full.bForce = true;
 				Full.bIncremental = false;
-				Full.bForceLossyRebuild = (Mutation.Flags & AllowLoss) != 0;
+				if (Mutation.Flags & AllowLoss) { Full.DisposableAutomationPackage = B.PackageName; }
 
 				FStepRecord Record;
 				Record.Fixture = Fixture.Name;
@@ -999,7 +999,7 @@ namespace UE::DreamFX::Editor::IncrementalEquivalence
 						*Label, bRefusedA ? TEXT("incremental") : TEXT("full"), bRefusedA ? TEXT("full") : TEXT("incremental"),
 						bRefusedA ? TEXT("Incremental") : TEXT("Full"), *Refused.ErrorText));
 					FGenerateOptions Forced = bRefusedA ? OptionsA : OptionsB;
-					Forced.bForceLossyRebuild = true;
+					Forced.DisposableAutomationPackage = bRefusedA ? A.PackageName : B.PackageName;
 					UE_LOG(LogDreamFXIncremental, Verbose, TEXT("DFXINCR %s: building the refused track again with the override"), *Label);
 					Refused = Build(WithName(Text, bRefusedA ? A : B), bRefusedA ? A : B, Forced);
 				}

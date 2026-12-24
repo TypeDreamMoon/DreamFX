@@ -16,7 +16,7 @@ namespace UE::DreamFX::Editor
 		// A sidecar can be larger than an array indexed by int32. Hash it in bounded chunks.
 		static bool Fingerprint(const FString& Path, FLossReview::FFile& File)
 		{
-			TUniquePtr<FArchive> Reader(IFileManager::Get().CreateFileReader(*Path));
+			TUniquePtr<FArchive> Reader(IFileManager::Get().CreateFileReader(*Path, FILEREAD_Silent));
 			if (!Reader) { return false; }
 			File.Size = Reader->TotalSize();
 			if (File.Size < 0) { return false; }
@@ -118,7 +118,7 @@ namespace UE::DreamFX::Editor
 		SourceHash = EffectiveSourceHash;
 		PackageFile = FPaths::ConvertRelativePathToFull(FPackageName::LongPackageNameToFilename(
 			AssetPath, FPackageName::GetAssetPackageExtension()));
-		if (SourceHash.IsEmpty() || !ReadPackage(PackageFile, Files)) { return false; }
+		if (SourceFile.IsEmpty() || SourceHash.IsEmpty() || !ReadPackage(PackageFile, Files)) { return false; }
 
 		// Length-prefix every field, including fact text which can itself contain delimiters.
 		FString Payload;

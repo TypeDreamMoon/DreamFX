@@ -2,6 +2,8 @@
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 
 #include "Diff/DreamFXAssetFacts.h"
+#include "Diff/DreamFXLossReview.h"
+#include "Generation/DreamFXGenerator.h"
 #include "DreamFXModule.h"
 #include "DreamFXTypes.h"
 #include "HAL/FileManager.h"
@@ -426,12 +428,28 @@ namespace UE::DreamFX::Editor
 	}
 
 	bool FBuildSafetyGate::CheckBeforeSave(UNiagaraSystem* System, const FBuildSafetySnapshot& Before,
-		const FDeclaredFacts& Declared, bool bForceFromCommandLine, const FString& AssetPath,
+		const FDeclaredFacts& Declared, const FGenerateOptions& Options, FLossReview& Review,
+		const FString& AssetPath, const FString& SourceFile, const FString& SourceHash,
 		const FSourceLocation& Location, FDiagnosticSink& Diagnostics)
 	{
+		auto RefuseLoss = [&](int32 NumLost, const FString& ReportFile)
+		{
+			Diagnostics.Error(TEXT("DFX8018"), Location, FString::Printf(
+				TEXT("'%s' was not saved. Rebuilding would drop %d undeclared fact(s). LossId=%s. %sReview the list above and %s. -Force alone never permits loss."),
+				*AssetPath, NumLost, *Review.LossId,
+				Options.ConfirmedLossId.IsEmpty() ? TEXT("") : TEXT("Confirmation mismatch. "), *ReportFile));
+			return false;
+		};
+		auto CleanBuild = [&]()
+		{
+			if (Options.ConfirmedLossId.IsEmpty()) { return true; }
+			Diagnostics.Error(TEXT("DFX8018"), Location, FString::Printf(
+				TEXT("'%s' no longer has the reviewed losses. Nothing saved. Remove -AllowLossyRebuild and review again."), *AssetPath));
+			return false;
+		};
 		if (!Before.bCaptured || System == nullptr)
 		{
-			return true;
+			return CleanBuild();
 		}
 
 		TArray<FString> RawAfter;
@@ -485,30 +503,47 @@ namespace UE::DreamFX::Editor
 					TEXT("build safety: '%s' still holds all %d fact(s) after the rebuild."),
 					*AssetPath, Comparison.BeforeCount);
 			}
-			return true;
+			return CleanBuild();
 		}
 
-		// Both lists, not just the losses: after a -Force save the asset no longer holds what it held
-		// before, so this is the only record of it, and a truncated console line is not a record.
-		const FString DumpDir = FPaths::ProjectSavedDir() / TEXT("DreamFX/BuildSafety");
-		const FString BaseName = FPackageName::GetShortName(AssetPath);
-		IFileManager::Get().MakeDirectory(*DumpDir, /*Tree=*/true);
-		TArray<FString> BeforeFacts;
-		CollectComparableFacts(Before.Facts, BeforeFacts);
-		TArray<FString> AfterFacts;
-		CollectComparableFacts(RawAfter, AfterFacts);
-		FFileHelper::SaveStringArrayToFile(BeforeFacts, *(DumpDir / BaseName + TEXT(".before.facts")),
-			FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
-		FFileHelper::SaveStringArrayToFile(AfterFacts, *(DumpDir / BaseName + TEXT(".after.facts")),
-			FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
-		FFileHelper::SaveStringArrayToFile(ReportedFacts, *(DumpDir / BaseName + TEXT(".lost.facts")),
-			FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+#if WITH_AUTOMATION_TESTS
+		// Explicitly scoped to the two disposable tracks of the incremental equivalence suite.
+		if (GIsAutomationTesting && AssetPath.StartsWith(TEXT("/Game/DreamFXAutomation/NS_Incr"))
+			&& Options.DisposableAutomationPackage == AssetPath)
+		{
+			Diagnostics.Warning(TEXT("DFX8018"), Location, FString::Printf(
+				TEXT("Disposable incremental fixture '%s' lost %d fact(s)."), *AssetPath, Reported.Num()));
+			return true;
+		}
+#endif
 
-		auto Report = [bForceFromCommandLine](const FString& Line)
+		TArray<FString> BeforeFacts, AfterFacts;
+		CollectComparableFacts(Before.Facts, BeforeFacts);
+		CollectComparableFacts(RawAfter, AfterFacts);
+		const bool bReady = Review.Identify(AssetPath, SourceFile, SourceHash, BeforeFacts, AfterFacts, Reported);
+		const bool bConfirmed = bReady && Options.bSave && Options.bForce && !Options.bIncremental
+			&& Review.LossId.Equals(Options.ConfirmedLossId, ESearchCase::IgnoreCase);
+		const bool bBackedUp = bConfirmed && Review.Backup();
+		const bool bReported = bReady && Review.WriteReport(
+			!bConfirmed ? TEXT("refused") : bBackedUp ? TEXT("confirmed") : TEXT("backupFailed"), Reported);
+		const bool bAllowed = bBackedUp && bReported;
+		auto SaveFacts = [&Review](const TCHAR* Name, const TArray<FString>& Facts)
+		{
+			return FFileHelper::SaveStringArrayToFile(Facts, *(Review.Directory / Name),
+				FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+		};
+		if (bReported && (!SaveFacts(TEXT("before.facts"), BeforeFacts)
+			|| !SaveFacts(TEXT("after.facts"), AfterFacts) || !SaveFacts(TEXT("lost.facts"), ReportedFacts)))
+		{
+			Diagnostics.Error(TEXT("DFX8018"), Location, TEXT("Failed to write the safety review facts. Nothing saved."));
+			return false;
+		}
+
+		auto Report = [bAllowed](const FString& Line)
 		{
 			// Warning once the save is allowed, error while it is not: the severity has to match what
 			// the run is about to do, or a forced build reads as a failed one in the log.
-			if (bForceFromCommandLine)
+			if (bAllowed)
 			{
 				UE_LOG(LogDreamFX, Warning, TEXT("%s"), *Line);
 			}
@@ -523,7 +558,7 @@ namespace UE::DreamFX::Editor
 			*AssetPath, Comparison.BeforeCount, Comparison.AfterCount, Comparison.Candidates, Reported.Num(), Comparison.Gained));
 
 		// Beside the refusals rather than folded into their count: the two are different answers, and a
-		// reader who has to reach for -Force should be able to see how much of what went was not drift
+		// reader reviewing a loss should be able to see how much of what went was not drift
 		// -- otherwise the next refusal looks larger than it is and the gate teaches bypassing.
 		if (Collapsed.Num() > 0)
 		{
@@ -558,23 +593,24 @@ namespace UE::DreamFX::Editor
 		if (Reported.Num() > MaxReported)
 		{
 			Report(FString::Printf(
-				TEXT("            lost | ... and %d more; the complete list is beside the other two"),
+				TEXT("            lost | ... and %d more; see the review report for the complete list"),
 				Reported.Num() - MaxReported));
 		}
 
-		const FString DumpPattern = DumpDir / BaseName + TEXT(".{before,after,lost}.facts");
-
-		if (!bForceFromCommandLine)
+		if (!bReported || (bConfirmed && !bBackedUp))
 		{
 			Diagnostics.Error(TEXT("DFX8018"), Location, FString::Printf(
-				TEXT("'%s' was not saved: rebuilding it would drop %d fact(s) this source cannot express, and a save would destroy them. They are listed above, and the asset still holds every one of them. -Force writes anyway; full lists in %s"),
-				*AssetPath, Reported.Num(), *DumpPattern));
+				TEXT("'%s' was not saved. Could not verify the original package, backup or review report for %d loss(es). Check access and free space. Review directory: %s"),
+				*AssetPath, Reported.Num(), *Review.Directory));
 			return false;
 		}
 
+		const FString ReportFile = Review.Directory / TEXT("report.json");
+		if (!bAllowed) { return RefuseLoss(Reported.Num(), ReportFile); }
+
 		Diagnostics.Warning(TEXT("DFX8018"), Location, FString::Printf(
-			TEXT("'%s' was saved with -Force after dropping %d fact(s) this source cannot express -- the asset no longer holds them. They are listed above; full lists in %s"),
-			*AssetPath, Reported.Num(), *DumpPattern));
+			TEXT("'%s': confirmed %d loss(es). LossId=%s. Backup verified before save. Review: %s"),
+			*AssetPath, Reported.Num(), *Review.LossId, *ReportFile));
 		return true;
 	}
 }
