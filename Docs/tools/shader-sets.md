@@ -25,14 +25,17 @@ materials need to stay on disk for Niagara to resolve them in the next process.
 
 ```powershell
 & $set -Project ./MyGame.uproject -CheckOnly
-& $set -Project ./MyGame.uproject -Preview -Width 1920 -Height 1080
+& $set -Project ./MyGame.uproject -Preview -Video -Width 1920 -Height 1080 -FrameRate 60
 ```
 
 A regular run builds only the named set. It overwrites its generated packages from the project
 sources. Preserve intentional asset edits first. The driver never authorizes a lossy Niagara save.
 `-CheckOnly` runs shader front-end checks and FX lint. Real shader and rendering failures require the
 build and preview. Reports are under a fresh directory in `Saved/DreamFX/Sets` or the given `-Out`
-directory. See [visual regression](visual-regression.md) for preview dependencies.
+directory. Open its `index.html` to review the systems together. `-Video` requires FFmpeg and adds
+a looping H.264 player. A capture set can also be indexed independently with
+`Tools/Visual/New-DreamFXGallery.ps1 -Set <manifest> -Captures <directory>` in the plugin folder.
+See [visual regression](visual-regression.md) for preview dependencies.
 
 ## Use another set
 
@@ -54,5 +57,7 @@ filenames. This deliberately small format leaves the rest of the project alone.
 In this example the shader is `DreamSource/Shader/VFX/Blade/M_Stroke.dss` and exports
 `void M_Stroke(inout material m)`. The FX file is `DreamSource/FX/VFX/Blade/NS_Slash.dfs`, with the
 header `System(Name="VFX/Blade/NS_Slash", Root="Game")` and a material reference to
-`/Game/VFX/Blade/M_Stroke`. Capture length is in frames at 30 Hz and camera distance is in centimetres.
-Use `-Engine` to select the engine root when a test host uses a different engine association.
+`/Game/VFX/Blade/M_Stroke`. The system's `frames` field specifies duration in 30 Hz frames.
+`-FrameRate` changes simulation and capture frequency while keeping this duration to the nearest
+frame. The camera distance is in centimetres. Optional `title`, per-system `label` and `poster`
+(time in seconds) control the gallery. Use `-Engine` to select the engine root when a test host uses a different engine association.

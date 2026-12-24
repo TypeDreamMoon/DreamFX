@@ -18,10 +18,11 @@ Use a separate Unreal Engine 5.8 project with Niagara, DreamFX and DreamShader 2
 Run this in your demo project root, substituting your project file for `Demo.uproject`.
 
 ```powershell
-pwsh -NoProfile -File Plugins/DreamFX/Tools/Build-DreamFXSet.ps1 -Project Demo.uproject -Install -Preview
+pwsh -NoProfile -File Plugins/DreamFX/Tools/Build-DreamFXSet.ps1 -Project Demo.uproject -Install -Preview -Video -FrameRate 60 -Width 1920 -Height 1080
 ```
 
-For subsequent edits, work in the project's `DreamSource/` and omit `-Install` to rebuild those copies.
+Open the generated gallery's `index.html` to play all four systems. MP4 output requires FFmpeg.
+Omit `-Video` for frame viewers and contact sheets only. For subsequent edits, work in the project's `DreamSource/` and omit `-Install` to rebuild those copies.
 
 ### Manual build
 
@@ -31,7 +32,7 @@ For subsequent edits, work in the project's `DreamSource/` and omit `-Install` t
 
 ## Staging
 
-Use a stationary 16:9 camera with a 45° horizontal field of view and a dark background. Aim at the effect origin from 600 cm away, looking down 10° along the negative X axis. With the component at the origin, the camera is approximately at `(591, 0, 104)` with rotation `Pitch=-10, Yaw=180, Roll=0`. Lock exposure. Start with restrained bloom to preserve the dark gaps between facets.
+Use a stationary 16:9 camera with a 45° horizontal field of view and a dark background. Aim at the effect origin from 720 cm away, looking down 10° along the negative X axis. With the component at the origin, the camera is approximately at `(709, 0, 125)` with rotation `Pitch=-10, Yaw=180, Roll=0`. Lock exposure. Start with restrained bloom to preserve the dark gaps between facets.
 
 Start `NS_IrisCombo` once. Its emitter stacks trigger Seal at 0 s, Cross at 1.31 s and Bloom at 1.63 s. Hold through 3.1 s for the last sparks. To retime the combo, edit the `SpawnTime` values in this system only, extending `LoopDuration` beyond the last spawn if necessary. A particle's normalized age drives its shader, so these timings are relative to activation.
 

@@ -60,7 +60,26 @@ exit 0
     if ((Get-Content -LiteralPath $destination -Encoding utf8) -cne '// local modification') { throw 'Install overwrote a source' }
     Write-Fixture (Join-Path $base 'Game Host/Config/DefaultDreamSource.ini') "[/Script/DreamFXEditor.DreamFXSourceSettings]`nSourceDirectory=MyFX"
     Expect-Error 'expects DreamSource/FX'
-    Write-Output 'Set preflight, stage ordering and preservation checks passed.'
+    # Gallery reads saved capture settings, including frame rates other than 30 Hz.
+    $gallery = Join-Path $base 'Captured'
+    $manifest = Join-Path $base 'Gallery.json'
+    Write-Fixture $manifest '{"version":1,"title":"Test </script>","folder":"Fire","systems":[{"name":"NS_Trace"},{"name":"NS_Flame","poster":0.033}]}'
+    foreach ($name in 'NS_Trace','NS_Flame') {
+        $frames = @(@{index=0; pixels=1; time=0.016})
+        if ($name -eq 'NS_Flame') { $frames += @{index=1; pixels=2; time=0.033} }
+        $run = @{version=1;asset="/Game/Fire/$name";settings=@{width=320;height=180;step=1.0/60;stride=1};frames=$frames}
+        Write-Fixture (Join-Path $gallery "$name/review/report.json") ($run | ConvertTo-Json -Depth 4)
+        Write-Fixture (Join-Path $gallery "$name/review/index.html") 'preview'
+        Write-Fixture (Join-Path $gallery "$name/frame_0000.png") 'frame 0'
+        Write-Fixture (Join-Path $gallery "$name/frame_0001.png") 'frame 1'
+    }
+    & (Join-Path $repo 'Tools/Visual/New-DreamFXGallery.ps1') -Captures $gallery -Set $manifest
+    $html = Get-Content -LiteralPath (Join-Path $gallery 'index.html') -Encoding utf8 -Raw
+    $json = [regex]::Match($html, '<script id="catalog" type="application/json">(.*)</script>').Groups[1].Value
+    $catalog = $json | ConvertFrom-Json
+    if ($json.Contains('</script>') -or $catalog.takes[0].poster -ne 'NS_Flame/frame_0001.png' -or
+        $catalog.takes[0].fps -ne 60 -or $catalog.takes[0].video -or $catalog.takes.Count -ne 2) { throw 'Bad gallery order or poster' }
+    Write-Output 'Set preflight, stage ordering, preservation and gallery checks passed.'
 } finally {
     $folder = Get-Item -LiteralPath $base -ErrorAction SilentlyContinue
     if ($folder -and $folder.Parent.FullName -eq $temp -and $folder.Name -match '^set-[a-f0-9]{32}$') {

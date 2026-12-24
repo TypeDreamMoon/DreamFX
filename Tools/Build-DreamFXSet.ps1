@@ -15,6 +15,7 @@ param(
     [switch]$CheckOnly,
     [switch]$Preview,
     [switch]$Video,
+    [ValidateRange(1,120)][int]$FrameRate = 30,
     [string]$Out,
     [string]$Python = 'python',
     [ValidateRange(16,4096)][int]$Width = 1280,
@@ -129,6 +130,7 @@ if ($data.Contains('emitters')) {
 foreach ($fx in $data.systems) {
     Add-Source $fx.name 'FX' 'dfs'
     if ($fx.frames -isnot [long] -or $fx.frames -lt 1 -or $fx.frames -gt 10000 -or
+        ($Preview -and $fx.frames * $FrameRate / 30.0 -gt 10000) -or
         [double]$fx.distance -lt 1 -or [double]$fx.distance -gt 1.e8) { throw "Invalid preview settings for $($fx.name)" }
 }
 if ($Preview) {
@@ -153,7 +155,8 @@ if ($Install) {
 
 function Invoke-SetDriver {
     param([string]$Driver, [string[]]$Arguments)
-    & (Get-Process -Id $PID).Path -NoProfile -File $Driver @Arguments @common
+    $shell = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
+    & $shell -NoProfile -File $Driver @Arguments @common
     $code = $LASTEXITCODE
     if ($code -ne 0) { throw "Stopped at $($Arguments[0]), exit $code. Correct the project sources and rerun without -Install." }
 }
@@ -182,12 +185,14 @@ foreach ($fx in $data.systems) {
 }
 if ($Preview) {
     foreach ($fx in $data.systems) {
-        $take = @('preview', "/Game/$folder/$($fx.name)", '-Frames', $fx.frames,
+        $count = [Math]::Max(1, [int][Math]::Round($fx.frames * $FrameRate / 30.0))
+        $step = (1.0 / $FrameRate).ToString('R', [Globalization.CultureInfo]::InvariantCulture)
+        $take = @('preview', "/Game/$folder/$($fx.name)", '-Frames', $count, '-Step', $step,
             '-Width', $Width, '-Height', $Height, '-Distance', $fx.distance, '-Seed', 42,
             '-Out', (Join-Path $Out $fx.name), '-Python', $Python)
         if ($Video) { $take += '-Video' }
         Invoke-SetDriver $fxDriver $take
     }
-    Write-Output "Reviews: $Out"
+    & (Join-Path $PSScriptRoot 'Visual/New-DreamFXGallery.ps1') -Set $pack.FullName -Captures $Out
 }
 Write-Output "DreamFX set built and verified: /Game/$folder"
