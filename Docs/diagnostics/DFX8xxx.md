@@ -314,10 +314,10 @@ emitter '%s' uses unsupported Lightweight/Stateless mode. Keep this emitter in N
 **Raised by** `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:569`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:575`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5049`
 <!-- generated:end DFX8018 -->
 
-**Cause.** A rebuild would leave the asset holding less than it holds now, so the save was refused. One line is
-raised per fact that would be lost, and then this one as the summary; the fact lists themselves are written to
-`Saved/DreamFX/BuildSafety/<asset>.{before,after,lost}.facts`, because the console truncates long facts and
-because after a `-Force` save the asset no longer holds the `before` state at all.
+**Cause.** A rebuild would lose facts on the original asset. The console truncates long values.
+Read the full local `report.json` under `Saved/DreamFX/BuildSafety/`. A missing or stale confirmation,
+a conflicting target or a failed backup also stops the save. Check the specific message if post-save
+verification failed, because the package may already have been written.
 
 The build replays text onto the asset, and text is not a complete description of a Niagara system. Inputs the
 decompiler suppressed (R8: only inputs that differ from a pristine module are printed), renderer bindings a
@@ -339,14 +339,14 @@ would write instead or `(missing)` when the rebuild has nothing for it at all. T
   material-parameter bindings travel as the `MaterialParameters = "{...}"` JSON the decompiler emits.
 - Keep authoring that asset in the editor and export it (*Export .dfs*) instead of adopting it. Adopt makes the
   text the only source of truth, and this gate is what turns that from a side effect into a decision.
-- `-Force` writes anyway. The same list is logged at warning severity, so a forced build stays accountable
-  afterwards; the refusal is never silent.
+- `-Force` only skips freshness. Use `build <file.dfs> -Force -NoSave` to review a rebuild.
+  If the loss is intentional, a human may [confirm that exact loss set](../tools/build-safety.md)
+  for one system. A verified package backup is required before the save.
 
-A refused build writes neither the asset nor its provenance stamp, so the next ordinary build is not skipped as
-up to date. In an editor session the refused package is also reloaded from disk: the rebuild had already been
+A refusal before saving leaves the original package and its stamp unchanged.
+In an editor session the refused package is also reloaded from disk. The rebuild had already been
 applied to the asset in memory, and leaving it there would let *Save All*, autosave or an open Niagara editor
 write exactly what the gate refused. On the command line the process ends and nothing is kept.
 
-A rebuild that loses nothing logs nothing, and a target with no asset yet is never refused: a first generation has
-no earlier content to replace.
+A first generation has no earlier content to replace. Remove stale confirmations for new or clean targets.
 

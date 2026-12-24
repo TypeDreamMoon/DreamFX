@@ -602,19 +602,18 @@ compares each structure and consults source declarations first:
   so rule 1 interprets differences as whole-record additions/deletions. This is an explicit limit:
   DI/compiled facts lack node names, and Stage internal properties do not map one-to-one to
   `Stage(...)` argument spellings.
-- `-Force` still saves, emitting the same details as **warnings** with the same markers.
-- A **new target asset** is not gated. Neither are `verify` and `-NoSave`, which do not save.
+- `-Force` skips freshness only. `-NoSave` runs the same loss check as a package-writing build.
+- A new asset has no earlier state to compare. `verify` checks the stamp without rebuilding.
 - Compare **stable** facts: strip `bBindingExistsOnSource`, `bIsCachedParticleValue` and empty
   `compiled … writes:` lists caused by PostLoad discarding cached VM data. These changes affect
   only the gate; `asset-diff` output and the earlier recorded counts remain unchanged.
 - **New collection surface**: system-object properties now appear as `system WarmupTime = …`.
   The skip list excludes compiler products, editor bookkeeping, identity and R3-extracted scratch pads.
-- **Only explicit `-Force` bypasses the gate**, independently of ordinary `bForce` provenance
-  bypass. Adopt, watcher rebuilds and the DreamGUI bridge set the latter only. Normal declared
-  edits pass automatically; genuine loss is blocked.
-- Artifacts on every trigger: `Saved/DreamFX/BuildSafety/<asset>.{before,after,lost}.facts`.
-  After forcing, the asset no longer contains the previous state, so these files preserve the evidence.
+- Only an explicit matching [single-system confirmation](build-safety.md) permits a lossy save.
+  A verified backup must be complete first. Adopt, the watcher and the DreamGUI bridge stay strict.
+- Reports and backups use a unique `Saved/DreamFX/BuildSafety/<prefix>/<run GUID>/` directory.
 
+The following measurements predate mandatory confirmation. Row 4b records historical behavior.
 Measurements used the same compiled plugin, one editor process per command. Logs:
 `Saved/DreamFX/gate-probe/runs5|runs6/`.
 
@@ -644,9 +643,8 @@ in the single `Declared.Names` decision.
 **Row 8 exposed a useful secondary finding:** maintained template source
 `DFX/Templates/NS_Atlas2D_Mesh.dfs` lacks the `MaterialParameters = "{…}"` blob present in the
 mirror export. Rebuilding it using the documented template workflow clears the Sheet binding
-and recreates the white-block problem. The gate catches it; that workflow now requires explicit
-`-Force`, followed by the `AtlasFXSetup` step already requested in the template header.
-`ci.ps1` uses `build -All -Force`, so CI still proceeds with loss reported as warnings.
+and recreates the white-block problem. The gate catches it. Carry the binding in source first.
+`ci.ps1` uses `build -All -Force`, so a loss now fails the gate.
 
 **Associated fix required by the bundled corpus:** collecting system facts exposed
 `RoundTrip/ValueModes.dfs`, which declares `FixedBounds = box(-50…50)` but rebuilt as default ±100.
@@ -743,10 +741,8 @@ pass recorded this as an unresolved discrepancy. Probe artifacts and complete lo
    does not trigger it (CLI A1/A2 builds passed). The failing path is **edit a value in the editor,
    make text match the store in that same session (pull or manual edit), then rebuild without
    saving the asset**. That is precisely the bidirectional workflow under discussion.
-3. **Editor entry points do not bypass the gate.** `FGenerateOptions::bForce` skips provenance;
-   `bForceLossyRebuild` allows loss. Watcher, DreamGUI bridge and Adopt set only the former,
-   as explained in `DreamFXGenerator.h`. A `.dfs` save triggering a watcher rebuild in that
-   session can therefore be refused, with no CLI `-Force` switch at that entry point.
+3. **Editor entry points do not bypass the gate.** `FGenerateOptions::bForce` skips freshness.
+   The watcher, DreamGUI bridge and Adopt never provide a loss confirmation.
 4. **Fix: a rule-2 exception keyed by value plus script-independent address.**
    `FBuildSafetyGate::Compare` checks which `(address,value)` pairs survive. The address is
    `Constants.<emitter>.<node>.<input>`; the script label only says **where the value is stored**.
