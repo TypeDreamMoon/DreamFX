@@ -33,10 +33,6 @@ System(Name="Effects/NS_Cinder", Root="Game")
             float Particles.Lifetime = hlsl { 0.76 + 0.48 * frac(Particles.UniqueID * 0.381966) };
             float Particles.Phase = hlsl { Particles.UniqueID * 2.399963 };
             float Particles.Spread = hlsl { 0.23 + 0.57 * frac(Particles.UniqueID * 0.71329) };
-            Vector Particles.Launch = hlsl {
-                User.Speed * float3(cos(Particles.Phase) * Particles.Spread, sin(Particles.Phase) * Particles.Spread,
-                    1.25 - 0.72 * Particles.Spread)
-            };
         }
 
         ParticleUpdate = {
@@ -44,7 +40,11 @@ System(Name="Effects/NS_Cinder", Root="Game")
             float Particles.NormalizedAge = hlsl { saturate(Particles.Age / max(0.001, Particles.Lifetime)) };
             bool DataInstance.Alive = hlsl { Particles.Age < Particles.Lifetime };
             Position Particles.Position = hlsl {
-                Particles.Launch * Particles.Age + 0.5 * User.Gravity * Particles.Age * Particles.Age
+                User.Speed * Particles.Age * float3(
+                    cos(Particles.Phase) * Particles.Spread,
+                    sin(Particles.Phase) * Particles.Spread,
+                    1.25 - 0.72 * Particles.Spread
+                ) + 0.5 * User.Gravity * Particles.Age * Particles.Age
             };
             Vector2 Particles.SpriteSize = hlsl {
                 float2(1.0, 1.0) * User.Size * (1.0 - Particles.NormalizedAge * 0.76)
