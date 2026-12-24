@@ -10,8 +10,7 @@
       <p>
         DreamFX 把 <code>.dfs</code>、<code>.dfe</code>、<code>.dfm</code> 源文件编译成标准的
         <code>UNiagaraSystem</code> / <code>UNiagaraEmitter</code> / <code>UNiagaraScript</code> 资产,
-        也能把任意现有 Niagara 系统<strong>反编译回源码</strong>。文本是唯一真相,
-        <code>.uasset</code> 是构建产物,随时可以扔掉重建,不手改。
+        也能把现有 Niagara 系统<strong>反编译回源码</strong>。团队以文本为主维护特效，重建前先检查编辑器内的改动。
       </p>
       <p>
         <img alt="Unreal Engine 5.8" src="https://img.shields.io/badge/Unreal%20Engine-5.8-313131" />
@@ -32,7 +31,7 @@
           <img alt="Issues" src="https://img.shields.io/github/issues/TypeDreamMoon/DreamFX" />
         </a>
         <a href=".skill/">
-          <img alt="Agent skills" src="https://img.shields.io/badge/Agent%20skills-4-8A2BE2" />
+          <img alt="Agent skills" src="https://img.shields.io/badge/Agent%20skills-5-8A2BE2" />
         </a>
         <a href="https://github.com/TypeDreamMoon/DreamShader">
           <img alt="Sister project DreamShader" src="https://img.shields.io/badge/%E5%A7%8A%E5%A6%B9%E9%A1%B9%E7%9B%AE-DreamShader-181717" />
@@ -46,7 +45,22 @@
 </table>
 
 > [!TIP]
-> 把所有 `.dfs` / `.dfe` / `.dfm` 纳入版本控制。生成的 Niagara 资产随时能从源码重建,所以它们不需要。
+> 将 `.dfs`、`.dfe`、`.dfm` 纳入版本控制。只能从源码恢复已记录的内容，在 Niagara 调整过的参数可以通过
+> [Write Back to Source](Docs/tools/pull.md) 逐项写回。仅资产持有的数据请另行备份。
+
+## 从模板到画面
+
+- 在 [Tools ▸ DreamFX Workbench](Docs/tools/workbench.md) 选择火花、波环或螺旋模板。
+  在独立预览中调参、暂停、拖动时间轴，确认差异后再应用到工程源码。
+- 使用 [preview](Docs/tools/visual-regression.md) 渲染已保存的系统，或为单个系统的构建添加
+  `-Preview`。可查看关键帧、逐帧播放，或对照原作检查重建后的画面。
+- 在同时启用 DreamShader 的独立工程里试用[星鸢](Examples/Combat/README.md)。
+  [联合构建脚本](Docs/tools/shader-sets.md)会依次构建材质、三段独立招式和完整连招。
+
+> [!IMPORTANT]
+> 更新后请先编译编辑器模块。`-Force` 只跳过缓存检查。遇到
+> [DFX8018](Docs/tools/build-safety.md) 请先检查会丢失的内容。明确确认的有损重建会在保存前
+> 验证原包备份，可用[恢复工具](Docs/tools/recovery.md)检查和还原。
 
 ---
 
@@ -171,14 +185,14 @@ pwsh -File Plugins/DreamFX/.skill/ci.ps1
 | :-- | :-- |
 | **编辑器集成** | *Tools* 菜单、Content Browser 右键(build / 反编译 / Adopt / 导出 `.dfe`)、Niagara 编辑器工具栏、关卡工具栏——全走同一条管线,`-NoDreamFXEditor` 一键关闭 |
 | **file watcher** | 存盘即重建,且是[增量](Docs/tools/incremental-builds.md)的,只写差异;打开生成资产即实时预览 |
-| **`dfx.ps1`** | `build · verify · lint · decompile · decompile-all · mirror-diff · asset-diff · coverage · rename · schema · list · corpus · info` |
+| **`dfx.ps1`** | `build · preview · visual-diff · restore · pull · verify · lint · decompile · decompile-all · mirror-diff · asset-diff · coverage · rename · schema · list · corpus · info` |
 | **`ci.ps1`** | lint → build → verify → corpus 一条命令,关编辑器跑 |
 | **溯源戳** | 每个生成资产带源 hash + 生成器版本 + 模块版本 GUID;`verify` 报手改、过期、版本漂移三种 |
 
 ## AI 支持
 
-插件自带四个 agent 技能([`.skill/`](.skill/)):`dream-fx-create` / `dream-fx-verify` /
-`dream-fx-diagnose` / `dream-fx-decompile`——编码代理可以全程 headless 地创作、构建、排错、迁移特效。
+插件自带五个 agent 技能([`.skill/`](.skill/)):`dream-fx-create` / `dream-fx-verify` /
+`dream-fx-diagnose` / `dream-fx-decompile` / `dream-fx-preview`。截图需要实际渲染环境，画面分析使用 Python、NumPy 和 Pillow。
 
 ## 参与贡献
 
