@@ -1,0 +1,84 @@
+// The seal opens inside out. Two waves pass through the petals on different clocks.
+// The particle clock also works when Sequencer seeks or pauses.
+#pragma material(Backend = Graph, Domain = Surface, BlendMode = Additive, ShadingModel = Unlit, bUsedWithNiagaraSprites = true)
+
+/// @group Iris   @sort 10   @slider 0 3   @desc Emissive multiplier before additive blending
+uniform float Radiance = 1.0;
+
+/// @custom
+float3 Iris(float2 UV, float Age)
+{
+    float2 p = (UV * 2.0 - 1.0) * float2(1.77, 1.0);
+    float px = max(0.001, length(ddx(p)));
+    float t = saturate(Age);
+    float unfurl = 1.0 - pow(1.0 - saturate(t * 2.3), 3.5);
+    float release = smoothstep(0.17, 0.82, t);
+    float hit = 1.0 - smoothstep(0.02, 0.28, t);
+    float r = length(p);
+    float a = atan2(p.y, p.x + 0.000001);
+    float3 teal = float3(0.008, 0.81, 1.39);
+    float3 indigo = float3(0.084, 0.031, 0.89);
+    float3 peach = float3(2.41, 0.44, 0.059);
+    float3 rose = float3(1.52, 0.028, 0.16);
+    float3 sun = float3(5.6, 4.1, 2.32);
+
+    // Eight broken glass petals. Stagger their twist, length and point of fracture.
+    float dial = (a + 0.28 - 0.32 * unfurl + r * 0.35 - t * 0.58) * 1.27323954;
+    float sector = floor(dial + 0.5);
+    float k = dial - sector;
+    float f = 0.5 + 0.5 * cos(2.35619449 * sector + 1.6);
+    float petalLength = (0.70 + 0.22 * f) * unfurl;
+    float s = r / max(0.05, petalLength);
+    float fold = k + 0.09 * (s - 0.28) * (2.0 * f - 1.0);
+    float side = min(0.48 * s, 0.98 * (1.0 - s));
+    float gap = abs(fold) * s;
+    float profile = (side - gap - 0.075 * s * s - release * 0.22) * petalLength;
+    float inside = saturate(0.5 + profile / px);
+    float edge = saturate(0.5 + (0.0055 - abs(profile)) / px);
+    float tip = saturate((s - 0.10) * 1.22);
+    float face = smoothstep(-0.018, 0.018, fold - 0.11 * (s - 0.46));
+    float3 glass = lerp(lerp(rose, peach, face), lerp(indigo, teal, face), smoothstep(0.42, 0.72, s));
+    float slit = smoothstep(0.008, 0.019, abs(profile - 0.052 * (1.0 - s)));
+    float breakUp = smoothstep(release * (0.82 + 0.54 * f), release * (0.82 + 0.54 * f) + 0.13, s);
+    float3 light = (glass * (0.23 + 0.53 * face) * inside * slit + lerp(peach, teal, tip) * edge) * breakUp;
+    light += glass * 0.13 * exp(-abs(profile) * 17.0) * breakUp;
+
+    // Negative space between petals is crossed by a second, narrow set of warm needles.
+    float ray = abs(frac(dial + s * 0.045) - 0.5) * r;
+    float spear = min(r - 0.12 - release * 0.67, 0.91 * unfurl - r);
+    float shaft = saturate(0.5 + (spear * 0.075 - ray) / px);
+    light += lerp(sun, peach, smoothstep(0.23, 0.84, r)) * shaft * (1.0 - release);
+    light += peach * 0.21 * exp(-ray * 57.0) * smoothstep(0.0, 0.22, spear);
+
+    // A broken circular pressure front, then an elliptical skip across the centre.
+    float shock = 1.0 - pow(1.0 - saturate(t * 2.75), 3.0);
+    float rip = 0.5 + 0.5 * sin(a * 9.0 - t * 10.0 + 0.63 * cos(a * 15.0));
+    float ring = abs(r - 0.932 * shock);
+    float wash = 1.0 - smoothstep(0.14, 0.52, t);
+    light += teal * (saturate(0.5 + (0.018 * rip - ring) / px) + 0.20 * exp(-ring * 33.0)) * rip * wash;
+    float2 q = float2(p.x, p.y - 0.085 * p.x);
+    float wave = length(q * float2(0.62, 2.55));
+    float crest = 1.0 - pow(1.0 - saturate((t - 0.035) * 1.83), 3.0);
+    float foam = abs(wave - crest);
+    float lip = saturate(0.5 + (0.006 + 0.022 * abs(p.x) - foam) / (2.2 * px));
+    float sail = smoothstep(0.14, 1.2, abs(p.x)) * (1.0 - smoothstep(0.23, 0.74, t));
+    light += lerp(indigo, teal, sail) * sail * (lip + 0.30 * exp(-foam * 19.0));
+    light += peach * sail * saturate(0.5 + (0.009 - abs(wave - crest * 0.88)) / (2.2 * px));
+
+    // White-hot star contracts faster than its gold aura and horizon line.
+    float2 ab = abs(p);
+    float star = ab.x + ab.y + ab.x * ab.y * 14.0;
+    float core = (0.19 + 0.55 * hit) * (1.0 - smoothstep(0.2, 0.61, t));
+    light += sun * saturate((core - star) / (2.0 * px));
+    light += (peach + hit * sun) * exp(-r * 7.5) * (1.0 - release);
+    light += (sun + hit * teal) * exp(-ab.x * 2.77 - ab.y * 202.0) * (1.0 - release);
+    float mask = 1.0 - smoothstep(0.94, 1.0, max(ab.x / 1.77, ab.y));
+    return light * mask * smoothstep(0.0, 0.03, t) * (1.0 - smoothstep(0.48, 0.93, t));
+}
+
+export void M_IrisNova(inout material m)
+{
+    float3 Light = Iris(UE.TexCoord(Index = 0), UE.ParticleRelativeTime());
+    m.EmissiveColor = Light * UE.ParticleColor().RGB * Radiance;
+    m.Opacity = UE.ParticleColor().A;
+}
