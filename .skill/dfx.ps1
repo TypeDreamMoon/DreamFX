@@ -495,7 +495,10 @@ if ($Command -eq 'index') {
 
 # ---------------------------------------------------------------- argument assembly
 
-$arguments = @($uproject, '-run=DreamFX')
+# An obsolete DLL cannot claim the reviewed build route. Never retry on its legacy -Force path.
+$buildMode = $Command -eq 'build'
+$entry = if ($buildMode) { '-run=DreamFXSafeBuild' } else { '-run=DreamFX' }
+$arguments = @($uproject, $entry)
 
 # Read by FGraphSurgeon::Create, not by the commandlet, so it is not part of any one command.
 if ($ForceReflectionBackend) { $arguments += '-DreamFXForceReflectionBackend' }
@@ -618,11 +621,17 @@ $exit = $LASTEXITCODE
 # Honor this run's DreamFX result, retaining process failures except the documented
 # exit-3 anomaly after a clean shutdown. Keep the unique log for diagnosis.
 if (Test-Path -LiteralPath $engineLog) {
-    $resolvedExit = Get-DreamFXExitCode -ProcessExit $exit -LogLines @(Get-Content -LiteralPath $engineLog -Encoding UTF8)
+    $lines = @(Get-Content -LiteralPath $engineLog -Encoding utf8)
+    $resolvedExit = Get-DreamFXExitCode -ProcessExit $exit -LogLines $lines -RequireSafeBuild:$buildMode
+    if ($buildMode -and !($lines -match 'Commandlet DreamFXSafeBuildCommandlet_\d+ finished execution')) {
+        Write-Warning "Safe build did not finish. Check $engineLog and rebuild the DreamFX editor module if it predates this driver."
+    }
     if ($resolvedExit -ne $exit) {
         Write-Host "dfx: process exit $exit, DreamFX result $resolvedExit from $engineLog" -ForegroundColor DarkYellow
     }
     $exit = $resolvedExit
+} elseif ($buildMode) {
+    throw "Cannot verify safe build completion. No log at $engineLog."
 }
 
 # Each run has its own log; keep the recent ones for diagnosis instead of letting them pile up.

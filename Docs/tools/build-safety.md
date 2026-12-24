@@ -1,8 +1,10 @@
 # Reviewing a rebuild that would lose asset data
 
 Keep the driver and the compiled DreamFX editor module on the same revision. **Rebuild the
-plugin before running the new driver.** Older binaries treated `-Force` as permission to lose
-data and can ignore a new confirmation option.
+plugin before running the new driver.** The build driver requires the `DreamFXSafeBuild`
+commandlet entry point and its completion record. An older binary cannot resolve that name,
+so the driver fails before invoking the old build logic. Direct `-run=DreamFX` users must also
+update the binary. Older versions treated `-Force` as permission to lose data.
 
 ## Check without saving
 

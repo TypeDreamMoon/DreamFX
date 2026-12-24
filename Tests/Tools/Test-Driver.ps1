@@ -7,6 +7,11 @@ function Assert-Equal($Actual, $Expected, [string]$Because) {
 }
 
 $success = 'Engine exit requested (reason: Commandlet DreamFXCommandlet_0 finished execution (result 0))'
+$safeSuccess = $success.Replace('DreamFXCommandlet_', 'DreamFXSafeBuildCommandlet_')
+Assert-Equal (Get-DreamFXExitCode 0 @($success) -RequireSafeBuild) 1 'Old binary cannot supply the reviewed build verdict'
+Assert-Equal (Get-DreamFXExitCode 0 @() -RequireSafeBuild) 1 'A silent build cannot pass'
+Assert-Equal (Get-DreamFXExitCode 0 @($safeSuccess) -RequireSafeBuild) 0 'Reviewed build completed'
+Assert-Equal (Get-DreamFXExitCode 0 @($safeSuccess.Replace('result 0', 'result 3')) -RequireSafeBuild) 3 'Reviewed errors propagate'
 Assert-Equal (Get-DreamFXExitCode 7 @()) 7 'Startup failure without a current log'
 Assert-Equal (Get-DreamFXExitCode 7 @('Commandlet OtherCommandlet_0 finished execution (result 0)')) 7 'Other commandlets cannot supply the verdict'
 Assert-Equal (Get-DreamFXExitCode 7 @($success, 'LogExit: Exiting.')) 7 'Unexpected process failure cannot be hidden'
