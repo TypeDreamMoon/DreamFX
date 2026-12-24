@@ -12,6 +12,7 @@
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Toolkits/AssetEditorToolkitMenuContext.h"
 #include "UI/DreamFXPullReview.h"
+#include "Workbench/DreamFXWorkbench.h"
 
 #define LOCTEXT_NAMESPACE "DreamFXMenus"
 
@@ -57,6 +58,16 @@ namespace UE::DreamFX::Editor
 			{
 				return;
 			}
+
+			Menu->FindOrAddSection(TEXT("DreamFX.Preview")).AddMenuEntry(
+				TEXT("DreamFX.SystemWorkbench"),
+				LOCTEXT("SystemWorkbench", "Preview in DreamFX Workbench"),
+				LOCTEXT("SystemWorkbenchHint", "Tune exposed parameters on a temporary copy of this system."),
+				Icon(TEXT("Icons.Adjust")),
+				FUIAction(FExecuteAction::CreateLambda([WeakSystem]()
+				{
+					FDreamFXWorkbench::Open(WeakSystem.Get());
+				})));
 
 			if (FDreamFXCommands::HasProvenance(System))
 			{
@@ -448,6 +459,12 @@ namespace UE::DreamFX::Editor
 			{
 				FToolMenuSection& Section = ToolsMenu->FindOrAddSection(TEXT("DreamFX"));
 				Section.AddMenuEntry(
+					TEXT("DreamFX.Workbench"),
+					LOCTEXT("Workbench", "DreamFX Workbench"),
+					LOCTEXT("WorkbenchHint", "Create from a template or preview a Niagara system with parameter overrides."),
+					Icon(TEXT("Icons.Adjust")),
+					FUIAction(FExecuteAction::CreateLambda([] { FDreamFXWorkbench::Open(); })));
+				Section.AddMenuEntry(
 					TEXT("DreamFX.RebuildAll"),
 					LOCTEXT("RebuildAllLabel", "Rebuild DFX"),
 					LOCTEXT("RebuildAllTooltip", "Rebuild every DreamFX .dfs, .dfe and .dfm source file, as if each had just been saved. Asks first."),
@@ -568,6 +585,7 @@ namespace UE::DreamFX::Editor
 
 		if (!IsEngineExitRequested() && !GExitPurge && UToolMenus::Get() != nullptr)
 		{
+			FDreamFXWorkbench::Shutdown();
 			UToolMenus::Get()->UnregisterOwnerByName(DreamFXMenuOwner);
 		}
 
