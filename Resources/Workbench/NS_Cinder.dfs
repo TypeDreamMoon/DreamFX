@@ -1,0 +1,65 @@
+System(Name="Effects/NS_Cinder", Root="Game")
+{
+    Properties = {
+        int Count = 54;
+        float Speed = 235.0;
+        Vector Gravity = (0, 0, -420);
+        float Size = 7.0;
+        Color Tint = (2.4, 0.58, 0.09, 1.0);
+    }
+
+    Emitter Cinders
+    {
+        Settings = {
+            SimTarget = CPU;
+            LocalSpace = true;
+            Determinism = true;
+            RandomSeed = 17;
+            AllocationMode = Fixed;
+            PreAllocationCount = 128;
+        }
+
+        EmitterUpdate = {
+            EmitterState(LifeCycleMode = Self, LoopBehavior = Infinite, LoopDuration = 1.3);
+            SpawnBurst_Instantaneous(SpawnCount = User.Count, SpawnTime = 0.0);
+        }
+
+        ParticleSpawn = {
+            Position Particles.Position = (0, 0, 0);
+            float Particles.Age = 0.0;
+            float Particles.NormalizedAge = 0.0;
+            Color Particles.Color = User.Tint;
+            Vector2 Particles.SpriteSize = (1, 1);
+            float Particles.Lifetime = hlsl { 0.76 + 0.48 * frac(Particles.UniqueID * 0.381966) };
+            float Particles.Phase = hlsl { Particles.UniqueID * 2.399963 };
+            float Particles.Spread = hlsl { 0.23 + 0.57 * frac(Particles.UniqueID * 0.71329) };
+            Vector Particles.Launch = hlsl {
+                User.Speed * float3(cos(Particles.Phase) * Particles.Spread, sin(Particles.Phase) * Particles.Spread,
+                    1.25 - 0.72 * Particles.Spread)
+            };
+        }
+
+        ParticleUpdate = {
+            float Particles.Age = hlsl { Particles.Age + Engine.DeltaTime };
+            float Particles.NormalizedAge = hlsl { saturate(Particles.Age / max(0.001, Particles.Lifetime)) };
+            bool DataInstance.Alive = hlsl { Particles.Age < Particles.Lifetime };
+            Position Particles.Position = hlsl {
+                Particles.Launch * Particles.Age + 0.5 * User.Gravity * Particles.Age * Particles.Age
+            };
+            Vector2 Particles.SpriteSize = hlsl {
+                float2(1.0, 1.0) * User.Size * (1.0 - Particles.NormalizedAge * 0.76)
+            };
+            Color Particles.Color = hlsl {
+                float4(lerp(User.Tint.rgb * 2.0, User.Tint.rgb * float3(0.83, 0.32, 0.1), Particles.NormalizedAge),
+                    User.Tint.a * saturate(1.0 - Particles.NormalizedAge))
+            };
+        }
+
+        SpriteRenderer Core
+        {
+            Alignment = Unaligned;
+            FacingMode = FaceCamera;
+            SortMode = ViewDepth;
+        }
+    }
+}
