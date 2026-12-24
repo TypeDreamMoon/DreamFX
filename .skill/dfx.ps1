@@ -76,7 +76,7 @@ param(
     # pull   — write the asset's stored values back into the literals a text already has
     # info   — print the plugin, engine and OS versions for a bug report; launches nothing
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('build', 'verify', 'lint', 'decompile', 'decompile-all', 'mirror-diff', 'asset-diff', 'coverage', 'rename', 'graph', 'schema', 'list', 'index', 'corpus', 'pull', 'info')]
+    [ValidateSet('build', 'verify', 'lint', 'decompile', 'decompile-all', 'mirror-diff', 'asset-diff', 'coverage', 'rename', 'graph', 'schema', 'list', 'index', 'corpus', 'pull', 'info', 'preview', 'visual-diff', 'restore')]
     [string]$Command,
 
     # build/verify: path to a .dfs (absolute, or relative to the working directory).
@@ -143,6 +143,32 @@ param(
     # gate, where assets built against different modules than the text describes must not ship.
     [switch]$StrictVersions,
 
+    # preview renders one system. visual-diff reads captures without booting Unreal.
+    [int]$Frames = 30,
+    [int]$Warmup,
+    [int]$Stride,
+    [double]$Step,
+    [int]$Width,
+    [int]$Height,
+    [string]$Center,
+    [double]$Distance,
+    [double]$Yaw,
+    [double]$Pitch,
+    [double]$FOV,
+    [string]$Background,
+    [int]$Seed,
+    [switch]$CaptureOnly,
+    [string]$Baseline,
+    [string]$Control,
+    [string]$ReferenceAsset,
+    [string]$Python = 'python',
+    [int]$Tiles,
+    [int]$Noise,
+    [double]$MaxMAE,
+    [double]$MaxChanged,
+    [double]$MinOverlap,
+
+    # preview / visual-diff: a new output directory.
     # decompile: write the source here instead of printing it.
     [string]$Out,
 
@@ -268,6 +294,22 @@ function Resolve-EngineRoot {
     if ($launcher) { return $launcher }
 
     throw "EngineAssociation '$association' is not registered. Pass -Engine <root> or set UE_ENGINE_ROOT."
+}
+
+if ($Command -in 'preview','visual-diff') {
+    . (Join-Path $PSScriptRoot 'dfx-visual.ps1')
+    $visualExit = Invoke-DreamFXVisual -Options $PSBoundParameters
+    exit $visualExit
+}
+
+if ($Command -eq 'restore') {
+    foreach ($key in $PSBoundParameters.Keys) {
+        if ($key -notin 'Command','Target','Project','Apply') { throw "Unexpected option -$key for restore." }
+    }
+    if (!$Target) { throw 'restore needs a manifest.json.' }
+    $uproject = Resolve-Uproject -Explicit $Project -StartAt $Target
+    & (Join-Path $PSScriptRoot '../Tools/Recovery/Restore-DreamFXPackage.ps1') -Project $uproject -Manifest $Target -Apply:$Apply
+    exit 0
 }
 
 # ---------------------------------------------------------------- info
