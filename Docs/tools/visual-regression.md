@@ -30,8 +30,10 @@ a **new** directory. See [capture](capture.md) for frame timing and GPU behavior
 `-Stride`, `-Warmup`, `-Width`, `-Height`, `-Center 'X,Y,Z'`, `-Distance`, `-Pitch`, `-Yaw`, `-FOV`,
 `-Background RRGGBB` and `-Seed` pass through to the renderer. `-CaptureOnly` stops after the PNGs
 and `capture.json`. For a normal preview, open `review/index.html` locally. The timeline, arrow
-keys and play control navigate the images. `review/keyframes.jpg` picks the most visible frame in
-each of six time intervals, configurable with `-Tiles`. The sheet is a navigation aid. Comparison
+keys and play control navigate the images. `review/keyframes.jpg` selects one pose per slightly overlapping interval
+(six by default, configurable with `-Tiles`). The score uses the summed contrast of foreground
+pixels against the backdrop and reduces the weight of frames close to the previous selection.
+This helps distinguish short strikes from large, dim afterglows. The sheet is a navigation aid. Comparison
 uses **every** captured PNG. Keep the frames and the review folder together.
 
 ## Export a movie

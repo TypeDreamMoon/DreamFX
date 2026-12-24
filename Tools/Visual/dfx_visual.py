@@ -71,7 +71,9 @@ def pixel_data(run, i):
 def foreground(run, pixels, cutoff):
     bg = np.array(run["backgroundRgb"], dtype=np.int16)
     require(bg.shape == (3,) and np.all((0 <= bg) & (bg <= 255)), "Invalid background color")
-    return np.max(np.abs(pixels - bg), axis=2) > cutoff
+    delta = np.abs(pixels - bg)
+    mask = np.max(delta, axis=2) > cutoff
+    return mask, int(delta.sum(where=mask[:, :, None], dtype=np.int64))
 
 
 def describe(rgb, mask):
@@ -112,12 +114,32 @@ def relative_url(path, directory):
         return path.as_uri()
 
 
+def keyframe_indices(rows, tiles):
+    """Favor pronounced poses and avoid adjacent picks at the same burst."""
+    count = len(rows)
+    tiles = min(tiles, count)
+    spacing = count / tiles
+    selected = []
+    for i in range(tiles):
+        # A sharp flash can straddle a boundary. Let adjacent intervals share
+        # a small search margin while keeping at least one frame per later tile.
+        pad = round(spacing * 0.1)
+        start = max(i * count // tiles - pad, selected[-1] + 1 if selected else 0)
+        stop = min((i + 1) * count // tiles + pad, count - tiles + i + 1)
+
+        def score(j):
+            # Visible area alone rewards a broad, almost invisible haze. Sum
+            # contrast above the background instead, also for dark silhouettes.
+            gap = (j - selected[-1]) / spacing if selected else 1.0
+            return rows[j]["contrastSum"] * (0.25 + 0.75 * min(1.0, gap * 1.5))
+
+        selected.append(max(range(start, stop), key=score))
+    return selected
+
+
 def write_sheet(run, rows, dst, tiles):
-    # Choose the most active pose in each interval, preserving time order.
-    n = len(rows)
-    tiles = min(tiles, n)
-    keyframes = [max(range(i*n//tiles, (i+1)*n//tiles), key=lambda j: rows[j]["pixels"])
-                 for i in range(tiles)]
+    keyframes = keyframe_indices(rows, tiles)
+    tiles = len(keyframes)
     cols = min(tiles, 3)
     w, h = 432, max(140, min(432, round(432 * run["height"]/run["width"])))
     sheet = Image.new("RGB", (cols*(w+12)+12, math.ceil(tiles/cols)*(h+44)+12), "#11141c")
@@ -169,12 +191,13 @@ def render_report(args):
     rows = []
     for i, record in enumerate(candidate["frames"]):
         rgb = pixel_data(candidate, i)
-        mask = foreground(candidate, rgb, args.noise)
+        mask, signal = foreground(candidate, rgb, args.noise)
         row = dict(index=i, time=record["time"], image=relative_url(frame_path(candidate, i), out),
+                   contrastSum=signal,
                    **describe(rgb, mask))
         if base:
             ref = pixel_data(base, i)
-            ref_mask = foreground(base, ref, args.noise)
+            ref_mask, _ = foreground(base, ref, args.noise)
             row["baseline"] = relative_url(frame_path(base, i), out)
             row["reference"] = describe(ref, ref_mask)
             row["delta"], peaks = compare_frame(ref, rgb, ref_mask, mask, args)
@@ -184,7 +207,8 @@ def render_report(args):
             Image.fromarray(heat.astype(np.uint8)).save(out / row["heatmap"])
             if control:
                 check = pixel_data(control, i)
-                row["control"], _ = compare_frame(ref, check, ref_mask, foreground(control, check, args.noise), args)
+                replay_mask, _ = foreground(control, check, args.noise)
+                row["control"], _ = compare_frame(ref, check, ref_mask, replay_mask, args)
         rows.append(row)
     require(any(r["pixels"] for r in rows), "No visible candidate pixels above the selected noise floor")
     verdict, reason = "preview", "Captured sequence"

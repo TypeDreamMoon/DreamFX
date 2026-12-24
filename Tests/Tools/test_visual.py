@@ -75,6 +75,12 @@ class VisualTests(unittest.TestCase):
         data = self.run_case(0, self.make_run("B", brightness=201), "--baseline", self.make_run("A"))
         self.assertEqual(data["verdict"], "within-tolerance")
 
+    def test_sheet_does_not_repeat_a_boundary_burst(self):
+        # A peak spans the first interval boundary. Pick the second strike too.
+        rows = [{"contrastSum": v} for v in [1, 4, 9, 10, 10, 6, 8, 6, 0, 0, 0, 4]]
+        self.assertEqual(visual.keyframe_indices(rows, 3), [3, 6, 11])
+        self.assertEqual(visual.keyframe_indices(rows, 99), list(range(len(rows))))
+
     def test_small_shape_moves(self):
         data = self.run_case(1, self.make_run("B", (0, 10, 4)), "--baseline", self.make_run("A"))
         self.assertEqual(data["frames"][1]["delta"]["silhouetteIoU"], 0)
