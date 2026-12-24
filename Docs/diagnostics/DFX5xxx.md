@@ -53,7 +53,7 @@ This system declares no emitters, so it will produce nothing.
 '%s' is not declared in this source, so its existing modules are left as-is: %s
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4129`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4134`
 <!-- generated:end DFX5003 -->
 
 **Cause.** Declaring a stack means taking it over; a stack this source never mentions keeps whatever it had. `CreateNiagaraSystem` puts a `SystemState` in `SystemUpdate`, and clearing it wholesale would make every `.dfs` without an explicit `SystemUpdate` produce a system that never runs. Informational so the difference is visible rather than silent.
@@ -71,7 +71,7 @@ This system declares no emitters, so it will produce nothing.
 No Material was set, so the engine default was applied: %s. Write 'Material = \"...\";' to choose your own.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4388`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4393`
 <!-- generated:end DFX5004 -->
 
 **Cause.** A renderer with no `Material` gets the engine default, which is why an untextured effect still draws.
@@ -89,7 +89,7 @@ No Material was set, so the engine default was applied: %s. Write 'Material = \"
 Emitter '%s' has no record in the last build's plan.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4171`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4176`
 <!-- generated:end DFX5015 -->
 
 **Cause.** _Not written yet._
@@ -107,7 +107,7 @@ Emitter '%s' has no record in the last build's plan.
 The last build of this stack recorded %d module node(s) for %d module(s), so its nodes cannot be addressed.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2984`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2989`
 <!-- generated:end DFX5020 -->
 
 **Cause.** _Not written yet._
@@ -204,7 +204,7 @@ its own.
 Emitter '%s' declares Stage blocks but simulates on the CPU. Simulation stages are a GPU feature: set `SimTarget = GPU` in the emitter's Settings.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4582`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4587`
 <!-- generated:end DFX5033 -->
 
 **Cause.** An emitter declares `Stage` blocks while simulating on the CPU. Simulation stages are a
@@ -266,7 +266,7 @@ are unique by construction, so this fires on hand-edited sources.
 OnEvent source '%s' is an id no emitter in this system answers to, so this handler never fires. Point it at the emitter that raises the event, or delete the handler.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4491`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4496`
 <!-- generated:end DFX5036 -->
 
 **Cause.** An `OnEvent` header's `Source` is an id no emitter in this system answers to, written the
@@ -334,7 +334,7 @@ The module DreamFX generated for this DynamicMesh did not parse (%s is the text)
 Only System documents can be generated right now; this file declares a %s.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5320`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5329`
 <!-- generated:end DFX5097 -->
 
 **Cause.** Only `.dfs` and `.dfm` produce assets. A `.dfe` is merged into its host by copy (R3) and has nothing of its own to generate.
