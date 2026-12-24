@@ -151,6 +151,7 @@ public class DreamFXEditor : ModuleRules
 				"NiagaraCore",
 				"NiagaraEditor",
 				"Projects",
+				"PropertyEditor",
 				"RenderCore",
 				"RHI",
 				"Slate",
