@@ -52,6 +52,25 @@ function Invoke-CaptureTest {
         if ($Bytes.Length -lt 24 -or [Convert]::ToHexString($Bytes, 0, 24) -cne '89504E470D0A1A0A0000000D494844520000028000000168') {
             throw "Invalid PNG or dimensions in $Png"
         }
+        if ($IsWindows -and $System -eq 'NS_DreamFXDynamicMesh') {
+            # The fan silhouette still moves if the renderer uses a temporary black fallback.
+            # Check for the sample's pink vertex colours inside its central region.
+            Add-Type -AssemblyName System.Drawing
+            $Image = [Drawing.Bitmap]::new($Png)
+            try {
+                $Pink = 0
+                for ($X = 250; $X -lt 390; $X += 8) {
+                    for ($Y = 150; $Y -lt 230; $Y += 8) {
+                        $Pixel = $Image.GetPixel($X, $Y)
+                        if ($Pixel.A -ne 255) { throw "Unexpected transparency in $Png" }
+                        if ($Pixel.R -gt 100 -and $Pixel.R -gt $Pixel.G + 20) { $Pink++ }
+                    }
+                }
+                if ($Pink -lt 10) { throw "Missing fan vertex colours in $Png" }
+            } finally {
+                $Image.Dispose()
+            }
+        }
         (Get-FileHash -LiteralPath $Png).Hash
     }
     if ($ExpectBlank) {
