@@ -1,0 +1,36 @@
+// Astral Iris / Bloom. The system schedules the bursts. The .dfe files own their appearance.
+System(Name="DreamFXCombat/NS_IrisBloom", Root="Game")
+{
+    Settings = {
+        Determinism = true;
+        RandomSeed = 491;
+        FixedBounds = box(-520, -520, -520, 520, 520, 520);
+    }
+
+    Properties = {
+        Group("Style") {
+            float Scale = 1.0 [ Description="Overall size multiplier. Designed for 0.5 to 1.5." ];
+            float Intensity = 1.0 [ Description="Emissive multiplier for the whole effect." ];
+        }
+        Group("Bloom") {
+            int GlassCount = 68 [ Description="Number of tumbling fragments released by the flower." ];
+            Color GlassTint = (2.16, 0.62, 0.065, 1.0) [ Description="HDR colour of the warm facets. Alpha controls all fragments." ];
+        }
+    }
+
+    Emitter Nova from "E_IrisNova.dfe"
+    {
+        EmitterUpdate = {
+            EmitterState(LifeCycleMode = Self, LoopBehavior = Once, InactiveResponse = Complete, LoopDuration = 1.40);
+            SpawnBurst_Instantaneous(SpawnCount = 1, SpawnTime = 0.000);
+        }
+    }
+
+    Emitter Glass from "E_IrisGlass.dfe"
+    {
+        EmitterUpdate = {
+            EmitterState(LifeCycleMode = Self, LoopBehavior = Once, InactiveResponse = Complete, LoopDuration = 1.40);
+            SpawnBurst_Instantaneous(SpawnCount = User.GlassCount, SpawnTime = 0.055);
+        }
+    }
+}

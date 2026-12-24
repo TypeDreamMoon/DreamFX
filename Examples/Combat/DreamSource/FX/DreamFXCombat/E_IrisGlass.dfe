@@ -1,0 +1,52 @@
+Emitter(Name="DreamFXCombat/E_IrisGlass", Root="Game")
+{
+    Settings = {
+        SimTarget = CPU;
+        LocalSpace = true;
+        Determinism = true;
+        RandomSeed = 92;
+    }
+
+    ParticleSpawn = {
+        Spawn/Initialization/V2/InitializeParticle(
+            LifetimeMode = Random, LifetimeMin = 0.69, LifetimeMax = 1.34
+        );
+        float Particles.Phase = RandomRangeFloat(Minimum = 0.0, Maximum = 6.283185);
+        float Particles.Width = RandomRangeFloat(Minimum = 0.35, Maximum = 1.33);
+        float Particles.LaunchSpeed = RandomRangeFloat(Minimum = 268.0, Maximum = 632.0);
+        SystemLocation();
+
+        // Separate the seed assignments above from the velocity that reads them.
+        Vector Particles.Velocity = hlsl {
+            float3(0.41 * sin(Particles.Phase * 4.0), cos(Particles.Phase) * 1.18,
+                   0.9 * sin(Particles.Phase) + 0.15)
+            * Particles.LaunchSpeed * User.Scale
+        };
+        Vector2 Particles.SpriteSize = (0, 0);
+    }
+
+    ParticleUpdate = {
+        ParticleState();
+        GravityForce(Gravity = (0, 0, -332));
+        Drag(Drag = 2.9);
+        SolveForcesAndVelocity();
+        // The broad facets tumble as the tail of the burst falls back through the ring.
+        Vector2 Particles.SpriteSize = hlsl {
+            float2(9.5, 21.0) * User.Scale * Particles.Width
+        };
+        float Particles.SpriteRotation = hlsl {
+            Particles.Width * 438.0 + 210.0 * Particles.NormalizedAge
+        };
+        Color Particles.Color = hlsl {
+            float4(lerp(User.GlassTint.rgb, float3(0.049, 1.12, 2.74), saturate(Particles.Width * 3.0 - 2.0))
+                   * User.Intensity, User.GlassTint.a)
+        };
+    }
+
+    SpriteRenderer GlassSprite
+    {
+        Material = "/Game/DreamFXCombat/M_IrisShard";
+        Alignment = Unaligned;
+        FacingMode = FaceCamera;
+    }
+}

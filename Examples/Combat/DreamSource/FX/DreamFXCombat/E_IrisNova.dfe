@@ -1,0 +1,30 @@
+Emitter(Name="DreamFXCombat/E_IrisNova", Root="Game")
+{
+    Settings = {
+        SimTarget = CPU;
+        LocalSpace = true;
+        Determinism = true;
+        RandomSeed = 91;
+    }
+
+    ParticleSpawn = {
+        Spawn/Initialization/V2/InitializeParticle(
+            LifetimeMode = DirectSet, Lifetime = 1.08
+        );
+        SystemLocation();
+        Vector2 Particles.SpriteSize = hlsl { float2(484.0, 274.0) * User.Scale };
+        float Particles.SpriteRotation = 0.0;
+        Color Particles.Color = hlsl { float4(User.Intensity, User.Intensity, User.Intensity, 1.0) };
+    }
+
+    ParticleUpdate = {
+        ParticleState();
+    }
+
+    SpriteRenderer NovaSprite
+    {
+        Material = "/Game/DreamFXCombat/M_IrisNova";
+        Alignment = Unaligned;
+        FacingMode = FaceCamera;
+    }
+}
