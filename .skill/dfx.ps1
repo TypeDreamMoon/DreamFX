@@ -90,7 +90,10 @@ param(
     # Bypass the provenance-hash skip. Without it an unchanged source reports "up to date".
     [switch]$Force,
 
-    # Build in memory without writing packages.
+    # Single .dfs build only, after a human reviewed DFX8018's report.
+    [string]$AllowLossyRebuild,
+
+    # Check the rebuild and report losses without saving packages.
     [switch]$NoSave,
 
     # build: rebuild the edit context for every write, as the generator did before the write scope.
@@ -233,6 +236,16 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'dfx-lib.ps1')
+
+# Validate before any early return (including info, corpus and index). An empty supplied
+# value must never silently become an ordinary build.
+if ($PSBoundParameters.ContainsKey('AllowLossyRebuild')) {
+    if ($Command -ne 'build' -or -not $Force -or $All -or $NoSave -or $Incremental -or
+        -not $Target -or [IO.Path]::GetExtension($Target) -ne '.dfs' -or
+        $AllowLossyRebuild -notmatch '\A[0-9a-fA-F]{40}\z') {
+        throw 'Use -AllowLossyRebuild <40-hex LossId> only with build <one.dfs> -Force. Incompatible with -All, -NoSave and -Incremental.'
+    }
+}
 
 # ---------------------------------------------------------------- project & engine
 
@@ -494,6 +507,7 @@ switch ($Command) {
             $arguments += "-File=$((Resolve-Path -LiteralPath $Target).Path)"
         }
         if ($Force) { $arguments += '-Force' }
+        if ($AllowLossyRebuild) { $arguments += "-AllowLossyRebuild=$AllowLossyRebuild" }
         if ($NoSave) { $arguments += '-NoSave' }
         if ($NoWriteScope) { $arguments += '-NoWriteScope' }
         if ($RebuildOnStructural) { $arguments += '-RebuildOnStructural' }

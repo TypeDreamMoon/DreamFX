@@ -78,6 +78,25 @@ if (@($info | Where-Object { $_ -match '[A-Za-z]:[\\/]|(^|\s)/[^\s]+/|Users[\\/]
     throw "info printed a path: $($info -join ' | ')"
 }
 
+# Fail before resolving the project, even for modes that normally return before build dispatch.
+$id = 'a' * 40
+foreach ($invocation in @(
+    @('info'), @('verify','one.dfs','-Force'), @('lint','one.dfs','-Force'),
+    @('index'), @('corpus'), @('pull','one.dfs','-Force'), @('build','one.dfs'),
+    @('build','-All','-Force'), @('build','one.dfs','-All','-Force'),
+    @('build','one.dfs','-NoSave','-Force'), @('build','one.dfs','-Incremental','-Force'),
+    @('build','one.dfm','-Force'), @('build','one.dfe','-Force'), @('build','-Force')
+)) {
+    $lines = & pwsh -NoProfile -File (Join-Path $repo '.skill/dfx.ps1') @invocation -AllowLossyRebuild $id 2>&1
+    $code = $LASTEXITCODE
+    if ($code -eq 0 -or "$lines" -notmatch 'AllowLossyRebuild') { throw "Accepted invalid confirmation for $invocation" }
+}
+foreach ($bad in @('', 'abc', ('f' * 41), ('q' * 40))) {
+    $lines = & pwsh -NoProfile -File (Join-Path $repo '.skill/dfx.ps1') build one.dfs -Force -AllowLossyRebuild $bad 2>&1
+    $code = $LASTEXITCODE
+    if ($code -eq 0 -or "$lines" -notmatch 'AllowLossyRebuild') { throw 'Invalid LossId reached project discovery' }
+}
+
 # Execute the actual driver's asset-report branch with controlled snapshots and
 # external commands. No fake .uasset files are created and Remove-Item is intercepted.
 $tokens = $null
