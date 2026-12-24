@@ -87,15 +87,9 @@ namespace UE::DreamFX::Editor
 		};
 
 		/** One change to the file, in the coordinates of the file's own text. */
-		struct FEdit
+		struct FEdit : FPullChange
 		{
 			EEditKind Kind = EEditKind::Replace;
-			int32 Start = 0;
-			int32 End = 0;
-			FString Old;
-			FString Text;
-			FString Address;
-			FSourceLocation Location;
 		};
 
 		/**
@@ -784,6 +778,19 @@ namespace UE::DreamFX::Editor
 		Records.Add(Scope + BaselineSeparator + Key, Value);
 	}
 
+	void FPullBaseline::Retain(const FString& Scope, const FString& Key, const FPullBaseline& Previous)
+	{
+		const FString Address = Scope + BaselineSeparator + Key;
+		if (const FString* Old = Previous.Records.Find(Address))
+		{
+			Records.Add(Address, *Old);
+		}
+		else
+		{
+			Records.Remove(Address);
+		}
+	}
+
 	bool FPullBaseline::IsDirty(const FString& Scope, const FString& Key, const FString& Now) const
 	{
 		FString Recorded;
@@ -1034,7 +1041,8 @@ namespace UE::DreamFX::Editor
 		};
 
 		/** An edit that replaces the characters a literal already occupies. */
-		auto AddReplacement = [&](const FValue& Value, const FString& NewText, const FString& Address) -> bool
+		auto AddReplacement = [&](const FValue& Value, const FString& NewText, const FString& Address,
+			const FString& Scope, const FString& Key) -> bool
 		{
 			if (Value.StartOffset == INDEX_NONE
 				|| Value.EndOffset <= Value.StartOffset
@@ -1051,6 +1059,8 @@ namespace UE::DreamFX::Editor
 			Edit.Text = NewText;
 			Edit.Address = Address;
 			Edit.Location = Value.Location;
+			Edit.Scope = Scope;
+			Edit.Key = Key;
 			Edits.Add(MoveTemp(Edit));
 			++Result.Changed;
 			return true;
@@ -1150,7 +1160,7 @@ namespace UE::DreamFX::Editor
 					continue;
 				}
 
-				if (!AddReplacement(*Property.Value, NewText, Address))
+				if (!AddReplacement(*Property.Value, NewText, Address, Scope, Property.Name))
 				{
 					CannotWrite(Property.Value->Location, TEXT("the parser did not record a byte range for the written literal"));
 				}
@@ -1723,7 +1733,7 @@ namespace UE::DreamFX::Editor
 							continue;
 						}
 
-						if (!AddReplacement(*Statement->Value, NewText, Address))
+						if (!AddReplacement(*Statement->Value, NewText, Address, StoreScope, Statement->Name))
 						{
 							CannotWrite(TEXT("the parser did not record a byte range for the written literal"));
 						}
@@ -1950,7 +1960,7 @@ namespace UE::DreamFX::Editor
 						continue;
 					}
 
-					if (!AddReplacement(*Argument.Value, NewText, Address))
+					if (!AddReplacement(*Argument.Value, NewText, Address, StoreScope, InputName))
 					{
 						CannotWrite(TEXT("the parser did not record a byte range for the written literal"));
 					}
@@ -2203,7 +2213,7 @@ namespace UE::DreamFX::Editor
 							continue;
 						}
 
-						if (!AddReplacement(*Statement.Value, NewText, Address))
+						if (!AddReplacement(*Statement.Value, NewText, Address, DefaultsScope, Statement.Name))
 						{
 							CannotWrite(TEXT("the parser did not record a byte range for the written literal"));
 						}
@@ -2333,6 +2343,8 @@ namespace UE::DreamFX::Editor
 								Edit.Text = StoredTarget;
 								Edit.Address = Address;
 								Edit.Location = Binding.Location;
+								Edit.Scope = BindingScope;
+								Edit.Key = Binding.PropertyName;
 								Edits.Add(MoveTemp(Edit));
 								++Result.Changed;
 							}
@@ -2374,6 +2386,7 @@ namespace UE::DreamFX::Editor
 			{
 				continue;
 			}
+			Result.Changes.Add(Edit);
 			Diagnostics.Info(TEXT("DFX7116"), Edit.Location, Note(FString::Printf(
 				TEXT("pull: %s: %s -> %s"), *Edit.Address, *Edit.Old.TrimEnd(), *Edit.Text)));
 		}
@@ -2420,6 +2433,11 @@ namespace UE::DreamFX::Editor
 		return true;
 	}
 
+	FString FPuller::BaselinePathFor(const FString& FilePath)
+	{
+		return FPaths::ChangeExtension(BackupPathFor(FilePath), TEXT("baseline.txt"));
+	}
+
 	FPullResult FPuller::PullBuffer(const FString& FilePath, const FString& SourceText,
 		const FPullOptions& Options, FDiagnosticSink& Diagnostics, FString& OutNewText,
 		TFunctionRef<bool(const FString& NewText, FPullResult& Result)> Commit)
@@ -2433,7 +2451,7 @@ namespace UE::DreamFX::Editor
 		// the source file and nothing about the caller, which is what lets the command line and an editor
 		// buffer for the same file share one.
 		FPullBaseline Baseline;
-		Baseline.Path = FPaths::ChangeExtension(BackupPathFor(FilePath), TEXT("baseline.txt"));
+		Baseline.Path = BaselinePathFor(FilePath);
 		Result.BaselinePath = Baseline.Path;
 		{
 			FString Why;
