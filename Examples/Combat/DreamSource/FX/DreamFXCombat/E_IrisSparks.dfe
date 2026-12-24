@@ -1,0 +1,50 @@
+Emitter(Name="DreamFXCombat/E_IrisSparks", Root="Game")
+{
+    Settings = {
+        SimTarget = CPU;
+        LocalSpace = true;
+        Determinism = true;
+        RandomSeed = 83;
+    }
+
+    ParticleSpawn = {
+        Spawn/Initialization/V2/InitializeParticle(
+            LifetimeMode = Random, LifetimeMin = 0.41, LifetimeMax = 0.79
+        );
+        float Particles.Phase = RandomRangeFloat(Minimum = 0.0, Maximum = 6.283185);
+        float Particles.Width = RandomRangeFloat(Minimum = 0.35, Maximum = 1.33);
+        float Particles.LaunchSpeed = RandomRangeFloat(Minimum = 220.0, Maximum = 776.0);
+        SystemLocation();
+
+        // Separate the seed assignments above from the velocity that reads them.
+        Vector Particles.Velocity = hlsl {
+            float3(0.41 * sin(Particles.Phase * 4.0), cos(Particles.Phase) * 1.18,
+                   0.9 * sin(Particles.Phase) + 0.06)
+            * Particles.LaunchSpeed * User.Scale
+        };
+        Vector2 Particles.SpriteSize = (0, 0);
+    }
+
+    ParticleUpdate = {
+        ParticleState();
+        GravityForce(Gravity = (0, 0, -235));
+        Drag(Drag = 3.25);
+        SolveForcesAndVelocity();
+        // Drag pulls the burst into short sparks while gravity bends their paths.
+        Vector2 Particles.SpriteSize = hlsl {
+            float2(3.4, 9.0 + 43.0 * (1.0 - Particles.NormalizedAge))
+            * User.Scale * Particles.Width
+        };
+        Color Particles.Color = hlsl {
+            float4(lerp(User.SparkTint.rgb, float3(0.056, 1.7, 2.2), saturate(Particles.Width * 3.0 - 2.0))
+                   * User.Intensity, User.SparkTint.a)
+        };
+    }
+
+    SpriteRenderer SparksSprite
+    {
+        Material = "/Game/DreamFXCombat/M_IrisShard";
+        Alignment = VelocityAligned;
+        FacingMode = FaceCamera;
+    }
+}

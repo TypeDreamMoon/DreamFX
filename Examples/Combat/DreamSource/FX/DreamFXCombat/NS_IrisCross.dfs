@@ -1,0 +1,53 @@
+// Astral Iris / Cross. The system schedules the bursts. The .dfe files own their appearance.
+System(Name="DreamFXCombat/NS_IrisCross", Root="Game")
+{
+    Settings = {
+        Determinism = true;
+        RandomSeed = 491;
+        FixedBounds = box(-520, -520, -520, 520, 520, 520);
+    }
+
+    Properties = {
+        Group("Style") {
+            float Scale = 1.0 [ Description="Overall size multiplier. Designed for 0.5 to 1.5." ];
+            float Intensity = 1.0 [ Description="Emissive multiplier for the whole effect." ];
+        }
+        Group("Cross") {
+            float CutAngle = 21.0 [ Description="First stroke angle in degrees. The return stroke opposes it." ];
+            int SparkCount = 56 [ Description="Number of streaks released at the intersection." ];
+            Color SparkTint = (3.21, 0.71, 0.084, 1.0) [ Description="HDR colour of the warm sparks. Alpha controls all sparks." ];
+        }
+    }
+
+    Emitter ArcCold from "E_IrisArcCold.dfe"
+    {
+        EmitterUpdate = {
+            EmitterState(LifeCycleMode = Self, LoopBehavior = Once, InactiveResponse = Complete, LoopDuration = 1.00);
+            SpawnBurst_Instantaneous(SpawnCount = 1, SpawnTime = 0.000);
+        }
+    }
+
+    Emitter ArcHot from "E_IrisArcHot.dfe"
+    {
+        EmitterUpdate = {
+            EmitterState(LifeCycleMode = Self, LoopBehavior = Once, InactiveResponse = Complete, LoopDuration = 1.00);
+            SpawnBurst_Instantaneous(SpawnCount = 1, SpawnTime = 0.145);
+        }
+    }
+
+    Emitter Sparks from "E_IrisSparks.dfe"
+    {
+        EmitterUpdate = {
+            EmitterState(LifeCycleMode = Self, LoopBehavior = Once, InactiveResponse = Complete, LoopDuration = 1.00);
+            SpawnBurst_Instantaneous(SpawnCount = User.SparkCount, SpawnTime = 0.190);
+        }
+    }
+
+    Emitter Flash from "E_IrisFlash.dfe"
+    {
+        EmitterUpdate = {
+            EmitterState(LifeCycleMode = Self, LoopBehavior = Once, InactiveResponse = Complete, LoopDuration = 1.00);
+            SpawnBurst_Instantaneous(SpawnCount = 1, SpawnTime = 0.204);
+        }
+    }
+}

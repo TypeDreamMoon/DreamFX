@@ -1,0 +1,30 @@
+Emitter(Name="DreamFXCombat/E_IrisFlash", Root="Game")
+{
+    Settings = {
+        SimTarget = CPU;
+        LocalSpace = true;
+        Determinism = true;
+        RandomSeed = 84;
+    }
+
+    ParticleSpawn = {
+        Spawn/Initialization/V2/InitializeParticle(
+            LifetimeMode = DirectSet, Lifetime = 0.25
+        );
+        SystemLocation();
+        Vector2 Particles.SpriteSize = hlsl { float2(118.0, 142.0) * User.Scale };
+        float Particles.SpriteRotation = 0.0;
+        Color Particles.Color = hlsl { float4(4.1 * User.Intensity, 3.33 * User.Intensity, 2.25 * User.Intensity, 1.0) };
+    }
+
+    ParticleUpdate = {
+        ParticleState();
+    }
+
+    SpriteRenderer FlashSprite
+    {
+        Material = "/Game/DreamFXCombat/M_IrisShard";
+        Alignment = Unaligned;
+        FacingMode = FaceCamera;
+    }
+}

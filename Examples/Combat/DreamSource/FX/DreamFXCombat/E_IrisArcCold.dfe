@@ -1,0 +1,31 @@
+// Particle alpha selects the blade's palette (0 ice, 1 fire).
+Emitter(Name="DreamFXCombat/E_IrisArcCold", Root="Game")
+{
+    Settings = {
+        SimTarget = CPU;
+        LocalSpace = true;
+        Determinism = true;
+        RandomSeed = 81;
+    }
+
+    ParticleSpawn = {
+        Spawn/Initialization/V2/InitializeParticle(
+            LifetimeMode = DirectSet, Lifetime = 0.80
+        );
+        SystemLocation();
+        Vector2 Particles.SpriteSize = hlsl { float2(452.0, 115.0) * User.Scale };
+        float Particles.SpriteRotation = User.CutAngle;
+        Color Particles.Color = hlsl { float4(User.Intensity, User.Intensity, User.Intensity, 0.0) };
+    }
+
+    ParticleUpdate = {
+        ParticleState();
+    }
+
+    SpriteRenderer ArcColdSprite
+    {
+        Material = "/Game/DreamFXCombat/M_IrisArc";
+        Alignment = Unaligned;
+        FacingMode = FaceCamera;
+    }
+}
