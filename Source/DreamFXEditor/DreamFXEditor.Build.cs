@@ -151,6 +151,8 @@ public class DreamFXEditor : ModuleRules
 				"NiagaraCore",
 				"NiagaraEditor",
 				"Projects",
+				"RenderCore",
+				"RHI",
 				"Slate",
 				"SlateCore",
 				// fx.db and .dreamfx/index.db: what tools outside the editor read (Plan/DreamSource, section 13).
