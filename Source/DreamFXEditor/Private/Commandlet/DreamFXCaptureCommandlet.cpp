@@ -1,6 +1,7 @@
 #include "Commandlet/DreamFXCaptureCommandlet.h"
 
 #include "Commandlet/DreamFXCaptureSettings.h"
+#include "Algo/Count.h"
 #include "AssetCompilingManager.h"
 #include "CanvasTypes.h"
 #include "DynamicRHI.h"
@@ -10,6 +11,7 @@
 #include "FXSystem.h"
 #include "ImageUtils.h"
 #include "LegacyScreenPercentageDriver.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Misc/CoreDelegates.h"
 #include "Misc/FileHelper.h"
 #include "Misc/FeedbackContext.h"
@@ -30,6 +32,27 @@ DEFINE_LOG_CATEGORY_STATIC(LogDreamFXCapture, Log, All);
 
 namespace UE::DreamFX::Capture
 {
+	// Some source engines request both legacy atlases lazily, either during startup
+	// or on the first draw. The test host explicitly opts out of those assets.
+	static bool IsDisabledAtlasDiagnostic(const FString& Message)
+	{
+		if (!Message.Contains(TEXT("LogMoonToonRampAtlas: Error: MoonToon: Can Not Load Global")))
+		{
+			return false;
+		}
+		for (const TCHAR* Key : {TEXT("GlobalDiffuseColorRampAtlas"), TEXT("GlobalSpecularColorRampAtlas")})
+		{
+			FString Value;
+			if (Message.Contains(FString(Key) + TEXT("!"))
+				&& GConfig->GetString(TEXT("/Script/Engine.MoonToonSettings"), Key, Value, GEngineIni)
+				&& Value.Equals(TEXT("None"), ESearchCase::IgnoreCase))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	static void Render(UWorld& World, FTextureRenderTargetResource& Target, const FSettings& Settings, int32 Tick)
 	{
 		// A scene capture view disables Niagara GPU updates. Use a regular perspective view
@@ -253,16 +276,8 @@ UDreamFXCaptureCommandlet::UDreamFXCaptureCommandlet()
 
 int32 UDreamFXCaptureCommandlet::Main(const FString& Params)
 {
-	// The rendering engine can log unrelated errors before Main runs (for instance
-	// when an optional project lighting atlas is absent). Preserve them in the log,
-	// distinguish them in the report and fail on any new error during capture.
 	const int32 StartupErrors = GWarn->GetNumErrors();
 	const int32 StartupWarnings = GWarn->GetNumWarnings();
-	UseCommandletResultAsExitCode = StartupErrors > 0;
-	if (StartupErrors)
-	{
-		UE_LOG(LogDreamFXCapture, Warning, TEXT("Engine startup reported %d error(s) before capture. Inspect the log."), StartupErrors);
-	}
 	TArray<FString> Tokens, Switches;
 	TMap<FString, FString> RawArgs, Args;
 	ParseCommandLine(*Params, Tokens, Switches, RawArgs);
@@ -299,9 +314,18 @@ int32 UDreamFXCaptureCommandlet::Main(const FString& Params)
 		Error = UE::DreamFX::Capture::Run(Settings, Directory, *Report, Frames);
 	}
 	Report->SetNumberField(TEXT("startupErrors"), StartupErrors);
-	if (Error.IsEmpty() && GWarn->GetNumErrors() > StartupErrors)
+	TArray<FString> Errors;
+	GWarn->GetErrors(Errors);
+	const int32 Ignored = static_cast<int32>(Algo::CountIf(Errors, UE::DreamFX::Capture::IsDisabledAtlasDiagnostic));
+	Report->SetNumberField(TEXT("ignoredAtlasErrors"), Ignored);
+	if (Ignored > 0)
 	{
-		Error = TEXT("Engine errors occurred while capturing. Inspect the log.");
+		UE_LOG(LogDreamFXCapture, Warning, TEXT("Excluded %d missing MoonToon atlas error(s) for slots explicitly set to None."), Ignored);
+	}
+	UseCommandletResultAsExitCode = Ignored > 0 && Ignored == Errors.Num();
+	if (Error.IsEmpty() && Errors.Num() > Ignored)
+	{
+		Error = TEXT("Engine errors occurred during startup or capture. Inspect the log.");
 	}
 	// Unreal reports some broken references and material substitutions as warnings.
 	// An image containing a fallback shader is not a valid visual baseline.
