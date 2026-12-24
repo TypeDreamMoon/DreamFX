@@ -31,12 +31,19 @@ namespace UE::DreamFX::Editor
 	{
 		Text.Reset();
 		if (!All().IsValidIndex(Index) || Name.IsEmpty() || Name.Len() > 64 ||
-			!FChar::IsAlpha(Name[0]) || Name.GetCharArray().ContainsByPredicate([](TCHAR C)
+			!FChar::IsAlpha(Name[0]) || Name.Len() != FCString::Strlen(*Name) ||
+			Name.GetCharArray().ContainsByPredicate([](TCHAR C)
 			{
 				return C != 0 && (C > 127 || (!FChar::IsAlnum(C) && C != TEXT('_')));
 			}))
 		{
 			Error = TEXT("Use 1-64 letters, digits or underscores, starting with a letter (ASCII).");
+			return false;
+		}
+
+		if (Name.Equals(TEXT("None"), ESearchCase::IgnoreCase) || !FPaths::ValidatePath(Name))
+		{
+			Error = TEXT("That name is reserved. Choose another system name.");
 			return false;
 		}
 
@@ -95,7 +102,7 @@ namespace UE::DreamFX::Editor
 		FSourceWatcher::RefreshSourceRoots(false);
 		FDocument Doc;
 		FString Current;
-		if (!FFileHelper::LoadFileToString(Current, *SourceFile) || Current != Text ||
+		if (!FFileHelper::LoadFileToString(Current, *SourceFile) || !Current.Equals(Text, ESearchCase::CaseSensitive) ||
 			!FParser::ParseText(Text, SourceFile, Doc, Diagnostics) || HasPackage())
 		{
 			Error = TEXT("Destination changed. Build stopped. Check ") + SourceFile;

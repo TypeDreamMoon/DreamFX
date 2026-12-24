@@ -16,7 +16,7 @@ bool FDreamFXWorkbenchTemplatesTest::RunTest(const FString& Parameters)
 	using namespace UE::DreamFX::Editor;
 	FString Text, Error;
 	TestTrue(TEXT("multiple templates"), FWorkbenchTemplates::All().Num() >= 3);
-	for (const TCHAR* BadName : {TEXT(""), TEXT("../Escape"), TEXT("x\\file"), TEXT("9"), TEXT("Two words"), TEXT("X.dfs")})
+	for (const TCHAR* BadName : {TEXT(""), TEXT("../Escape"), TEXT("x\\file"), TEXT("9"), TEXT("Two words"), TEXT("X.dfs"), TEXT("None"), TEXT("CON")})
 	{
 		TestFalse(TEXT("invalid asset name refused"), FWorkbenchTemplates::Expand(0, BadName, Text, Error));
 	}
