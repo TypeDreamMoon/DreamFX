@@ -10,7 +10,6 @@ float3 Iris(float2 UV, float Age, float Heat)
 {
     float2 p = UV * 2.0 - 1.0;
     float t = saturate(Age);
-    float py = max(0.002, length(float2(ddx(p.y), ddy(p.y))));
     float travel = 1.0 - pow(1.0 - saturate(t * 3.35), 2.0);
     float head = -1.04 + 2.04 * travel;
     float tail = -1.05 + 2.07 * smoothstep(0.26, 1.0, t);
@@ -22,6 +21,7 @@ float3 Iris(float2 UV, float Age, float Heat)
     float width = sqrt(saturate(1.0 - x*x)) * tip * root * (1.0 - after * 0.95);
     float groove = sin(x * 13.0 + t * 14.0) * sin(x * 25.0 + t * 23.0);
     float y = p.y - 0.64 * x * x + 0.066 * x - 0.17 * after;
+    float py = max(0.002, fwidth(y));
     float depth = width * (0.27 + 0.055 * groove + 0.09 * x);
     float3 ice = float3(0.014, 0.92, 1.33);
     float3 blue = float3(0.012, 0.20, 1.64);
@@ -46,7 +46,8 @@ float3 Iris(float2 UV, float Age, float Heat)
     float3 light = pigment * d * torn * tip * root;
     float spine = abs(y + 0.022 * width);
     light += white * saturate(0.5 + (0.055 * width - spine) / py) * tip * root;
-    light += ice * (0.31 * exp(-abs(y) * 10.0) + 0.04 * exp(-abs(y) * 4.5)) * sweep;
+    float haze = (1.0 - smoothstep(0.18, 0.65, abs(y))) * (1.0 - smoothstep(0.66, 0.99, abs(x)));
+    light += ice * haze * (0.31 * exp(-abs(y) * 10.0) + 0.04 * exp(-abs(y) * 4.5)) * sweep;
 
     // Stray hairs of different lengths. Keep the amber thread separated from the blade.
     float along = x - t * 1.18;
@@ -60,9 +61,9 @@ float3 Iris(float2 UV, float Age, float Heat)
     float fleck = saturate(0.72 + 0.53 * sin(13.0 * along));
     light += blue * saturate(0.5 + (0.026 * spread * fleck - abs(curl)) / py) * fleck * sweep;
     light += violet * saturate(0.5 + (0.013 - abs(curl - 0.12 * spread)) / py) * sweep;
-    light += gold * exp(-18.0 * abs(head - x) - 12.0 * abs(y)) * (1.0 - travel) * 6.0;
+    light += gold * exp(-length(float2(23.0 * (head - x), 14.0 * y))) * (1.0 - travel) * 6.0;
 
-    float edge = 1.0 - smoothstep(0.87, 1.0, max(abs(p.x), abs(p.y)));
+    float edge = (1.0 - smoothstep(0.87, 1.0, abs(x))) * (1.0 - smoothstep(0.72, 1.0, abs(p.y)));
     return light * edge * (1.0 - smoothstep(0.43, 0.99, t));
 }
 

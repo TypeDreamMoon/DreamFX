@@ -12,12 +12,14 @@ float3 Iris(float2 UV, float Age)
     float t = saturate(Age);
     float2 q = abs(p);
     float fade = 1.0 - smoothstep(0.38, 1.0, t);
-    float w = max(0.002, length(float2(ddx(p.x), ddy(p.x))));
-    float prism = q.x + q.y + q.x * q.y * 2.95;
+    float prism = q.x + q.y + q.x * q.y * 3.6;
+    float w = max(0.002, fwidth(prism));
     float cut = saturate(0.5 + (0.80 * fade - prism) / w);
     float facet = smoothstep(-0.015, 0.015, p.x - 0.075 * p.y);
-    float glint = exp(-3.9 * length(p));
-    float edge = 1.0 - smoothstep(0.65, 1.0, max(q.x, q.y));
+    // The same sprite spans both tiny shards and the large impact star.
+    float radius = length(p);
+    float glint = exp(-4.35 * radius - radius * radius);
+    float edge = 1.0 - smoothstep(0.42, 1.0, radius);
     float value = cut * (0.55 + 0.65 * facet) + 0.83 * glint;
     return float3(value, value, value) * (edge * fade);
 }
