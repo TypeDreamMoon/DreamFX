@@ -33,8 +33,10 @@ float3 Iris(float2 UV, float Age)
     float side = min(0.48 * s, 0.98 * (1.0 - s));
     float gap = abs(fold) * s;
     float profile = (side - gap - 0.075 * s * s - release * 0.22) * petalLength;
-    float inside = saturate(0.5 + profile / px);
-    float edge = saturate(0.5 + (0.0055 - abs(profile)) / px);
+    // Bound the derivative where adjacent petals meet across the angular wrap.
+    float bevelWidth = clamp(fwidth(profile), px, 2.5 * px);
+    float inside = saturate(0.5 + profile / bevelWidth);
+    float edge = saturate(0.5 + (0.0055 - abs(profile)) / bevelWidth);
     float tip = saturate((s - 0.10) * 1.22);
     float face = smoothstep(-0.018, 0.018, fold - 0.11 * (s - 0.46));
     float3 glass = lerp(lerp(rose, peach, face), lerp(indigo, teal, face), smoothstep(0.42, 0.72, s));
@@ -46,7 +48,7 @@ float3 Iris(float2 UV, float Age)
     // Negative space between petals is crossed by a second, narrow set of warm needles.
     float ray = abs(frac(dial + s * 0.045) - 0.5) * r;
     float spear = min(r - 0.12 - release * 0.67, 0.91 * unfurl - r);
-    float shaft = saturate(0.5 + (spear * 0.075 - ray) / px);
+    float shaft = saturate(0.5 + (spear * 0.075 - ray) / clamp(fwidth(ray), px, 2.5 * px));
     light += lerp(sun, peach, smoothstep(0.23, 0.84, r)) * shaft * (1.0 - release);
     light += peach * 0.21 * exp(-ray * 57.0) * smoothstep(0.0, 0.22, spear);
 
@@ -67,12 +69,14 @@ float3 Iris(float2 UV, float Age)
 
     // White-hot star contracts faster than its gold aura and horizon line.
     float2 ab = abs(p);
-    float star = ab.x + ab.y + ab.x * ab.y * 14.0;
-    float core = (0.19 + 0.55 * hit) * (1.0 - smoothstep(0.2, 0.61, t));
-    light += sun * saturate((core - star) / (2.0 * px));
-    light += (peach + hit * sun) * exp(-r * 7.5) * (1.0 - release);
+    float star = ab.x + ab.y + ab.x * ab.y * (14.0 + 3.5 * hit);
+    float core = (0.19 + 0.47 * hit) * (1.0 - smoothstep(0.2, 0.61, t));
+    float coverage = saturate((core - star) / max(2.0 * px, fwidth(star)));
+    float shoulder = smoothstep(core * 0.66, max(0.001, core), star);
+    light += lerp(sun, peach, shoulder * hit * 0.88) * coverage;
+    light += (peach + hit * sun) * exp(-r * 7.5) * (1.0 - smoothstep(0.62, 1.0, r)) * (1.0 - release);
     light += (sun + hit * teal) * exp(-ab.x * 2.77 - ab.y * 202.0) * (1.0 - release);
-    float mask = 1.0 - smoothstep(0.94, 1.0, max(ab.x / 1.77, ab.y));
+    float mask = (1.0 - smoothstep(0.93, 1.0, ab.x / 1.77)) * (1.0 - smoothstep(0.94, 1.0, ab.y));
     return light * mask * smoothstep(0.0, 0.03, t) * (1.0 - smoothstep(0.48, 0.93, t));
 }
 
