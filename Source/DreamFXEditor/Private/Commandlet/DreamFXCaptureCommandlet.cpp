@@ -10,7 +10,9 @@
 #include "FXSystem.h"
 #include "ImageUtils.h"
 #include "LegacyScreenPercentageDriver.h"
+#include "Misc/CoreDelegates.h"
 #include "Misc/FileHelper.h"
+#include "Misc/FeedbackContext.h"
 #include "Misc/PackageName.h"
 #include "NiagaraComponent.h"
 #include "NiagaraEmitter.h"
@@ -18,6 +20,7 @@
 #include "NiagaraSystem.h"
 #include "PreviewScene.h"
 #include "RendererInterface.h"
+#include "RenderingThread.h"
 #include "SceneView.h"
 #include "Serialization/JsonSerializer.h"
 #include "ShaderCompiler.h"
@@ -35,6 +38,7 @@ namespace UE::DreamFX::Capture
 		FCanvas Canvas(&Target, nullptr, Time, World.GetFeatureLevel());
 		FEngineShowFlags Flags(ESFIM_Game);
 		Flags.SetPostProcessing(false);
+		Flags.SetEyeAdaptation(false);
 		Flags.SetMotionBlur(false);
 		Flags.SetAntiAliasing(false);
 		Flags.SetScreenPercentage(false);
@@ -58,6 +62,9 @@ namespace UE::DreamFX::Capture
 		FSceneView* View = new FSceneView(Options);
 		Family.Views.Add(View);
 		View->StartFinalPostprocessSettings(Options.ViewOrigin);
+		View->FinalPostProcessSettings.AutoExposureMethod = AEM_Manual;
+		View->FinalPostProcessSettings.AutoExposureBias = 0.f;
+		View->FinalPostProcessSettings.AutoExposureApplyPhysicalCameraExposure = false;
 		View->EndFinalPostprocessSettings(Options);
 		GetRendererModule().BeginRenderingViewFamily(&Canvas, &Family);
 		Canvas.Flush_GameThread();
@@ -145,6 +152,9 @@ namespace UE::DreamFX::Capture
 			return TEXT("No Niagara GPU dispatch interface is available.");
 		}
 		TStrongObjectPtr<UTextureRenderTarget2D> Texture(NewObject<UTextureRenderTarget2D>());
+		// The sRGB target encodes linear colour on write. Keep the view's gamma pass
+		// at unity so it does not encode the same pixels a second time.
+		Texture->TargetGamma = 1.f;
 		Texture->InitCustomFormat(Settings.Width, Settings.Height, PF_B8G8R8A8, false);
 		Texture->UpdateResourceImmediate(true);
 		FTextureRenderTargetResource* Target = Texture->GameThread_GetRenderTargetResource();
@@ -184,10 +194,23 @@ namespace UE::DreamFX::Capture
 		bool bAnyVisible = false;
 		for (int32 Tick = 1; Tick <= Settings.TickForFrame(Settings.Frames - 1); ++Tick)
 		{
-			CommandletHelpers::TickEngine(World, Settings.Step);
+			// Tick only the preview world. TickEngine also ticks unrelated editor tools,
+			// which can try to access an absent Slate application during commandlets.
+			FApp::SetDeltaTime(Settings.Step);
+			++GFrameCounter;
+			ENQUEUE_RENDER_COMMAND(DreamFXBeginFrame)([](FRHICommandListImmediate& RHICmdList)
+			{
+				++GFrameNumberRenderThread;
+				FCoreDelegates::OnBeginFrameRT.Broadcast();
+			});
 			World->Tick(LEVELTICK_All, float(Settings.Step));
 			World->SendAllEndOfFrameUpdates();
 			Render(*World, *Target, Settings, Tick);
+			ENQUEUE_RENDER_COMMAND(DreamFXEndFrame)([](FRHICommandListImmediate& RHICmdList)
+			{
+				FCoreDelegates::OnEndFrameRT.Broadcast();
+				RHICmdList.EndFrame();
+			});
 			if (Tick != Settings.TickForFrame(Frames.Num()))
 			{
 				continue;
@@ -230,6 +253,16 @@ UDreamFXCaptureCommandlet::UDreamFXCaptureCommandlet()
 
 int32 UDreamFXCaptureCommandlet::Main(const FString& Params)
 {
+	// The rendering engine can log unrelated errors before Main runs (for instance
+	// when an optional project lighting atlas is absent). Preserve them in the log,
+	// distinguish them in the report and fail on any new error during capture.
+	const int32 StartupErrors = GWarn->GetNumErrors();
+	const int32 StartupWarnings = GWarn->GetNumWarnings();
+	UseCommandletResultAsExitCode = StartupErrors > 0;
+	if (StartupErrors)
+	{
+		UE_LOG(LogDreamFXCapture, Warning, TEXT("Engine startup reported %d error(s) before capture. Inspect the log."), StartupErrors);
+	}
 	TArray<FString> Tokens, Switches;
 	TMap<FString, FString> RawArgs, Args;
 	ParseCommandLine(*Params, Tokens, Switches, RawArgs);
@@ -264,6 +297,28 @@ int32 UDreamFXCaptureCommandlet::Main(const FString& Params)
 	{
 		Settings.Describe(*Report);
 		Error = UE::DreamFX::Capture::Run(Settings, Directory, *Report, Frames);
+	}
+	Report->SetNumberField(TEXT("startupErrors"), StartupErrors);
+	if (Error.IsEmpty() && GWarn->GetNumErrors() > StartupErrors)
+	{
+		Error = TEXT("Engine errors occurred while capturing. Inspect the log.");
+	}
+	// Unreal reports some broken references and material substitutions as warnings.
+	// An image containing a fallback shader is not a valid visual baseline.
+	TArray<FString> Warnings;
+	GWarn->GetWarnings(Warnings);
+	for (int32 Index = StartupWarnings; Error.IsEmpty() && Index < Warnings.Num(); ++Index)
+	{
+		const FString& Warning = Warnings[Index];
+		if (Warning.Contains(TEXT("Default Material will be used"))
+			|| Warning.Contains(TEXT("will use the default material"))
+			|| Warning.Contains(TEXT("Failed to compile Material"))
+			|| Warning.Contains(TEXT("Failed to load"))
+			|| Warning.Contains(TEXT("Failed to find object"))
+			|| Warning.Contains(TEXT("Can't find file")))
+		{
+			Error = TEXT("A dependency failed to load or a material fell back to the default. Inspect the log.");
+		}
 	}
 	Report->SetBoolField(TEXT("ok"), Error.IsEmpty());
 	Report->SetStringField(TEXT("error"), Error);
