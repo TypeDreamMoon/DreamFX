@@ -7,6 +7,7 @@
 #include "NiagaraSystem.h"
 #include "NiagaraSystemInstanceController.h"
 #include "PreviewScene.h"
+#include "PrimitiveDrawingUtils.h"
 #include "Workbench/DreamFXTuning.h"
 
 namespace UE::DreamFX::Editor
@@ -34,8 +35,8 @@ namespace UE::DreamFX::Editor
 			DrawHelper.bDrawPivot = false;
 			DrawHelper.bDrawWorldBox = false;
 			EngineShowFlags.SetMotionBlur(false);
-			SetViewLocation(FVector(265, -245, 180));
-			SetLookAtLocation(FVector(0, 0, 32), true);
+			SetViewLocation(FVector(219, -228, 230));
+			SetLookAtLocation(FVector(0, 0, 32));
 			SetViewRotation((FVector(0, 0, 32) - GetViewLocation()).Rotation());
 			Effect = NewObject<UNiagaraComponent>(GetTransientPackage(), NAME_None, RF_Transient);
 			Effect->SetAutoActivate(false);
@@ -52,6 +53,15 @@ namespace UE::DreamFX::Editor
 			return FLinearColor(.006f, .009f, .017f);
 		}
 
+		virtual void Draw(const FSceneView* View, FPrimitiveDrawInterface* PDI) override
+		{
+			FEditorViewportClient::Draw(View, PDI);
+			if (bCaptureStats && Effect->GetAsset())
+			{
+				DrawWireBox(PDI, Effect->Bounds.GetBox(), FLinearColor(.06f, .33f, .38f), SDPG_World);
+			}
+		}
+
 		virtual void Tick(float DeltaSeconds) override
 		{
 			FEditorViewportClient::Tick(DeltaSeconds);
@@ -62,13 +72,13 @@ namespace UE::DreamFX::Editor
 				if (Seconds > SDreamFXPreview::Duration || Effect->IsComplete())
 				{
 					Seconds = 0;
-					Effect->Activate(true);
+					Effect->ReinitializeSystem();
 				}
 			}
 			if (bResimulate)
 			{
 				// Coalesce spinner edits. A spawn-only override should affect existing particles too.
-				Effect->Activate(true);
+				Effect->ReinitializeSystem();
 				bResimulate = false;
 			}
 			Effect->SetDesiredAge(Seconds);
@@ -167,7 +177,7 @@ namespace UE::DreamFX::Editor
 		Seek(0.f);
 		Play(true);
 		Preview->bResimulate = false;
-		Component()->Activate(true);
+		Component()->ReinitializeSystem();
 	}
 
 	void SDreamFXPreview::ToggleGrid()
@@ -178,7 +188,6 @@ namespace UE::DreamFX::Editor
 	void SDreamFXPreview::ToggleBounds()
 	{
 		Preview->bCaptureStats = !Preview->bCaptureStats;
-		Preview->EngineShowFlags.SetBounds(Preview->bCaptureStats);
 		Preview->Stats = FText::GetEmpty();
 	}
 

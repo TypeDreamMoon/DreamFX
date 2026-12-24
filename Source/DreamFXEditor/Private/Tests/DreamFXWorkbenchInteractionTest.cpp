@@ -83,9 +83,10 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 			{
 				const FString Stats = Stage->Metrics().ToString();
 				Test.AddInfo(Name + TEXT(" ") + Stats);
-				if (!Stats.Contains(TEXT("particles")) || Stats.Contains(TEXT("|   0 particles")))
+				if (!Stats.Contains(TEXT("particles")) || Stats.Contains(TEXT("|   0 particles"))
+					|| Stage->Component()->Bounds.BoxExtent.GetMin() < 10.)
 				{
-					return Fail(TEXT("no live particles in ") + Name);
+					return Fail(TEXT("missing or collapsed effect in ") + Name);
 				}
 				const auto Spinner = StaticCastSharedPtr<SSpinBox<double>>(Find(Window, TEXT("User.Size")));
 				if (!Spinner) { return Fail(TEXT("missing Size control")); }
@@ -103,6 +104,13 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 				return false;
 			}
 
+			if (Index < 2)
+			{
+				const int32 BurstCount = Original->GetExposedParameters().GetParameterValue<int32>(
+					FNiagaraVariable(FNiagaraTypeDefinition::GetIntDef(), TEXT("User.Count")));
+				Test.TestTrue(TEXT("re-simulation starts from an empty emitter"), Stage->Metrics().ToString().Contains(
+					FString::Printf(TEXT("|   %d particles"), BurstCount)));
+			}
 			TArray<FColor> Pixels;
 			FIntVector Dims;
 			if (!FSlateApplication::Get().TakeScreenshot(Window, Pixels, Dims) || Pixels.IsEmpty())
