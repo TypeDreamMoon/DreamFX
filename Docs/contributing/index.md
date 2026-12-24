@@ -21,7 +21,7 @@ should start from [AGENTS.md](https://github.com/TypeDreamMoon/DreamFX/blob/main
 | :-- | :-- |
 | `Source/DreamFX/` | Runtime module: parser, language types, diagnostics |
 | `Source/DreamFXEditor/` | Editor module: generation, Niagara adapter, decompiler, lint, schema probe, commandlet, editor UI, write-back, automation tests |
-| `.skill/` | `dfx.ps1` (the headless driver), `ci.ps1` (the gate), `gen-diagnostics.ps1`, `sync-skills.ps1`, `close-round.ps1`, and the four agent skills |
+| `.skill/` | `dfx.ps1` (the headless driver), `ci.ps1` (the gate), `gen-diagnostics.ps1`, `sync-skills.ps1`, `close-round.ps1`, and the five agent skills |
 | `Tests/Corpus/` | Fixtures for the automation suites: `Parse`, `Generate`, `RoundTrip`, `WriteBack`, `Support`. `*.bad.*` files are invalid on purpose; they are test cases, not examples |
 | `Tests/Tools/` | Driver and L3 regressions that run without the engine |
 | `Tools/TestHost/` | `New-DreamFXTestHost.ps1` and the template of a minimal test project |

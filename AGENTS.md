@@ -34,7 +34,7 @@ Commands below run from the game project root; the plugin sits at `Plugins/Dream
 
 ### Skills
 
-Four skills ship in `Plugins/DreamFX/.skill/`. Each is a plain `SKILL.md`; any agent can read it.
+Five skills ship in `Plugins/DreamFX/.skill/`. Each is a plain `SKILL.md`; any agent can read it.
 
 | Skill | Use it when |
 | --- | --- |
@@ -42,6 +42,7 @@ Four skills ship in `Plugins/DreamFX/.skill/`. Each is a plain `SKILL.md`; any a
 | `dream-fx-verify` | building or checking one file or every source root headlessly |
 | `dream-fx-diagnose` | a build failed with a `DFXnnnn` code and you need the cause and fix |
 | `dream-fx-decompile` | exporting an existing Niagara system to `.dfs` |
+| `dream-fx-preview` | rendering keyframes and comparing the result against a reference capture |
 
 Claude Code loads skills from `.claude/skills/`. Copy them there with
 `pwsh -File Plugins/DreamFX/.skill/sync-skills.ps1` (re-run after updating the plugin; `-Check` reports drift).
@@ -56,7 +57,8 @@ Other agents: open the `SKILL.md` files directly.
   `-AllowLossyRebuild` automatically or copy a `LossId` into a retry. `-Force` only skips freshness.
   Read [rebuild safety](Docs/tools/build-safety.md) and keep the driver and compiled plugin in sync.
 - The exit code is the error count. `0` is green; anything else is not done.
-- Each run boots the engine. Edit several files, then build once (`build -All -Force`), instead of looping per file.
+- Use `build <file.dfs> -Force -Preview` to render a system on a graphics host. Inspect the result before judging the effect. `visual-diff` and `restore` are offline commands.
+- Each engine run has a startup cost. Edit several files, then build once (`build -All -Force`), instead of looping per file.
 - The `.dfs` is the source. Never edit a generated asset and expect it to survive the next build.
 - To rename an emitter, run `dfx.ps1 rename <asset>:<old>:<new>` first, then change the source (see `dream-fx-verify`).
 - The project must enable the same content plugins as the effects use (for example `NiagaraFluids`), or their modules are invisible.
@@ -70,7 +72,7 @@ Other agents: open the `SKILL.md` files directly.
 | `Source/DreamFX/` | Runtime module | parser, language types, diagnostics |
 | `Source/DreamFXEditor/` | Editor module | generation, Niagara adapter, decompiler, lint, schema probe, commandlet, editor UI, write-back, automation tests |
 | `Source/DreamFXEditor/Private/Compat/` | Editor | the Niagara edit API for engines before 5.8 (not released yet) |
-| `.skill/` | tools | `dfx.ps1` driver, `ci.ps1` gate, `gen-diagnostics.ps1`, `sync-skills.ps1`, the four skills |
+| `.skill/` | tools | `dfx.ps1` driver, `ci.ps1` gate, `gen-diagnostics.ps1`, `sync-skills.ps1`, the five skills |
 | `Tests/Corpus/` | tests | fixtures for the automation suites; `*.bad.*` files are invalid on purpose, not examples |
 | `Tests/Tools/` | tests | driver and L3 regressions that need no engine |
 | `Tools/TestHost/` | tools | creates a minimal test project with this repository as a worktree |
@@ -96,7 +98,8 @@ pwsh -NoProfile -File <HostDir>/Plugins/DreamFX/.skill/ci.ps1 -Project <HostDir>
 
 It must end with `ci: OK`. It runs: diagnostics drift, driver regressions, `lint -All`, `build -All -Force`,
 `verify -All`, and every `DreamFX` automation suite. Details: `Docs/tools/ci.md`.
-Checks that need no engine: `pwsh -NoProfile -File Tests/Tools/Test-Driver.ps1` and `python -B Tests/Tools/test_l3_equivalence.py`.
+Offline checks include `Tests/Tools/Test-Driver.ps1`, `Test-Recovery.ps1`, `Test-Set.ps1`,
+`python -B Tests/Tools/test_l3_equivalence.py` and `python -B Tests/Tools/test_visual.py` (NumPy and Pillow).
 
 ### Rules
 

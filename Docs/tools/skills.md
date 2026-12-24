@@ -1,9 +1,9 @@
 ---
 title: Agent skills
-description: The four skills that ship with the plugin, and the "read the schema first" loop an agent has to follow when writing DreamFXLang.
+description: The five skills that ship with the plugin, and the "read the schema first" loop an agent has to follow when writing DreamFXLang.
 ---
 
-The plugin ships four agent skills under
+The plugin ships five agent skills under
 [`.skill/`](https://github.com/TypeDreamMoon/DreamFX/tree/main/.skill). They are instructions for a
 coding agent (Claude Code and the like): how to author, build, debug and migrate effects, all
 headlessly.
@@ -11,7 +11,8 @@ headlessly.
 | Skill | What it does |
 | --- | --- |
 | `dream-fx-create` | Writes a new `.dfs` / `.dfe` / `.dfm` from a plain-language description, then **builds it to prove it compiles** |
-| `dream-fx-verify` | Builds or checks headlessly: one file, or every source root. The harness the other three call |
+| `dream-fx-verify` | Builds or checks headlessly: one file, or every source root. Checks the source and generated asset |
+| `dream-fx-preview` | Renders a system and compares frames against a reference or a stored baseline |
 | `dream-fx-diagnose` | Takes a `DFXnnnn`, looks up the cause, explains it, fixes the source |
 | `dream-fx-decompile` | Exports an existing Niagara system to source, or answers "how much of this project's VFX is expressible" |
 
@@ -64,16 +65,16 @@ Diagnostics carry line and column; look the code up in [diagnostics](../diagnost
 >
 > **The proving is not optional.** "It looks right" means nothing here — only a green build says the
 > module names, the input names, the types and the switch ordering are all correct. That is why one
-> of the four skills is nothing but a build gate.
+> skill is dedicated to build verification. Use [rendered previews](visual-regression.md) for visual checks.
 
 ## Wiring them into your own agent
 
-The skills are plain text plus `dfx.ps1`, with no other dependency. To use them in your project:
+The skills use `dfx.ps1`. Visual reports also use Python, NumPy and Pillow. To set them up in a project
 
 1. let the agent run `pwsh`;
 2. make the engine resolvable (`UE_ENGINE_ROOT` or a registered `EngineAssociation`);
 3. **package-writing commands need the editor closed** — make sure the agent knows;
-4. drop the four `SKILL.md` files from `.skill/` into your agent's skills directory.
+4. drop the five `SKILL.md` files from `.skill/` into your agent's skills directory.
 
 For Claude Code, `pwsh -File Plugins/DreamFX/.skill/sync-skills.ps1` copies them into the project's
 `.claude/skills/` and fixes their links; `-Check` reports a stale copy.

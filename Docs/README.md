@@ -38,6 +38,10 @@ are maintained and reviewed in this plugin repository. Moving a source file does
 ## Tools
 
 - [Headless command line](tools/headless-compilation.md) and [CI gates](tools/ci.md).
+- [Review a potential loss](tools/build-safety.md) and [restore a backed-up package](tools/recovery.md).
+- [Workbench templates, tuning and live inspection](tools/workbench.md).
+- [Render a Niagara system](tools/capture.md) and [review keyframes or compare captures](tools/visual-regression.md).
+- [Build DreamShader materials and DreamFX systems together](tools/shader-sets.md).
 - [Editor integration](tools/editor-integration.md), [incremental builds](tools/incremental-builds.md),
   and [build on save and up-to-date checks](tools/build-on-save.md).
 - [Asset comparison and export](tools/asset-comparison-and-export.md).
