@@ -135,6 +135,9 @@ namespace UE::DreamFX::Editor
 		UNiagaraSystem* Copy = DuplicateObject<UNiagaraSystem>(Asset, GetTransientPackage());
 		Copy->ClearFlags(RF_Public | RF_Standalone);
 		Copy->SetFlags(RF_Transient);
+		// Duplication omits script runtime tables. Waiting alone returns immediately on
+		// a newly duplicated system, before solo execution can bind data interfaces.
+		Copy->RequestCompile(true);
 		Copy->WaitForCompilationComplete();
 		Component()->SetAsset(Copy);
 		Replay();
