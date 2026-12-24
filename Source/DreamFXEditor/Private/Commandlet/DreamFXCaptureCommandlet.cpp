@@ -4,6 +4,7 @@
 #include "Algo/Count.h"
 #include "AssetCompilingManager.h"
 #include "CanvasTypes.h"
+#include "Components/DirectionalLightComponent.h"
 #include "DynamicRHI.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
@@ -158,12 +159,20 @@ namespace UE::DreamFX::Capture
 			return TEXT("Niagara system is invalid or compilation is incomplete.");
 		}
 
-		FPreviewScene Preview(FPreviewScene::ConstructionValues().SetTransactional(false));
+		// Keep a key and a weaker fill on the camera side for lit mesh particles.
+		FPreviewScene Preview(FPreviewScene::ConstructionValues().SetTransactional(false)
+			.SetLightRotation(FRotator(Settings.Pitch - 24, Settings.Yaw - 32, 0)));
 		UWorld* World = Preview.GetWorld();
 		if (!World || !World->Scene || !World->Scene->GetRenderScene())
 		{
 			return TEXT("No render scene is available.");
 		}
+		UDirectionalLightComponent* Fill = NewObject<UDirectionalLightComponent>(World);
+		Fill->SetMobility(EComponentMobility::Movable);
+		Fill->SetCastShadows(false);
+		Fill->SetIntensity(1.2f);
+		Preview.AddComponent(Fill, FTransform(FRotator(Settings.Pitch + 26, Settings.Yaw + 58, 0)));
+
 		// UWorld::CreateFXSystem skips commandlets even with -AllowCommandletRendering.
 		// Attach the normal FX subsystem to our private world. CleanupWorld releases it.
 		if (!World->FXSystem)
@@ -228,6 +237,12 @@ namespace UE::DreamFX::Capture
 			});
 			World->Tick(LEVELTICK_All, float(Settings.Step));
 			World->SendAllEndOfFrameUpdates();
+			// A mesh renderer may request its material usage permutation only when
+			// the first particles spawn. Do not record the temporary fallback.
+			if (GShaderCompilingManager && (Tick == 1 || GShaderCompilingManager->IsCompiling()))
+			{
+				GShaderCompilingManager->FinishAllCompilation();
+			}
 			Render(*World, *Target, Settings, Tick);
 			ENQUEUE_RENDER_COMMAND(DreamFXEndFrame)([](FRHICommandListImmediate& RHICmdList)
 			{
