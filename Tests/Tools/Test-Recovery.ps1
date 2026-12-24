@@ -55,6 +55,21 @@ try {
     $meta + @{files=$files} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifest -Encoding utf8
     $meta + @{postFiles=$post} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $result -Encoding utf8
     if ($IsWindows) {
+        # The fixture is never open in an editor. Control the inventory explicitly:
+        # unrelated editor processes can exit while WMI reads their command lines.
+        function Get-CimInstance {
+            param([string]$ClassName, [string]$Filter)
+            if ($ClassName -ne 'Win32_Process' -or $Filter -notlike '*UnrealEditor*') {
+                throw 'Unexpected process check'
+            }
+            return $fixtureEditor
+        }
+        $fixtureEditor = [pscustomobject]@{CommandLine = $null}
+        Assert-Refusal 'Close the project'
+        $fixtureEditor.CommandLine = 'UnrealEditor.exe "' + $project.Replace('\','/') + '"'
+        Assert-Refusal 'Close the project'
+        Assert-Output "$object.uasset" 'after'
+        $fixtureEditor.CommandLine = 'UnrealEditor-Cmd.exe "' + (Join-Path $root 'Other.uproject') + '"'
         $hold = [IO.File]::Open("$object.uasset", 'Open', 'Read', 'Read')
         try { Assert-Refusal 'Restore rolled back' } finally { $hold.Dispose() }
         Assert-Output "$object.uasset" 'after'
