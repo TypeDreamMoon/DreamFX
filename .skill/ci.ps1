@@ -50,11 +50,19 @@ param(
     [switch]$SkipCorpus,
 
     # Delete assets the build newly created. For a gate that should leave no trace.
-    [switch]$CleanNew
+    [switch]$CleanNew,
+
+    # Optional rendering job. Both assets must be available in this project.
+    [string]$VisualAsset,
+    [string]$VisualReference,
+    [string]$Python = 'python'
 )
 
 $ErrorActionPreference = 'Stop'
 $driver = Join-Path $PSScriptRoot 'dfx.ps1'
+if ([bool]$VisualAsset -ne [bool]$VisualReference -or ($VisualAsset -and $CleanNew)) {
+    throw 'Supply both -VisualAsset and -VisualReference, keeping their packages on disk.'
+}
 
 function Invoke-Step {
     param([string]$Name, [string[]]$Arguments, [string]$Script = $driver)
@@ -79,6 +87,8 @@ if ($Engine) { $common += @('-Engine', $Engine) }
 Invoke-Step -Name 'diagnostics' -Script (Join-Path $PSScriptRoot 'gen-diagnostics.ps1') -Arguments @('-Check')
 Invoke-Step -Name 'knowledge files' -Script (Join-Path $PSScriptRoot 'gen-knowledge.ps1') -Arguments @('-Check')
 Invoke-Step -Name 'driver regressions' -Script (Join-Path $PSScriptRoot '../Tests/Tools/Test-Driver.ps1') -Arguments @()
+Invoke-Step -Name 'package recovery' -Script (Join-Path $PSScriptRoot '../Tests/Tools/Test-Recovery.ps1') -Arguments @()
+Invoke-Step -Name 'material and effect sets' -Script (Join-Path $PSScriptRoot '../Tests/Tools/Test-Set.ps1') -Arguments @()
 Invoke-Step -Name 'lint' -Arguments (@('lint', '-All') + $common)
 
 if (-not $SkipBuild) {
@@ -94,6 +104,14 @@ if (-not $CleanNew) {
 
 if (-not $SkipCorpus) {
     Invoke-Step -Name 'DreamFX automation' -Arguments (@('corpus', 'DreamFX') + $common)
+}
+
+if ($VisualAsset) {
+    & $Python -B (Join-Path $PSScriptRoot '../Tests/Tools/test_visual.py')
+    $visualCode = $LASTEXITCODE
+    if ($visualCode -ne 0) { exit $visualCode }
+    Invoke-Step -Name 'rendered comparison' -Arguments (@('preview', $VisualAsset, '-ReferenceAsset',
+        $VisualReference, '-Seed', 42, '-Python', $Python) + $common)
 }
 
 Write-Host ''

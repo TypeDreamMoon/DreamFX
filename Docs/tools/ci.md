@@ -7,7 +7,8 @@ description: What each of the four CI steps catches, which switches to use where
 pwsh -File Plugins/DreamFX/.skill/ci.ps1
 ```
 
-One command, four steps, ordered so the fastest failure comes first:
+Before the engine steps, the gate checks generated documentation and runs the driver, package
+recovery and material-set fixtures. These use disposable files. The engine checks then run in order.
 
 
 ### `lint -All`
@@ -16,7 +17,8 @@ spawn rate, randomness with no seed, a renderer with no material.
 
 ### `build -All -Force`
 Every `.dfs` and `.dfm` generates, and its Niagara compile is clean. `-Force` is the point — a gate
-must not skip anything because "the hash did not move".
+must not skip anything because "the hash did not move". Every system keeps the
+[build safety check](build-safety.md). Any refused save stops this CI step with a nonzero exit.
 
 ### `verify -All`
 Every generated asset's stamp matches its source. **This is the step that catches the case nobody
@@ -99,6 +101,19 @@ the console and the log; `Intermediate/DreamSource/fx.db` is written only by a r
 [bridge](editor-integration.md#the-bridge), and `.dreamfx/index.db` by `dfx.ps1 index` (or the
 editor), not by the gate. Keep `.dreamfx/` out of version control. See
 [the DreamSource layout](../getting-started/project-layout.md#the-dreamsource-layout).
+
+## Optional rendering check
+
+A graphics worker can also compare a saved mirror against its original. Both packages must already
+be available after the normal build. The driver captures the original twice to check replayability,
+then captures the mirror. A failed or inconclusive comparison fails this job. The standard gate
+stays usable on machines without graphics support or Python packages.
+
+```powershell
+pwsh -NoProfile -File Plugins/DreamFX/.skill/ci.ps1 -VisualAsset /Game/Decompiled/FX/NS_Spark -VisualReference /Game/FX/NS_Spark
+```
+
+See [visual regression](visual-regression.md) for the output layout and comparison limits.
 
 ## Deeper checks
 

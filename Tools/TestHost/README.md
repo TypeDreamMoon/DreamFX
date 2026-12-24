@@ -145,5 +145,6 @@ Things that follow from this:
   is not in the host until it is committed and checked out there (or copied over by hand).
 - **The project's `.dfs` tree is not built here.** A change that only shows on the project's 49 sources
   (the long `NS_LevelUp_*` systems, the marketplace packs) still has to be measured in DevTest.
-- **GPU shaders are not compiled headlessly**: a `-run=` commandlet always has a Null RHI, so the gate
-  covers the translation half of a GPU emitter only. Confirm GPU effects in the host editor.
+- The standard gate uses NullRHI and checks translation for GPU emitters. Use
+  [preview and visual regression](../../Docs/tools/visual-regression.md) with a rendering RHI
+  for captured frames, or open the Workbench in the host editor.
