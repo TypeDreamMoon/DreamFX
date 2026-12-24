@@ -1,0 +1,78 @@
+// A clockwise brass dial locks against an opening, counter-rotating blue iris.
+// The particle clock also works when Sequencer seeks or pauses.
+#pragma material(Backend = Graph, Domain = Surface, BlendMode = Additive, ShadingModel = Unlit, bUsedWithNiagaraSprites = true)
+
+/// @group Iris   @sort 10   @slider 0 3   @desc Emissive multiplier before additive blending
+uniform float Radiance = 1.0;
+
+/// @custom
+float3 Iris(float2 UV, float Age)
+{
+    float2 p = UV * 2.0 - 1.0;
+    float px = max(0.001, length(ddx(p)));
+    float t = saturate(Age);
+    float open = 1.0 - pow(1.0 - saturate(t * 2.6), 3.0);
+    float lock = smoothstep(0.53, 0.73, t);
+    float snap = smoothstep(0.77, 0.94, t);
+    float breath = 0.025 * sin(10.0 * t);
+    float scale = 0.22 + 0.74 * open + breath - 0.1 * lock - 0.72 * snap;
+    float r = length(p) / scale;
+    float w = px / scale;
+    float a = atan2(p.y, p.x + 0.000001);
+    float turn = a / 6.2831853;
+    float wind = 0.2 * open + 0.15 * t - 0.045 * lock;
+    float3 ice = float3(0.015, 0.86, 1.65);
+    float3 ink = float3(0.055, 0.052, 0.76);
+    float3 sun = float3(1.95, 0.52, 0.076);
+    float3 hot = float3(4.6, 3.9, 2.65);
+
+    // Two orbiting nibs leave widening, broken tails. The brass ring runs backwards.
+    float u = frac((turn - wind) * 2.0);
+    float nib = smoothstep(0.05, 0.74, u) * (1.0 - smoothstep(0.90, 1.0, u));
+    float orbit = 0.695 + 0.164 * u;
+    float gap = abs(r - orbit);
+    float brush = saturate(0.5 + (0.036 * nib - gap) / w) * nib;
+    float wire = saturate(0.5 + (0.0035 - abs(r - orbit - 0.051)) / w) * nib;
+    float3 light = lerp(ink, ice, nib) * (brush + wire + 0.16 * exp(-gap * 24.0) * nib);
+    light += hot * 0.6 * saturate(0.5 + (0.005 - abs(r - orbit - 0.027 * nib)) / w) * nib;
+    float v = turn + wind * 0.49;
+    float teeth = step(0.76, frac(v * 96.0));
+    float band = abs(r - 0.677);
+    float dial = saturate(0.5 + (0.0038 - band) / w);
+    dial += teeth * saturate(0.5 + (0.014 - abs(r - 0.651)) / w);
+    float slot = abs(frac(v * 8.0 + 0.5) - 0.5);
+    float diamond = abs(r - 0.719) + slot * 0.86;
+    float mark = saturate(0.5 + (0.045 - diamond) / w);
+    mark += saturate(0.5 + (0.004 - abs(diamond - 0.066)) / w);
+    light += sun * ((0.25 + 0.55 * step(0.125, slot)) * dial + mark) * smoothstep(0.12, 0.4, t);
+
+    // Long folded petals. Keep a dark channel between each edge and its glass facet.
+    float k = frac((turn - 0.11 * t - 0.105 * open + 0.04 * lock + r * 0.075) * 8.0 + 0.5) - 0.5;
+    float blade = min((r - 0.108) * 1.12, (0.608 - r) * 0.75) - abs(k) * max(r, 0.26) * 1.84;
+    float petal = saturate(0.5 + blade / w);
+    float edge = saturate(0.5 + (0.007 - abs(blade)) / w);
+    float bevel = smoothstep(0.022, 0.028, blade) * step(0.0, k);
+    float3 glass = lerp(ink, ice, smoothstep(0.18, 0.54, r));
+    light += glass * (0.19 * petal + bevel * 0.58 + edge);
+    light += ice * (0.55 * saturate(0.5 + (0.003 - abs(r - 0.581)) / w) * smoothstep(0.24, 0.33, abs(k)));
+    light += sun * saturate(0.5 + (0.033 - abs(r - 0.508) - 1.24 * abs(k)) / w);
+
+    // Hollow diamond, hot centre and a final, independent horizontal lens streak.
+    float2 q = abs(p);
+    float star = q.x + q.y + 20.0 * q.x * q.y;
+    float pulse = smoothstep(0.52, 0.83, t);
+    float heart = 0.092 + 0.083 * open + pulse * 0.095;
+    light += (ice * 0.79 + hot * pulse) * (saturate(0.5 + (heart - star) / px) + 0.59 * exp(-star * 9.0));
+    light += sun * saturate(0.5 + (0.004 - abs(q.x + q.y - 0.178 * scale)) / px);
+    light += (ink + 0.16 * ice) * 0.23 * exp(-abs(r - 0.42) * 4.2);
+    light += hot * pulse * exp(-q.x * 5.8 - q.y * 260.0);
+    float border = 1.0 - smoothstep(0.91, 1.0, length(p));
+    return light * border * smoothstep(0.0, 0.095, t) * (1.0 - smoothstep(0.865, 1.0, t));
+}
+
+export void M_IrisSeal(inout material m)
+{
+    float3 Light = Iris(UE.TexCoord(Index = 0), UE.ParticleRelativeTime());
+    m.EmissiveColor = Light * UE.ParticleColor().RGB * Radiance;
+    m.Opacity = UE.ParticleColor().A;
+}

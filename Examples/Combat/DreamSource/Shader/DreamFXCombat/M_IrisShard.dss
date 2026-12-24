@@ -1,0 +1,30 @@
+// Stretch for sparks or keep square for starlets. The facets fade into a soft glint.
+// The particle clock also works when Sequencer seeks or pauses.
+#pragma material(Backend = Graph, Domain = Surface, BlendMode = Additive, ShadingModel = Unlit, bUsedWithNiagaraSprites = true)
+
+/// @group Iris   @sort 10   @slider 0 3   @desc Emissive multiplier before additive blending
+uniform float Radiance = 1.0;
+
+/// @custom
+float3 Iris(float2 UV, float Age)
+{
+    float2 p = UV * 2.0 - 1.0;
+    float t = saturate(Age);
+    float2 q = abs(p);
+    float fade = 1.0 - smoothstep(0.38, 1.0, t);
+    float w = max(0.002, length(float2(ddx(p.x), ddy(p.x))));
+    float prism = q.x + q.y + q.x * q.y * 2.95;
+    float cut = saturate(0.5 + (0.80 * fade - prism) / w);
+    float facet = smoothstep(-0.015, 0.015, p.x - 0.075 * p.y);
+    float glint = exp(-3.9 * length(p));
+    float edge = 1.0 - smoothstep(0.65, 1.0, max(q.x, q.y));
+    float value = cut * (0.55 + 0.65 * facet) + 0.83 * glint;
+    return float3(value, value, value) * (edge * fade);
+}
+
+export void M_IrisShard(inout material m)
+{
+    float3 Light = Iris(UE.TexCoord(Index = 0), UE.ParticleRelativeTime());
+    m.EmissiveColor = Light * UE.ParticleColor().RGB * Radiance;
+    m.Opacity = UE.ParticleColor().A;
+}
