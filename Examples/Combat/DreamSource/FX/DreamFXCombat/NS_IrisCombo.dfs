@@ -1,0 +1,93 @@
+// Astral Iris / Combo. The system schedules the bursts. The .dfe files own their appearance.
+System(Name="DreamFXCombat/NS_IrisCombo", Root="Game")
+{
+    Settings = {
+        Determinism = true;
+        RandomSeed = 491;
+        FixedBounds = box(-520, -520, -520, 520, 520, 520);
+    }
+
+    Properties = {
+        Group("Style") {
+            float Scale = 1.0 [ Description="Overall size multiplier. Designed for 0.5 to 1.5." ];
+            float Intensity = 1.0 [ Description="Emissive multiplier for the whole effect." ];
+        }
+        Group("Seal") {
+            int MoteCount = 42 [ Description="Number of motes drawn inward before the seal locks." ];
+            Color MoteTint = (2.95, 0.78, 0.145, 1.0) [ Description="HDR colour and opacity of the orbiting motes." ];
+        }
+        Group("Cross") {
+            float CutAngle = 21.0 [ Description="First stroke angle in degrees. The return stroke opposes it." ];
+            int SparkCount = 56 [ Description="Number of streaks released at the intersection." ];
+            Color SparkTint = (3.21, 0.71, 0.084, 1.0) [ Description="HDR colour of the warm sparks. Alpha controls all sparks." ];
+        }
+        Group("Bloom") {
+            int GlassCount = 68 [ Description="Number of tumbling fragments released by the flower." ];
+            Color GlassTint = (2.16, 0.62, 0.065, 1.0) [ Description="HDR colour of the warm facets. Alpha controls all fragments." ];
+        }
+    }
+
+    Emitter Seal from "E_IrisSeal.dfe"
+    {
+        EmitterUpdate = {
+            EmitterState(LifeCycleMode = Self, LoopBehavior = Once, InactiveResponse = Complete, LoopDuration = 3.10);
+            SpawnBurst_Instantaneous(SpawnCount = 1, SpawnTime = 0.000);
+        }
+    }
+
+    Emitter Motes from "E_IrisMotes.dfe"
+    {
+        EmitterUpdate = {
+            EmitterState(LifeCycleMode = Self, LoopBehavior = Once, InactiveResponse = Complete, LoopDuration = 3.10);
+            SpawnBurst_Instantaneous(SpawnCount = User.MoteCount, SpawnTime = 0.040);
+        }
+    }
+
+    Emitter ArcCold from "E_IrisArcCold.dfe"
+    {
+        EmitterUpdate = {
+            EmitterState(LifeCycleMode = Self, LoopBehavior = Once, InactiveResponse = Complete, LoopDuration = 3.10);
+            SpawnBurst_Instantaneous(SpawnCount = 1, SpawnTime = 1.310);
+        }
+    }
+
+    Emitter ArcHot from "E_IrisArcHot.dfe"
+    {
+        EmitterUpdate = {
+            EmitterState(LifeCycleMode = Self, LoopBehavior = Once, InactiveResponse = Complete, LoopDuration = 3.10);
+            SpawnBurst_Instantaneous(SpawnCount = 1, SpawnTime = 1.455);
+        }
+    }
+
+    Emitter Sparks from "E_IrisSparks.dfe"
+    {
+        EmitterUpdate = {
+            EmitterState(LifeCycleMode = Self, LoopBehavior = Once, InactiveResponse = Complete, LoopDuration = 3.10);
+            SpawnBurst_Instantaneous(SpawnCount = User.SparkCount, SpawnTime = 1.500);
+        }
+    }
+
+    Emitter Flash from "E_IrisFlash.dfe"
+    {
+        EmitterUpdate = {
+            EmitterState(LifeCycleMode = Self, LoopBehavior = Once, InactiveResponse = Complete, LoopDuration = 3.10);
+            SpawnBurst_Instantaneous(SpawnCount = 1, SpawnTime = 1.514);
+        }
+    }
+
+    Emitter Nova from "E_IrisNova.dfe"
+    {
+        EmitterUpdate = {
+            EmitterState(LifeCycleMode = Self, LoopBehavior = Once, InactiveResponse = Complete, LoopDuration = 3.10);
+            SpawnBurst_Instantaneous(SpawnCount = 1, SpawnTime = 1.630);
+        }
+    }
+
+    Emitter Glass from "E_IrisGlass.dfe"
+    {
+        EmitterUpdate = {
+            EmitterState(LifeCycleMode = Self, LoopBehavior = Once, InactiveResponse = Complete, LoopDuration = 3.10);
+            SpawnBurst_Instantaneous(SpawnCount = User.GlassCount, SpawnTime = 1.685);
+        }
+    }
+}
