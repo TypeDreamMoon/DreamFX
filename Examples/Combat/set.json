@@ -2,9 +2,12 @@
   "version": 1,
   "folder": "DreamFXCombat",
   "materials": ["M_IrisSeal", "M_IrisArc", "M_IrisNova", "M_IrisShard"],
+  "emitters": ["E_IrisSeal", "E_IrisMotes", "E_IrisArcCold", "E_IrisArcHot",
+               "E_IrisSparks", "E_IrisFlash", "E_IrisNova", "E_IrisGlass"],
   "systems": [
     { "name": "NS_IrisSeal", "frames": 48, "distance": 600 },
     { "name": "NS_IrisCross", "frames": 30, "distance": 600 },
-    { "name": "NS_IrisBloom", "frames": 42, "distance": 600 }
+    { "name": "NS_IrisBloom", "frames": 42, "distance": 600 },
+    { "name": "NS_IrisCombo", "frames": 93, "distance": 600 }
   ]
 }

@@ -23,7 +23,8 @@ function Expect-Error {
 }
 try {
     Write-Fixture $project '{}'
-    Write-Fixture $set '{"version":1,"folder":"Fire","materials":["M_Foil"],"systems":[{"name":"NS_Trace","frames":15,"distance":500}]}'
+    Write-Fixture (Join-Path $base 'Sample/DreamSource/FX/Fire/E_Tail.dfe') 'Emitter(Name="Fire/E_Tail", Root="Game"){}'
+    Write-Fixture $set '{"version":1,"folder":"Fire","materials":["M_Foil"],"emitters":["E_Tail"],"systems":[{"name":"NS_Trace","frames":15,"distance":500}]}'
     Write-Fixture $shader 'export void M_Foil(inout material m) {}'
     Write-Fixture $fx 'System(Name="Fire/NS_Trace", Root="Game"){}'
     $stub = @'
@@ -53,7 +54,7 @@ exit 0
     Write-Fixture $shader 'export void M_Foil(inout material m) {}'
     & $runner -Set $set -Project $project -Install
     $verbs = (Get-Content -LiteralPath (Join-Path $base 'Game Host/verbs.txt') -Encoding utf8) -join ','
-    if ($verbs -ne 'check,lint,compile,build,verify') { throw "Unexpected stages: $verbs" }
+    if ($verbs -ne 'check,lint,lint,compile,build,verify') { throw "Unexpected stages: $verbs" }
     Write-Fixture $destination '// local modification'
     Expect-Error 'Install would replace'
     if ((Get-Content -LiteralPath $destination -Encoding utf8) -cne '// local modification') { throw 'Install overwrote a source' }

@@ -103,7 +103,9 @@ function Add-Source {
         }
     }
     $text = Get-Content -LiteralPath $source -Raw -Encoding utf8
-    if ($Type -eq 'FX') {
+    if ($Extension -eq 'dfe') {
+        if ($text -cnotmatch '(?m)^\s*Emitter\s*\(') { throw "Missing emitter header: $source" }
+    } elseif ($Type -eq 'FX') {
         $header = '(?s)\A(?:\s|//[^\r\n]*|/\*.*?\*/)*System\s*\(\s*Name\s*=\s*"' +
             [regex]::Escape("$folder/$Name") + '"\s*,\s*Root\s*=\s*"Game"\s*\)'
         if ($text -cnotmatch $header) { throw "Expected System(Name=""$folder/$Name"", Root=""Game"") in $source" }
@@ -114,10 +116,15 @@ function Add-Source {
         }
     }
     $items[$Name] = @{source=$source; dest=$dest; asset=$asset; type=$Type; hash=(Get-FileHash -LiteralPath $source).Hash}
-    Write-Host "$relative -> /Game/$folder/$Name"
+    if ($Extension -eq 'dfe') { Write-Host "$relative (shared emitter)" }
+    else { Write-Host "$relative -> /Game/$folder/$Name" }
 }
 
 foreach ($name in $data.materials) { Add-Source $name 'Shader' 'dss' }
+if ($data.Contains('emitters')) {
+    if ($data.emitters -isnot [array]) { throw 'Expected an array of emitter names.' }
+    foreach ($name in $data.emitters) { Add-Source $name 'FX' 'dfe' }
+}
 foreach ($fx in $data.systems) {
     Add-Source $fx.name 'FX' 'dfs'
     if ($fx.frames -isnot [long] -or $fx.frames -lt 1 -or $fx.frames -gt 10000 -or
@@ -160,6 +167,7 @@ if ($CheckOnly) { Write-Output 'Set source checks passed.'; return }
 # Both drivers must leave assets on disk for the next process to load.
 foreach ($item in $items.Values) {
     if ((Get-FileHash -LiteralPath $item.dest).Hash -ne $item.hash) { throw "Edited during checks: $($item.dest)" }
+    if ($item.dest.EndsWith('.dfe')) { continue }
     if ($Install -and (Test-Path -LiteralPath $item.asset)) { throw "A package appeared since preflight: $($item.asset)" }
     if ($item.type -eq 'Shader') {
         Invoke-SetDriver $shaderDriver @('compile', $item.dest, '-Force')

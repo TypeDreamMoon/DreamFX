@@ -10,7 +10,7 @@ and their source drivers. The set driver expects the standard project roots `Dre
 ## Try the Astral Iris set
 
 From the project directory, use the first command for a read-only preflight and the second to install
-the sources, check them, compile the four materials, build the three systems and render the previews.
+the sources, check them, compile four materials and render the three individual systems and their combined sequence.
 
 ```powershell
 $set = 'Plugins/DreamFX/Tools/Build-DreamFXSet.ps1'
@@ -37,8 +37,9 @@ directory. See [visual regression](visual-regression.md) for preview dependencie
 ## Use another set
 
 `-Set` selects a trusted JSON file. Its sibling `DreamSource` directory supplies the files at install
-time. Version 1 accepts a folder relative to the Game mount, an ordered list of materials and an
-ordered list of systems. Keep one exported material per file and the asset names aligned with the
+time. Version 1 accepts a folder relative to the Game mount, an ordered list of materials, optional
+`emitters` and an ordered list of systems. Emitters are shared `.dfe` sources beside the systems.
+They are checked separately and generate no individual assets. Keep one exported material per file and the asset names aligned with the
 filenames. This deliberately small format leaves the rest of the project alone.
 
 ```json
