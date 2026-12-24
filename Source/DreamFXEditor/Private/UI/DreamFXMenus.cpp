@@ -11,6 +11,7 @@
 #include "ToolMenus.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Toolkits/AssetEditorToolkitMenuContext.h"
+#include "UI/DreamFXPullReview.h"
 
 #define LOCTEXT_NAMESPACE "DreamFXMenus"
 
@@ -26,6 +27,20 @@ namespace UE::DreamFX::Editor
 		FSlateIcon Icon(const TCHAR* Name)
 		{
 			return FSlateIcon(FAppStyle::GetAppStyleSetName(), Name);
+		}
+
+		// A refused first build may leave an asset without a provenance stamp.
+		void AddBuildSafetyReview(FToolMenuSection& Section, TWeakObjectPtr<UNiagaraSystem> WeakSystem)
+		{
+			Section.AddMenuEntry(
+				TEXT("DreamFX.ReviewBuildLosses"),
+				LOCTEXT("ReviewLosses", "Latest Build Safety Report…"),
+				LOCTEXT("ReviewLossesTooltip", "Read the most recent recorded build decision and proposed value losses for this system."),
+				Icon(TEXT("Icons.Adjust")),
+				FUIAction(FExecuteAction::CreateLambda([WeakSystem]()
+				{
+					FDreamFXPullReview::Open(WeakSystem.Get(), true);
+				})));
 		}
 
 		/**
@@ -72,14 +87,15 @@ namespace UE::DreamFX::Editor
 				// Browser's and the Niagara system editor's toolbar -- therefore get it from here.
 				Section.AddMenuEntry(
 					TEXT("DreamFX.PullIntoSource"),
-					LOCTEXT("PullIntoSourceLabel", "Write Back to Source"),
-					LOCTEXT("PullIntoSourceTooltip", "Write the values tuned in this asset back into the literals of its .dfs. Comments and layout are kept; a value the text changed since the last write-back is left alone. Open the report from the notification for the details."),
+					LOCTEXT("PullIntoSourceLabel", "Write Back to Source…"),
+					LOCTEXT("PullIntoSourceTooltip", "Compare the source and asset side by side, then choose which values to write into the .dfs."),
 					Icon(TEXT("Icons.Save")),
 					FUIAction(FExecuteAction::CreateLambda([WeakSystem]()
 					{
-						FDreamFXCommands::PullIntoSource(WeakSystem.Get());
+						FDreamFXPullReview::Open(WeakSystem.Get());
 					})));
 
+				AddBuildSafetyReview(Section, WeakSystem);
 				Section.AddMenuEntry(
 					TEXT("DreamFX.VerifyAsset"),
 					LOCTEXT("VerifyAssetLabel", "Verify"),
@@ -95,6 +111,7 @@ namespace UE::DreamFX::Editor
 			FToolMenuSection& Section = Menu->FindOrAddSection(
 				TEXT("DreamFX.DecompileActions"), LOCTEXT("DecompileSection", "Decompiler"));
 
+			AddBuildSafetyReview(Section, WeakSystem);
 			Section.AddMenuEntry(
 				TEXT("DreamFX.ExportDfs"),
 				LOCTEXT("ExportDfsLabel", "Export .dfs"),

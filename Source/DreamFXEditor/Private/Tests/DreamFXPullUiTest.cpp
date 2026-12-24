@@ -14,6 +14,9 @@
 #include "Modules/ModuleManager.h"
 #include "NiagaraSystem.h"
 #include "UI/DreamFXAssetCommands.h"
+#include "UI/DreamFXPullReview.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SCheckBox.h"
 #include "UObject/ObjectSaveContext.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
@@ -342,6 +345,51 @@ bool FDreamFXPullCommandTellsTheWatcher::RunTest(const FString& Parameters)
 	const FPullIntoSourceResult NotASystem = FDreamFXCommands::PullAssetIntoSource(GetTransientPackage(), false);
 	TestFalse(TEXT("something that is not a system is not attempted"), NotASystem.bAttempted);
 	TestFalse(TEXT("and says why"), NotASystem.Message.IsEmpty());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXWriteBackPanel,
+	"DreamFX.Followups.PullUi.ReviewPanel",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXWriteBackPanel::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	using namespace UE::DreamFX::Editor::PullUiTests;
+	FBuiltAsset Asset(TEXT("NS_ReviewPanel"));
+	IFileManager::Get().MakeDirectory(*Asset.Directory, true);
+	FGenerateResult Built;
+	if (!Asset.WriteSource(3) || !BuildFromSource(*this, Asset, Built) || !Asset.WriteSource(8)) { return false; }
+
+	TFunction<TSharedPtr<SWidget>(TSharedRef<SWidget>, FName)> Find = [&](TSharedRef<SWidget> Widget, FName DesiredTag) -> TSharedPtr<SWidget>
+	{
+		if (Widget->GetTag() == DesiredTag) { return Widget; }
+		FChildren* Children = Widget->GetChildren();
+		for (int32 Index = 0; Children && Index < Children->Num(); ++Index)
+		{
+			if (const auto Found = Find(Children->GetChildAt(Index), DesiredTag)) { return Found; }
+		}
+		return nullptr;
+	};
+	const auto Panel = FDreamFXPullReview::CreateContent(Built.System, false);
+	Panel->SlatePrepass(1.f);
+	const auto Select = StaticCastSharedPtr<SCheckBox>(Find(Panel, TEXT("DreamFX.Pull.SelectVisible")));
+	const auto Save = StaticCastSharedPtr<SButton>(Find(Panel, TEXT("DreamFX.Pull.Save")));
+	const auto Refresh = StaticCastSharedPtr<SButton>(Find(Panel, TEXT("DreamFX.Pull.Refresh")));
+	if (!TestTrue(TEXT("review actions exist"), Select.IsValid() && Save.IsValid() && Refresh.IsValid())) { return false; }
+	TestFalse(TEXT("explicit selection required"), Save->IsEnabled());
+	Select->ToggleCheckedState();
+	Panel->SlatePrepass(1.f);
+	TestTrue(TEXT("select visible enables write"), Select->IsChecked() && Save->IsEnabled());
+	Refresh->SimulateClick();
+	Panel->SlatePrepass(1.f);
+	TestFalse(TEXT("refresh clears selection"), Save->IsEnabled());
+	FString Actual;
+	TestTrue(TEXT("no implicit edits"), FFileHelper::LoadFileToString(Actual, *Asset.SourceFile) && Actual == Asset.Text(8));
+	const auto History = FDreamFXPullReview::CreateContent(Built.System, true);
+	History->SlatePrepass(1.f);
+	const auto HistorySave = Find(History, TEXT("DreamFX.Pull.Save"));
+	TestTrue(TEXT("history has no visible write action"), !HistorySave || !HistorySave->GetVisibility().IsVisible());
 	return true;
 }
 
