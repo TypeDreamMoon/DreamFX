@@ -7,6 +7,17 @@ Both work through `Plugins/DreamFX/.skill/dfx.ps1` from a project with a matchin
 The commandlet needs a real RHI. For reports use Python 3.10+ with Pillow and NumPy, optionally
 selected with `-Python <executable>`. The raw capture needs neither library. No driver installs software.
 
+## Build and preview one source
+
+With the project editor closed, pass `-Preview` to a single system build. The builder reports the
+resolved output package after the save succeeds. A second process renders that exact package,
+including when the builder found it up to date. A refused build cannot show an old asset as a new result.
+`-All`, `-NoSave`, `-CleanNew` and approval of a lossy rebuild are incompatible with this mode.
+
+```powershell
+pwsh -NoProfile -File Plugins/DreamFX/.skill/dfx.ps1 build DreamSource/FX/Effects/NS_Sparks.dfs -Force -Preview -Frames 30 -Seed 42
+```
+
 ## Inspect a first effect
 
 ```powershell

@@ -147,6 +147,7 @@ param(
     [switch]$StrictVersions,
 
     # preview renders one system. visual-diff reads captures without booting Unreal.
+    [switch]$Preview,
     [int]$Frames = 30,
     [int]$Warmup,
     [int]$Stride,
@@ -245,6 +246,14 @@ if ($PSBoundParameters.ContainsKey('AllowLossyRebuild')) {
         $AllowLossyRebuild -notmatch '\A[0-9a-fA-F]{40}\z') {
         throw 'Use -AllowLossyRebuild <40-hex LossId> only with build <one.dfs> -Force. Incompatible with -All, -NoSave and -Incremental.'
     }
+}
+
+if ($Preview) {
+    if ($Command -ne 'build' -or $All -or !$Target -or [IO.Path]::GetExtension($Target) -ine '.dfs' -or
+        $NoSave -or $CleanNew -or $AllowLossyRebuild) {
+        throw 'Use -Preview on a single .dfs build that keeps its asset. No loss confirmation is accepted.'
+    }
+    if ($Out -and (Test-Path -LiteralPath $Out)) { throw "Choose a fresh output directory: $Out" }
 }
 
 # ---------------------------------------------------------------- project & engine
@@ -510,6 +519,7 @@ switch ($Command) {
             $arguments += "-File=$((Resolve-Path -LiteralPath $Target).Path)"
         }
         if ($Force) { $arguments += '-Force' }
+        if ($Preview) { $arguments += '-ReportPreviewTarget' }
         if ($AllowLossyRebuild) { $arguments += "-AllowLossyRebuild=$AllowLossyRebuild" }
         if ($NoSave) { $arguments += '-NoSave' }
         if ($NoWriteScope) { $arguments += '-NoWriteScope' }
@@ -769,6 +779,24 @@ if ($trackAssets) {
             }
         }
     }
+}
+
+if ($exit -eq 0 -and $Preview) {
+    $outputs = @($lines | Select-String -Pattern 'LogDreamFX: Display: DFXPreviewAsset=(/\S+)\s*$' |
+        ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -Unique)
+    if ($outputs.Count -ne 1) { throw "Build did not identify exactly one saved system. See $engineLog" }
+    . (Join-Path $PSScriptRoot 'dfx-visual.ps1')
+    $project = $uproject
+    $Command = 'preview'
+    $Target = $outputs[0]
+    $options = @{}
+    foreach ($key in $PSBoundParameters.Keys) {
+        if ($key -in 'Tiles','Noise','MaxMAE','MaxChanged','MinOverlap','Frames','Warmup','Stride','Step',
+                     'Width','Height','Center','Distance','Yaw','Pitch','FOV','Background','Seed') {
+            $options[$key] = $PSBoundParameters[$key]
+        }
+    }
+    $exit = Invoke-DreamFXVisual -Options $options
 }
 
 Write-Host ''

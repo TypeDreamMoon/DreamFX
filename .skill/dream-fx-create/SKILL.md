@@ -20,7 +20,7 @@ Paths below are relative to the plugin root, `Plugins/DreamFX/`.
 2. **Read their real signatures.** `dfx.ps1 schema <Module>` — once per module you intend to call.
    This is the step people skip and then spend twenty minutes on.
 3. **Write the file** under a source root: the project's `DreamSource/FX/`, or a plugin's.
-4. **Build it.** `dfx.ps1 build <file> -Force`.
+4. **Build it.** `dfx.ps1 build <file> -Force`. For a system on a graphics host, add `-Preview` and inspect the actual frames as described in [dream-fx-preview](../dream-fx-preview/SKILL.md).
 5. **Fix and repeat.** Diagnostics carry line and column; see
    [`dream-fx-diagnose`](../dream-fx-diagnose/SKILL.md) for what each code means.
 

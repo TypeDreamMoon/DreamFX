@@ -1407,6 +1407,9 @@ int32 UDreamFXCommandlet::Main(const FString& Params)
 	};
 	Algo::StableSortBy(SourceFiles, BuildOrder);
 
+	FString PreviewAsset;
+	const bool bReportPreview = !SingleFile.IsEmpty() && Options.bSave && !bLintOnly
+		&& FParse::Param(*Params, TEXT("ReportPreviewTarget"));
 	const TCHAR* const ModeLabel = bLintOnly ? TEXT("lint") : (Options.bVerifyOnly ? TEXT("verify") : TEXT("build"));
 	UE_LOG(LogDreamFX, Display, TEXT("=== DreamFX %s: %d source file(s) ==="), ModeLabel, SourceFiles.Num());
 
@@ -1499,6 +1502,10 @@ int32 UDreamFXCommandlet::Main(const FString& Params)
 
 		TUniquePtr<FDiagnosticSink> Diagnostics = MakeUnique<FDiagnosticSink>();
 		const FGenerateResult Result = FGenerator::GenerateFromFile(SourceFile, FileOptions, *Diagnostics);
+		if (bReportPreview && Kind == EDocumentKind::System)
+		{
+			PreviewAsset = Result.AssetPath;
+		}
 		if (Result.Incremental.bRequested && !Result.bSkipped)
 		{
 			UE_LOG(LogDreamFX, Display, TEXT("%s: %s"), *FPaths::GetCleanFilename(SourceFile), *Result.Incremental.ToString());
@@ -1543,6 +1550,11 @@ int32 UDreamFXCommandlet::Main(const FString& Params)
 		FinalizeFront();
 	}
 
+	// The driver starts a second, rendering process only after deferred saves finished.
+	if (TotalErrors == 0 && Failed == 0 && !PreviewAsset.IsEmpty())
+	{
+		UE_LOG(LogDreamFX, Display, TEXT("DFXPreviewAsset=%s"), *PreviewAsset);
+	}
 	UE_LOG(LogDreamFX, Display,
 		TEXT("=== DreamFX done: %d %s, %d up to date, %d failed | %d error(s), %d warning(s) ==="),
 		Built, Options.bVerifyOnly ? TEXT("verified") : TEXT("built"),
