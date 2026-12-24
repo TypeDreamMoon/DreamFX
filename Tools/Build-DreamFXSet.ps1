@@ -14,6 +14,7 @@ param(
     [switch]$Install,
     [switch]$CheckOnly,
     [switch]$Preview,
+    [switch]$Video,
     [string]$Out,
     [string]$Python = 'python',
     [ValidateRange(16,4096)][int]$Width = 1280,
@@ -23,7 +24,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($CheckOnly -and ($Install -or $Preview)) { throw 'CheckOnly uses the project sources without installing or rendering.' }
-if ($Out -and !$Preview) { throw '-Out is only used with -Preview.' }
+if (($Out -or $Video) -and !$Preview) { throw '-Out and -Video are only used with -Preview.' }
 $projectFile = Get-Item -LiteralPath $Project
 if ($projectFile.PSIsContainer -or $projectFile.Extension -ine '.uproject') { throw 'Expected a .uproject file.' }
 $root = $projectFile.DirectoryName
@@ -181,9 +182,11 @@ foreach ($fx in $data.systems) {
 }
 if ($Preview) {
     foreach ($fx in $data.systems) {
-        Invoke-SetDriver $fxDriver @('preview', "/Game/$folder/$($fx.name)", '-Frames', $fx.frames,
+        $take = @('preview', "/Game/$folder/$($fx.name)", '-Frames', $fx.frames,
             '-Width', $Width, '-Height', $Height, '-Distance', $fx.distance, '-Seed', 42,
             '-Out', (Join-Path $Out $fx.name), '-Python', $Python)
+        if ($Video) { $take += '-Video' }
+        Invoke-SetDriver $fxDriver $take
     }
     Write-Output "Reviews: $Out"
 }

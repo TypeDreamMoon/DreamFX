@@ -34,7 +34,7 @@ aside{padding-top:18px;border-top:1px solid var(--edge);color:var(--dim);font-si
 </head>
 <body>
 <main>
-<header><span class="wordmark">Dream<b>FX</b></span><small>Niagara capture</small><span class="end"></span><a href="keyframes.jpg">Keyframes</a><a href="report.json">JSON</a></header>
+<header><span class="wordmark">Dream<b>FX</b></span><small>Niagara capture</small><span class="end"></span><a id="video" href="preview.mp4" hidden>Video</a><a href="keyframes.jpg">Keyframes</a><a href="report.json">JSON</a></header>
 <div class="block"><div class="row"><h1>{{title}}</h1><span id="status"></span></div><p id="note"></p><p id="source" class="mono"></p></div>
 <section id="viewer" aria-label="Frame inspection">
 <div id="stage">
@@ -67,6 +67,7 @@ const pad = i => String(i).padStart(4,"0");
 const buttons = document.querySelectorAll("[data-mode]");
 let mode = data.baseline ? "split" : "solo", playing = false, pos = 0, last = 0;
 const step = cfg.step * cfg.stride * 1000;
+el("video").hidden = !data.video;
 el("timeline").max = rows.length - 1;
 el("modes").hidden = !data.baseline;
 el("note").textContent = data.reason;

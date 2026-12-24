@@ -39,7 +39,7 @@ function Invoke-DreamFXVisual {
 
     $visualOptions = $Options
     $offline = $Command -eq 'visual-diff'
-    $common = 'Command','Target','Baseline','Control','Out','Python','Tiles','Noise','MaxMAE','MaxChanged','MinOverlap'
+    $common = 'Command','Target','Baseline','Control','Out','Python','Video','Tiles','Noise','MaxMAE','MaxChanged','MinOverlap'
     $capture = 'Project','Engine','Frames','Warmup','Stride','Step','Width','Height','Center','Distance',
                'Yaw','Pitch','FOV','Background','Seed','CaptureOnly','ReferenceAsset','Raw'
     foreach ($key in $Options.Keys) {
@@ -83,6 +83,7 @@ function Invoke-DreamFXVisual {
     }
     $analyzer = Join-Path $PSScriptRoot '../Tools/Visual/dfx_visual.py'
     $flags = @('-B', $analyzer, $candidate, '--out', $reportDir)
+    if ($Video) { $flags += '--video' }
     if ($Baseline) { $flags += @('--baseline', $Baseline) }
     if ($Control) { $flags += @('--control', $Control) }
     $limits = @{Tiles='--tiles'; Noise='--noise'; MaxMAE='--max-mae'; MaxChanged='--max-changed'; MinOverlap='--min-overlap'}

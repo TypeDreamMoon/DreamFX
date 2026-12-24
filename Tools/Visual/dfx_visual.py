@@ -7,6 +7,7 @@ import json
 import math
 import os
 from pathlib import Path
+import subprocess
 import sys
 from urllib.parse import quote
 
@@ -136,6 +137,22 @@ def write_sheet(run, rows, dst, tiles):
     return keyframes
 
 
+def write_video(run, out):
+    """Encode the reviewed frames in simulation time. Keep metrics on the source PNGs."""
+    # Run in the capture directory so '%' characters elsewhere in the path are
+    # never interpreted as part of FFmpeg's frame-number pattern.
+    fps = 1.0 / (run["step"] * run["stride"])
+    name = "preview.mp4"
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-n",
+           "-framerate", f"{fps:.10g}", "-start_number", "0", "-i", "frame_%04d.png",
+           "-frames:v", str(len(run["frames"])), "-an", "-c:v", "libx264",
+           "-threads", "4", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p",
+           "-crf", "15", "-movflags", "+faststart", str(out / name)]
+    result = subprocess.run(cmd, cwd=run["dir"], check=False)
+    require(result.returncode == 0 and (out / name).stat().st_size > 0, "Could not encode the preview")
+    return name
+
+
 def render_report(args):
     candidate = read_run(args.capture)
     base = read_run(args.baseline) if args.baseline else None
@@ -195,6 +212,8 @@ def render_report(args):
               "thresholds": {"noise": args.noise, "maxMAE": args.max_mae, "maxChanged": args.max_changed,
                              "minOverlap": args.min_overlap},
               "keyframes": keys, "frames": rows}
+    if args.video:
+        report["video"] = write_video(candidate, out)
     encoded = json.dumps(report, ensure_ascii=False, allow_nan=False)
     (out / "report.json").write_text(encoded + "\n", encoding="utf-8")
     template = Path(__file__).with_name("viewer.html").read_text(encoding="utf-8")
@@ -209,6 +228,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("capture", help="Directory containing capture.json")
     parser.add_argument("--out", required=True, help="New directory for the review")
+    parser.add_argument("--video", action="store_true", help="Also encode the candidate to MP4 with FFmpeg")
     parser.add_argument("--baseline")
     parser.add_argument("--control")
     parser.add_argument("--tiles", type=int, default=6)

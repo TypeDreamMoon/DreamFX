@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 import sys
+import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -54,6 +56,16 @@ class VisualTests(unittest.TestCase):
         page = (self.root / "report/index.html").read_text(encoding="utf-8")
         self.assertNotIn("</script><button>", page)
         self.assertIn("%231", page)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg tools unavailable")
+    def test_video_at_captured_rate(self):
+        data = self.run_case(0, self.make_run("movie % test"), "--video")
+        clip = self.root / "report" / data["video"]
+        result = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                                          "-show_entries", "stream=nb_frames,r_frame_rate", "-of", "json", str(clip)])
+        stream = json.loads(result)["streams"][0]
+        self.assertEqual(stream["nb_frames"], "3")
+        self.assertEqual(stream["r_frame_rate"], "15/1")
 
     def test_exact(self):
         data = self.run_case(0, self.make_run("B"), "--baseline", self.make_run("A"))

@@ -34,6 +34,13 @@ keys and play control navigate the images. `review/keyframes.jpg` picks the most
 each of six time intervals, configurable with `-Tiles`. The sheet is a navigation aid. Comparison
 uses **every** captured PNG. Keep the frames and the review folder together.
 
+## Export a movie
+
+Add `-Video` to a preview, a system build with `-Preview`, or an offline comparison. FFmpeg with
+libx264 must be on PATH. The report will include a silent `preview.mp4` at the captured time step,
+with a button to open it. The MP4 is for playback. Analysis uses the uncompressed RGB samples
+decoded from the PNGs. `-CaptureOnly` skips the report and video.
+
 ## Compare an original and its mirror
 
 ```powershell

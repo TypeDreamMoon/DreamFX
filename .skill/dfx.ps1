@@ -162,6 +162,7 @@ param(
     [string]$Background,
     [int]$Seed,
     [switch]$CaptureOnly,
+    [switch]$Video,
     [string]$Baseline,
     [string]$Control,
     [string]$ReferenceAsset,
@@ -248,6 +249,9 @@ if ($PSBoundParameters.ContainsKey('AllowLossyRebuild')) {
     }
 }
 
+if ($Video -and ($CaptureOnly -or !($Preview -or $Command -in 'preview','visual-diff'))) {
+    throw '-Video requires preview, visual-diff or build -Preview, without -CaptureOnly.'
+}
 if ($Preview) {
     if ($Command -ne 'build' -or $All -or !$Target -or [IO.Path]::GetExtension($Target) -ine '.dfs' -or
         $NoSave -or $CleanNew -or $AllowLossyRebuild) {
