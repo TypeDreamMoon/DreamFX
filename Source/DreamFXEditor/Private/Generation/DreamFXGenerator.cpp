@@ -5162,17 +5162,7 @@ namespace UE::DreamFX::Editor
 			Stamp.ModuleDependencies = Pending.Plan.Dependencies.Paths;
 			Stamp.ModuleVersions = Pending.Plan.Dependencies.Versions;
 
-			// The baseline for the next incremental build, taken last: the system in memory is now
-			// exactly what is about to be saved, which is what its facts hash has to describe.
-			{
-				FPlanDigest Digest = ComputePlanDigest(Pending.Plan, Pending.NodeNames);
-				TArray<FString> Facts;
-				DescribeSystemFacts(System, Facts);
-				Digest.FactsHash = FBuildSafetyGate::HashFacts(Facts);
-				Stamp.PlanDigest = Digest.ToJson();
-			}
-
-			// Last check before the stamp and save. Commandlet preflights stop here, including
+			// Check before recording the next baseline. Commandlet preflights stop here, including
 			// for a hash hit. Internal previews still build their transient provenance as before.
 			FLossReview Review;
 			if (Pending.Options.bSave || Pending.Options.bSafetyPreflight)
@@ -5186,6 +5176,16 @@ namespace UE::DreamFX::Editor
 					return false;
 				}
 				if (Pending.Options.bSafetyPreflight) { return !Diagnostics.HasErrors(); }
+			}
+
+			// The baseline for the next incremental build, taken last: the system in memory is now
+			// exactly what is about to be saved, which is what its facts hash has to describe.
+			{
+				FPlanDigest Digest = ComputePlanDigest(Pending.Plan, Pending.NodeNames);
+				TArray<FString> Facts;
+				DescribeSystemFacts(System, Facts);
+				Digest.FactsHash = FBuildSafetyGate::HashFacts(Facts);
+				Stamp.PlanDigest = Digest.ToJson();
 			}
 
 			if (!Review.LossId.IsEmpty())
