@@ -52,6 +52,9 @@ Other agents: open the `SKILL.md` files directly.
 - Run `schema` for every module you call. A guessed input name fails with `DFX3003`.
 - Close the editor before `build`, `corpus`, `mirror-diff` and `decompile-all`. Two processes saving one package race silently.
 - Pass `-Force` when you need proof. Without it an unchanged source reports `up to date` and proves nothing.
+- Stop at `DFX8018` and show the human the affected values and report path. Never supply
+  `-AllowLossyRebuild` automatically or copy a `LossId` into a retry. `-Force` only skips freshness.
+  Read [rebuild safety](Docs/tools/build-safety.md) and keep the driver and compiled plugin in sync.
 - The exit code is the error count. `0` is green; anything else is not done.
 - Each run boots the engine. Edit several files, then build once (`build -All -Force`), instead of looping per file.
 - The `.dfs` is the source. Never edit a generated asset and expect it to survive the next build.

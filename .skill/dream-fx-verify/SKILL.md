@@ -5,6 +5,10 @@ description: Build or check DreamFXLang sources headlessly — one .dfs file or 
 
 # dream-fx-verify `<file>` | `-All`
 
+**Stop on DFX8018.** Show the human the affected values and local report path. Never supply
+`-AllowLossyRebuild` automatically or copy a `LossId` into a retry. `-Force` only skips freshness.
+Use `build <file.dfs> -Force -NoSave` for a [loss review](../../Docs/tools/build-safety.md).
+
 The DreamFX compile gate. Wraps `UnrealEditor-Cmd.exe -run=DreamFX` so a check is one command and
 one exit code. This is the harness the other DreamFX skills call.
 

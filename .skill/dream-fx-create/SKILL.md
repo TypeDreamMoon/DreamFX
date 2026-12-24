@@ -5,6 +5,10 @@ description: Write a new DreamFXLang Niagara effect from a plain-language descri
 
 # dream-fx-create `<description>`
 
+**Stop on DFX8018.** Show the human the affected values and local report path. Never supply
+`-AllowLossyRebuild` automatically or copy a `LossId` into a retry. `-Force` only skips freshness.
+Use `build <file.dfs> -Force -NoSave` for a [loss review](../../Docs/tools/build-safety.md).
+
 Writes a `.dfs` and proves it builds. The proving is not optional — module input names are read off
 real assets, and nobody, including you, can guess them reliably.
 
