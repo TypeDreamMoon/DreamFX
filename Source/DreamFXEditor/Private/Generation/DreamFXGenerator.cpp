@@ -2780,6 +2780,11 @@ namespace UE::DreamFX::Editor
 				if (Input.Path.Num() > 0)
 				{
 					OutDeclared.Add(Scope, Input.Path[0].ToString());
+					if (!Module.bDisabled && Input.Path.Num() == 1 && Input.Value.Mode == EInputValueMode::DynamicInput)
+					{
+						OutDeclared.DynamicInputs.FindOrAdd(StackAddress.EmitterName).Add(
+							FName(*(NodeName.ToString() + TEXT(".") + Input.Path[0].ToString())));
+					}
 				}
 				if (!Input.NiagaraName.IsNone())
 				{
@@ -5100,6 +5105,9 @@ namespace UE::DreamFX::Editor
 			// first stale verdict buys one more round -- compile against the resolved bindings,
 			// refresh again (a no-op now), re-judge. A system still stale after converging is the
 			// real defect this check exists for.
+			// Niagara can leave stale rapid-iteration copies after applying async results.
+			// Settle the stores before checking the VM, comparing the asset and stamping it.
+			FNiagaraAdapter::ReconcileCompiledInputs(*System, Pending.Declared.DynamicInputs);
 			TArray<FString> StaleScripts;
 			if (!FNiagaraAdapter::VerifyCompiledStateCurrent(System, StaleScripts))
 			{
@@ -5121,6 +5129,7 @@ namespace UE::DreamFX::Editor
 					return false;
 				}
 
+				FNiagaraAdapter::ReconcileCompiledInputs(*System, Pending.Declared.DynamicInputs);
 				StaleScripts.Reset();
 				if (!FNiagaraAdapter::VerifyCompiledStateCurrent(System, StaleScripts))
 				{

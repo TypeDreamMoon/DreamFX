@@ -6415,6 +6415,69 @@ namespace UE::DreamFX::Editor
 		}
 	}
 
+	void FNiagaraAdapter::ReconcileCompiledInputs(UNiagaraSystem& System, const TMap<FName, TSet<FName>>& DynamicInputs)
+	{
+		FOpTimer OpTimer(TEXT("ReconcileCompiledInputs"));
+		// Async compilation retains parameters that are absent from its digested graph
+		// (including disabled modules). Prepare from the *editor* graph, as Niagara does
+		// when a view model opens, to reconcile renamed nodes and dependent script copies.
+		System.PrepareRapidIterationParametersForCompilation();
+
+		// A module can still have the same input after the author has replaced its
+		// literal with a dynamic input. In that case the name is valid and survives
+		// preparation. Remove it only when BOTH the plan and a connected override pin
+		// say the value comes from another node. Keep the child node's own constants.
+		TSet<FName> Shadowed;
+		for (const auto& Pair : DynamicInputs)
+		{
+			UNiagaraGraph* Graph = GraphForAddress(FStackAddress(&System).WithEmitter(Pair.Key));
+			if (!Graph) { continue; }
+			const FString Prefix = Pair.Key.IsNone() ? TEXT("Constants.") :
+				TEXT("Constants.") + Pair.Key.ToString() + TEXT(".");
+			for (UEdGraphNode* Node : Graph->Nodes)
+			{
+				static const FName MapSet(TEXT("NiagaraNodeParameterMapSet"));
+				if (!Node || Node->GetClass()->GetFName() != MapSet) { continue; }
+				for (const UEdGraphPin* Pin : Node->Pins)
+				{
+					if (Pin && Pin->Direction == EGPD_Input && !Pin->bOrphanedPin && Pin->LinkedTo.Num() == 1
+						&& Pin->LinkedTo[0] && Pair.Value.Contains(Pin->PinName)
+						&& Cast<UNiagaraNodeFunctionCall>(Pin->LinkedTo[0]->GetOwningNode()))
+					{
+						Shadowed.Add(FName(*(Prefix + Pin->PinName.ToString())));
+					}
+				}
+			}
+		}
+		if (Shadowed.IsEmpty()) { return; }
+
+		TArray<UNiagaraScript*> Scripts { System.GetSystemSpawnScript(), System.GetSystemUpdateScript() };
+		for (const FNiagaraEmitterHandle& Handle : System.GetEmitterHandles())
+		{
+			if (Handle.GetIsEnabled() && Handle.GetEmitterData())
+			{
+				TArray<UNiagaraScript*> Owned;
+				Handle.GetEmitterData()->GetScripts(Owned, false, true);
+				Scripts.Append(Owned);
+			}
+		}
+		for (UNiagaraScript* Script : Scripts)
+		{
+			if (!Script) { continue; }
+			TArray<FNiagaraVariableBase> Obsolete;
+			for (const FNiagaraVariableWithOffset& Constant : Script->RapidIterationParameters.ReadParameterVariables())
+			{
+				if (Shadowed.Contains(Constant.GetName())) { Obsolete.Add(Constant); }
+			}
+			if (Obsolete.IsEmpty()) { continue; }
+			Script->Modify();
+			for (const FNiagaraVariableBase& Constant : Obsolete)
+			{
+				Script->RapidIterationParameters.RemoveParameter(Constant);
+			}
+		}
+	}
+
 	void FNiagaraAdapter::CollectIfHeavy(bool bIncludeObjectCountGate)
 	{
 		constexpr uint64 CollectAboveBytes = 6ull * 1024 * 1024 * 1024;

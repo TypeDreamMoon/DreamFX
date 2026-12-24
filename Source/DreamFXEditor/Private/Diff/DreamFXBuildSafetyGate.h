@@ -48,6 +48,9 @@ namespace UE::DreamFX::Editor
 		bool HasScope(const FString& Scope) const;
 		int32 Num() const { return Pairs.Num(); }
 
+		/** Enabled, directly declared dynamic inputs by owning graph and aliased pin name. */
+		TMap<FName, TSet<FName>> DynamicInputs;
+
 	private:
 		TSet<FString> Pairs;
 		TSet<FString> Scopes;

@@ -47,7 +47,8 @@ namespace UE::DreamFX::Editor
 		// 1.4 -- precise expressions and initialized, collision-free attribute writeback.
 		// 1.5 -- the system's fixed-bounds flag is a managed setting (UseFixedBounds), implied by a
 		//        declared FixedBounds box.
-		return TEXT("1.5");
+		// 1.6 -- reconcile stale rapid-iteration copies and dynamic overrides before stamping.
+		return TEXT("1.6");
 	}
 
 	FString FProvenance::HashWithSourceDependencies(const FString& SourceHash, const TMap<FString, FString>& Dependencies)
