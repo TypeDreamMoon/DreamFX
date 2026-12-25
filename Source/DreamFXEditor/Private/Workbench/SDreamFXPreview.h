@@ -10,6 +10,7 @@ namespace UE::DreamFX::Editor
 {
 	struct FTuningParameter;
 	class FWorkbenchViewportClient;
+	enum class EPreviewCamera : uint8 { Perspective, Front, Top };
 
 	/** One transient scene per workbench. Camera input and rendering belong to the editor viewport. */
 	class SDreamFXPreview final : public SEditorViewport
@@ -33,6 +34,8 @@ namespace UE::DreamFX::Editor
 		void ToggleGrid();
 		void ToggleBounds();
 		bool BoundsVisible() const;
+		void SetCamera(EPreviewCamera Preset);
+		EPreviewCamera Camera() const;
 		void Frame();
 		FText Metrics() const;
 		/** Only sampled during inspection. INDEX_NONE until the first sample. */

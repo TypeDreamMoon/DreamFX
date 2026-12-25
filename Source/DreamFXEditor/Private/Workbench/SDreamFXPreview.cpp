@@ -9,10 +9,28 @@
 #include "NiagaraSystemInstanceController.h"
 #include "PreviewScene.h"
 #include "PrimitiveDrawingUtils.h"
+#include "UnrealClient.h"
 #include "Workbench/DreamFXTuning.h"
 
 namespace UE::DreamFX::Editor
 {
+	// Fit the projected corners. A circumscribed sphere wastes most of the view on flat rings.
+	static double FramingDistance(const FVector& Extent, const FRotator& Rotation, double HorizontalFov,
+		double Aspect, double NearPlane)
+	{
+		const double HalfWidth = .90 * FMath::Tan(FMath::DegreesToRadians(HorizontalFov * .5));
+		double Distance = 0.;
+		for (int32 Corner = 0; Corner < 8; ++Corner)
+		{
+			const FVector Offset(Corner & 1 ? Extent.X : -Extent.X, Corner & 2 ? Extent.Y : -Extent.Y,
+				Corner & 4 ? Extent.Z : -Extent.Z);
+			const FVector Local = Rotation.UnrotateVector(Offset);
+			const double RequiredDepth = FMath::Max(FMath::Abs(Local.Y), FMath::Abs(Local.Z) * Aspect) / HalfWidth;
+			Distance = FMath::Max(Distance, FMath::Max(RequiredDepth, NearPlane + 1.) - Local.X);
+		}
+		return Distance;
+	}
+
 	// The scene must outlive FEditorViewportClient, including its destructor.
 	class FWorkbenchScene
 	{
@@ -36,9 +54,8 @@ namespace UE::DreamFX::Editor
 			DrawHelper.bDrawPivot = false;
 			DrawHelper.bDrawWorldBox = false;
 			EngineShowFlags.SetMotionBlur(false);
-			SetViewLocation(FVector(219, -228, 230));
-			SetLookAtLocation(FVector(0, 0, 32));
-			SetViewRotation((FVector(0, 0, 32) - GetViewLocation()).Rotation());
+			OverrideNearClipPlane(1.f);
+			ResetCamera();
 			Effect = NewObject<UNiagaraComponent>(GetTransientPackage(), NAME_None, RF_Transient);
 			Effect->SetAutoActivate(false);
 			Effect->SetForceSolo(true);
@@ -47,6 +64,64 @@ namespace UE::DreamFX::Editor
 			Effect->SetCanRenderWhileSeeking(true);
 			Effect->SetSeekDelta(1.f / 60.f);
 			Stage.AddComponent(Effect, FTransform::Identity);
+		}
+
+		void ResetCamera()
+		{
+			ToggleOrbitCamera(false);
+			ViewFOV = FOVAngle = 38.f;
+			const double Pitch = Preset == EPreviewCamera::Top ? -90. : Preset == EPreviewCamera::Front ? 0. : -34.;
+			SetViewRotation(FRotator(Pitch, -90., 0.));
+			SetViewLocationForOrbiting(FVector(0, 0, 24), 425.f);
+			OpeningBounds.Init();
+			LastFramedAge = -1.f;
+			bAutoFrame = true;
+		}
+
+		virtual void PerspectiveCameraMoved() override { bAutoFrame = false; }
+
+		bool Fit(const FBox& Box)
+		{
+			if (!Viewport || !Box.IsValid || Box.Min.ContainsNaN() || Box.Max.ContainsNaN() ||
+				Box.GetExtent().GetMax() <= 1.) { return false; }
+			const FIntPoint Size = Viewport->GetSizeXY();
+			if (Size.X <= 0 || Size.Y <= 0) { return false; }
+
+			ToggleOrbitCamera(false);
+			// Matching the lens aspect to the viewport keeps the fit valid under both FOV axis policies.
+			AspectRatio = float(Size.X) / Size.Y;
+			const double Distance = FramingDistance(Box.GetExtent(), GetViewRotation(), ViewFOV, AspectRatio, GetNearClipPlane());
+			SetLookAtLocation(Box.GetCenter());
+			SetViewLocation(Box.GetCenter() - GetViewRotation().Vector() * Distance);
+			return true;
+		}
+
+		void FrameCurrent()
+		{
+			if (Effect->GetAsset() && Fit(Effect->Bounds.GetBox())) { bAutoFrame = false; }
+		}
+
+		void FrameOpening()
+		{
+			// Don't chase individual particles or the shrinking tail of each loop. A paused first
+			// seek instead gets a tight shot of its chosen instant, once Niagara catches up.
+			if (!bAutoFrame || Seconds <= 0.f || Seconds == LastFramedAge ||
+				(bPlaying && Seconds < FMath::Min(.35f, EndTime * .5f))) { return; }
+			if (!bPlaying)
+			{
+				const auto Controller = Effect->GetSystemInstanceController();
+				const UNiagaraSystem* System = Effect->GetAsset();
+				const float Step = System->HasFixedTickDelta() ? System->GetFixedTickDeltaTime() : Effect->GetSeekDelta();
+				if (!Controller || !Controller->IsValid() || !Controller->IsSolo() || Controller->GetAge() + Step < Seconds) { return; }
+			}
+			const FBox Box = Effect->Bounds.GetBox();
+			if (Box.GetExtent().GetMax() <= 1. || Box.Min.ContainsNaN() || Box.Max.ContainsNaN()) { return; }
+			OpeningBounds += Box;
+			if (Fit(OpeningBounds))
+			{
+				LastFramedAge = Seconds;
+				if (Seconds >= 2.f) { bAutoFrame = false; }
+			}
 		}
 
 		virtual FLinearColor GetBackgroundColor() const override
@@ -72,6 +147,7 @@ namespace UE::DreamFX::Editor
 				Seconds += FMath::Min(.1f, DeltaSeconds) * Rate;
 				if (Seconds > EndTime || (Effect->IsComplete() && !bResimulate))
 				{
+					if (OpeningBounds.IsValid) { bAutoFrame = false; }
 					Seconds = 0;
 					bResimulate = true;
 				}
@@ -84,6 +160,7 @@ namespace UE::DreamFX::Editor
 			}
 			Effect->SetDesiredAge(Seconds);
 			Stage.GetWorld()->Tick(LEVELTICK_All, DeltaSeconds);
+			FrameOpening();
 			if (bCaptureStats)
 			{
 				CaptureStats();
@@ -127,6 +204,10 @@ namespace UE::DreamFX::Editor
 		}
 
 		UNiagaraComponent* Effect = nullptr; // held by Stage
+		EPreviewCamera Preset = EPreviewCamera::Perspective;
+		FBox OpeningBounds{ForceInit};
+		float LastFramedAge = -1.f;
+		bool bAutoFrame = true;
 		float Seconds = 0;
 		float EndTime = SDreamFXPreview::Duration;
 		float Rate = 1.f;
@@ -155,6 +236,7 @@ namespace UE::DreamFX::Editor
 		Component()->DeactivateImmediate();
 		Component()->SetAsset(nullptr);
 		Component()->SetDesiredAge(0.f);
+		Preview->ResetCamera();
 		Preview->ClearStats();
 		Preview->Seconds = 0;
 		Preview->EndTime = Duration;
@@ -240,11 +322,13 @@ namespace UE::DreamFX::Editor
 	int32 SDreamFXPreview::ParticleCount() const { return Preview->Particles; }
 	bool SDreamFXPreview::HasGpuParticles() const { return Preview->bGpuEstimate; }
 
-	void SDreamFXPreview::Frame()
+	void SDreamFXPreview::SetCamera(EPreviewCamera Preset)
 	{
-		if (Component()->Bounds.SphereRadius > 1.f)
-		{
-			Preview->FocusViewportOnBox(Component()->Bounds.GetBox(), true);
-		}
+		Preview->Preset = Preset;
+		Preview->ResetCamera();
+		Preview->FrameCurrent();
 	}
+
+	EPreviewCamera SDreamFXPreview::Camera() const { return Preview->Preset; }
+	void SDreamFXPreview::Frame() { Preview->FrameCurrent(); }
 }
