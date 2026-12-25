@@ -11,6 +11,7 @@ namespace UE::DreamFX::Editor
 	struct FTuningParameter;
 	class FWorkbenchViewportClient;
 	enum class EPreviewCamera : uint8 { Perspective, Front, Top };
+	enum class EPreviewBackdrop : uint8 { Studio, Black, Slate };
 
 	/** One transient scene per workbench. Camera input and rendering belong to the editor viewport. */
 	class SDreamFXPreview final : public SEditorViewport
@@ -31,7 +32,10 @@ namespace UE::DreamFX::Editor
 		float PlaybackRate() const;
 		/** End of the Niagara editor playback range, measured from simulation time zero. */
 		float PlaybackDuration() const;
+		void SetBackdrop(EPreviewBackdrop Theme);
+		EPreviewBackdrop Backdrop() const;
 		void ToggleGrid();
+		bool GridVisible() const;
 		void ToggleBounds();
 		bool BoundsVisible() const;
 		void SetCamera(EPreviewCamera Preset);

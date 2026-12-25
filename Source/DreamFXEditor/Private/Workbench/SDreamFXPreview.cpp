@@ -9,6 +9,8 @@
 #include "NiagaraSystemInstanceController.h"
 #include "PreviewScene.h"
 #include "PrimitiveDrawingUtils.h"
+#include "PrimitiveDrawInterface.h"
+#include "SceneView.h"
 #include "UnrealClient.h"
 #include "Workbench/DreamFXTuning.h"
 
@@ -50,10 +52,14 @@ namespace UE::DreamFX::Editor
 			ShowWidget(false);
 			SetViewMode(VMI_Lit);
 			EngineShowFlags.SetGrid(false);
-			DrawHelper.bDrawGrid = true;
+			DrawHelper.bDrawGrid = false;
 			DrawHelper.bDrawPivot = false;
 			DrawHelper.bDrawWorldBox = false;
+			bDrawAxes = false;
 			EngineShowFlags.SetMotionBlur(false);
+			// Keep the exposure stable across flashes, pauses and backdrop changes.
+			ExposureSettings.bFixed = true;
+			ExposureSettings.FixedEV100 = .25f;
 			OverrideNearClipPlane(1.f);
 			ResetCamera();
 			Effect = NewObject<UNiagaraComponent>(GetTransientPackage(), NAME_None, RF_Transient);
@@ -126,15 +132,57 @@ namespace UE::DreamFX::Editor
 
 		virtual FLinearColor GetBackgroundColor() const override
 		{
-			return FLinearColor(.006f, .009f, .017f);
+			if (Theme == EPreviewBackdrop::Black) { return FLinearColor::Black; }
+			if (Theme == EPreviewBackdrop::Slate) { return FLinearColor(.088f, .102f, .125f); }
+			return FLinearColor(.010f, .013f, .020f);
+		}
+
+		virtual void OverridePostProcessSettings(FSceneView& View) override
+		{
+			// Shape the studio falloff in the scene, leaving translucent sprites free of overlays.
+			View.FinalPostProcessSettings.VignetteIntensity = Theme == EPreviewBackdrop::Studio ? .52f : 0.f;
+			View.FinalPostProcessSettings.BloomIntensity = .5f;
+		}
+
+		void DrawReferenceGrid(FPrimitiveDrawInterface* PDI) const
+		{
+			// Power-of-two spacing keeps every other line anchored while zooming. Switch to a
+			// vertical reference plane when the floor would collapse to a single bright line.
+			const double Distance = FVector::Distance(GetViewLocation(), GetLookAtLocation());
+			const double Span = 2. * Distance * FMath::Tan(FMath::DegreesToRadians(ViewFOV * .5));
+			const double Step = 25. * FMath::Exp2(FMath::RoundToDouble(FMath::Log2(FMath::Max(Span, 1.) / 400.)));
+			const FVector Direction = GetViewRotation().Vector();
+			const bool bVertical = FMath::Abs(Direction.Z) < .15;
+			const FVector Along = bVertical && FMath::Abs(Direction.X) > FMath::Abs(Direction.Y)
+				? FVector::RightVector : FVector::ForwardVector;
+			const FVector Across = bVertical ? FVector::UpVector : FVector::RightVector;
+			const FVector Center = Along * FMath::GridSnap(FVector::DotProduct(GetLookAtLocation(), Along), Step * 4.)
+				+ Across * FMath::GridSnap(FVector::DotProduct(GetLookAtLocation(), Across), Step * 4.);
+			for (int32 Line = -15; Line <= 15; ++Line)
+			{
+				const float Opacity = Line % 4 == 0 ? .19f : .085f;
+				for (int32 Segment = -16; Segment < 16; Segment += 4)
+				{
+					const float Fade = 1.f - float(Line * Line + FMath::Square(Segment + 2)) / 256.f;
+					if (Fade <= 0.f) { continue; }
+					const FLinearColor Color(.11f, .17f, .23f, Opacity * Fade);
+					const FVector A = Center + Along * (Step * Line) + Across * (Step * Segment);
+					const FVector B = Center + Across * (Step * Line) + Along * (Step * Segment);
+					PDI->DrawTranslucentLine(A, A + Across * (4. * Step), Color, SDPG_World);
+					PDI->DrawTranslucentLine(B, B + Along * (4. * Step), Color, SDPG_World);
+				}
+			}
 		}
 
 		virtual void Draw(const FSceneView* View, FPrimitiveDrawInterface* PDI) override
 		{
 			FEditorViewportClient::Draw(View, PDI);
-			if (bCaptureStats && Effect->GetAsset())
+			if (PDI->IsHitTesting()) { return; }
+			if (bGridVisible) { DrawReferenceGrid(PDI); }
+			if (bCaptureStats && Effect->GetAsset() && Effect->Bounds.SphereRadius > 1.)
 			{
-				DrawWireBox(PDI, Effect->Bounds.GetBox(), FLinearColor(.06f, .33f, .38f), SDPG_World);
+				DrawOrientedWireBox(PDI, Effect->Bounds.Origin, FVector::ForwardVector, FVector::RightVector,
+					FVector::UpVector, Effect->Bounds.BoxExtent, FLinearColor(.18f, .38f, .49f, .35f), SDPG_World);
 			}
 		}
 
@@ -204,6 +252,8 @@ namespace UE::DreamFX::Editor
 		}
 
 		UNiagaraComponent* Effect = nullptr; // held by Stage
+		EPreviewBackdrop Theme = EPreviewBackdrop::Studio;
+		bool bGridVisible = false;
 		EPreviewCamera Preset = EPreviewCamera::Perspective;
 		FBox OpeningBounds{ForceInit};
 		float LastFramedAge = -1.f;
@@ -306,14 +356,15 @@ namespace UE::DreamFX::Editor
 		Component()->ReinitializeSystem();
 	}
 
-	void SDreamFXPreview::ToggleGrid()
-	{
-		Preview->EngineShowFlags.SetGrid(!Preview->EngineShowFlags.Grid);
-	}
+	void SDreamFXPreview::SetBackdrop(EPreviewBackdrop Theme) { Preview->Theme = Theme; }
+	EPreviewBackdrop SDreamFXPreview::Backdrop() const { return Preview->Theme; }
+	void SDreamFXPreview::ToggleGrid() { Preview->bGridVisible = !Preview->bGridVisible; }
+	bool SDreamFXPreview::GridVisible() const { return Preview->bGridVisible; }
 
 	void SDreamFXPreview::ToggleBounds()
 	{
 		Preview->bCaptureStats = !Preview->bCaptureStats;
+		Preview->bDrawAxes = Preview->bDrawAxesGame = Preview->bCaptureStats;
 		Preview->ClearStats();
 	}
 
