@@ -72,13 +72,15 @@ rebuild must recover from its module default. Truncation would hide that risk.
    external text edits before opening the window. A first review without a baseline compares every
    declared value, so check the direction of each change.
 2. Compare **Source (.dfs)** with **Asset (new value)**. Each row includes its field, scope and source
-   line and column. Hover over a long value to read it in full. Filter by field or value. The header
-   checkbox toggles the visible rows. Previously checked rows stay selected when hidden by a filter.
+   line and column. Long values wrap within their columns. Click a row to toggle it or use the header
+   checkbox to toggle all visible rows. Filter by field, scope or value. The footer counts every checked
+   row and warns when the filter hides part of the selection. Hidden selections are written too.
 3. Expand **Skipped changes and diagnostics** for details of text-only changes, unsupported values,
    undeclared fields or unmatched stacks. The window never adds or removes statements.
 4. Choose **Write Selected to Source**. The editor repeats the comparison and rejects stale source,
-   changed observations or a changed baseline. Use **Refresh** to discard the selection and compare
-   again. The editor reparses the selected edits before saving, verifies a new byte-for-byte backup
+   changed observations or a changed baseline. A rejected write clears the selection and locks the
+   displayed rows. Choose **Refresh** to compare again before reselecting. The editor reparses
+   the selected edits before saving, verifies a new byte-for-byte backup
    under `Saved/DreamFX/Pull/Reviews/<run-id>/`, and preserves the original encoding and line endings.
    Only the selected literal ranges are replaced. The watcher skips rebuilding that system for this
    write. The preview refreshes automatically.
@@ -94,7 +96,8 @@ and automatic write-back retain their existing full-apply behaviour.
 
 Choose **DreamFX ▸ Latest Build Safety Report…** from either system menu to see the latest readable
 report for that package in `Saved/DreamFX/BuildSafety/`. The window shows each affected field,
-its raw fact, its previous value and what the build proposed. Search by field or value. A refused
+its raw fact, its previous value and what the build proposed. Search by field, raw fact, classification
+or value. This view is read-only. A refused
 save or a failed backup means the proposed changes were blocked. A confirmed decision alone leaves
 the save status unknown. The window reports a recorded save only when that run also has a matching
 `result.json` with package evidence. The timestamp identifies the historical report. The current
