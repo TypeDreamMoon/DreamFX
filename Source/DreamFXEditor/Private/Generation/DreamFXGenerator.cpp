@@ -31,6 +31,7 @@
 #include "NiagaraEmitter.h"
 #include "NiagaraScript.h"
 #include "NiagaraSystem.h"
+#include "NiagaraSystemFactoryNew.h"
 #include "PackageTools.h"
 #include "UObject/Package.h"
 #include "Serialization/JsonSerializer.h"
@@ -5164,6 +5165,8 @@ namespace UE::DreamFX::Editor
 				}
 			}
 
+			if (Pending.Options.bTemplatePreview) { return !Diagnostics.HasErrors(); }
+
 			FProvenanceStamp Stamp;
 			FProvenance::SetSourceLocation(Stamp, Pending.SourceFilePath);
 			Stamp.SourceHash = Pending.SourceHash;
@@ -5268,6 +5271,17 @@ namespace UE::DreamFX::Editor
 
 		if (!GuardDecompiledNamespace(Flattened, Diagnostics))
 		{
+			return Result;
+		}
+
+		// Template previews must never take a path that emits dependencies or
+		// modifies an existing system, even when their name already exists.
+		if (Options.bTemplatePreview && (Options.bSave || Options.bVerifyOnly || Options.bDeferCompile
+			|| Options.bIncremental || Options.bSafetyPreflight || !Options.ConfirmedLossId.IsEmpty()
+			|| Flattened.Kind != EDocumentKind::System || !Flattened.DynamicMeshes.IsEmpty()))
+		{
+			Diagnostics.Error(TEXT("DFX5097"), Flattened.HeaderLocation,
+				TEXT("A template preview requires a standalone system and a synchronous, unsaved build."));
 			return Result;
 		}
 
@@ -5386,7 +5400,15 @@ namespace UE::DreamFX::Editor
 
 		bool bCreated = false;
 		TArray<FString> Errors;
-		UNiagaraSystem* System = FNiagaraAdapter::AcquireSystem(Plan.PackagePath, Plan.AssetName, bCreated, Errors);
+		TStrongObjectPtr<UNiagaraSystem> Scratch;
+		if (Options.bTemplatePreview)
+		{
+			Scratch.Reset(NewObject<UNiagaraSystem>(GetTransientPackage(), NAME_None, RF_Transient));
+			UNiagaraSystemFactoryNew::InitializeSystem(Scratch.Get(), true);
+			bCreated = true;
+		}
+		UNiagaraSystem* System = Scratch ? Scratch.Get() :
+			FNiagaraAdapter::AcquireSystem(Plan.PackagePath, Plan.AssetName, bCreated, Errors);
 		if (System == nullptr)
 		{
 			ReportAdapterErrors(Errors, TEXT("DFX5000"), Document.HeaderLocation, Diagnostics);

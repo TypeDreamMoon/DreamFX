@@ -16,6 +16,9 @@ namespace UE::DreamFX::Editor
 		/** Rebuild even when the provenance hash says the asset is already current. */
 		bool bForce = false;
 
+		/** Build a self-contained template into the transient package, never a named project asset. */
+		bool bTemplatePreview = false;
+
 		/** A single reviewed loss set. Ordinary force builds and all editor calls leave it empty. */
 		FString ConfirmedLossId;
 

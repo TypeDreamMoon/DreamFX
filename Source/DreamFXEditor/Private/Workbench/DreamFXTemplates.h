@@ -6,6 +6,8 @@ class UNiagaraSystem;
 
 namespace UE::DreamFX::Editor
 {
+	class FWorkbenchTuning;
+
 	struct FWorkbenchTemplate
 	{
 		FString Name;
@@ -20,6 +22,9 @@ namespace UE::DreamFX::Editor
 	public:
 		static TConstArrayView<FWorkbenchTemplate> All();
 		static bool Expand(int32 Index, const FString& Name, FString& Text, FString& Error);
-		static UNiagaraSystem* Create(int32 Index, const FString& Name, FString& SourceFile, FString& Error);
+		/** This route has no package or file side effects. The owner keeps the returned object alive. */
+		static UNiagaraSystem* Preview(int32 Index, FWorkbenchTuning& Tuning, FString& Error);
+		static UNiagaraSystem* Create(int32 Index, const FString& Name, FString& SourceFile, FString& Error,
+			const FWorkbenchTuning* PreviewValues = nullptr);
 	};
 }

@@ -1,6 +1,8 @@
 #include "Workbench/DreamFXTemplates.h"
 
 #include "DreamFXParser.h"
+#include "NiagaraSystem.h"
+#include "Workbench/DreamFXTuning.h"
 #include "Interfaces/IPluginManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
@@ -68,13 +70,53 @@ namespace UE::DreamFX::Editor
 		return true;
 	}
 
-	UNiagaraSystem* FWorkbenchTemplates::Create(int32 Index, const FString& Name, FString& SourceFile, FString& Error)
+	UNiagaraSystem* FWorkbenchTemplates::Preview(int32 Index, FWorkbenchTuning& Tuning, FString& Error)
+	{
+		FString Text;
+		if (!All().IsValidIndex(Index) || !Expand(Index, All()[Index].Name, Text, Error)) { return nullptr; }
+		const FString Label = All()[Index].Name + TEXT(".dfs");
+		FDocument Document;
+		FDiagnosticSink Diagnostics;
+		if (!FParser::ParseText(Text, Label, Document, Diagnostics)) { Error = Diagnostics.FormatAll(); return nullptr; }
+		FGenerateOptions Options;
+		Options.bSave = false;
+		Options.bTemplatePreview = true;
+		const FGenerateResult Result = FGenerator::Generate(Document, Options, Diagnostics);
+		if (!Result.bSucceeded || !Result.System || Diagnostics.HasErrors())
+		{
+			Error = Diagnostics.FormatAll();
+			return nullptr;
+		}
+		Tuning.Read(Result.System);
+		Tuning.Source.Text = MoveTemp(Text);
+		Tuning.Source.Path = Label;
+		return Result.System;
+	}
+
+	UNiagaraSystem* FWorkbenchTemplates::Create(int32 Index, const FString& Name, FString& SourceFile, FString& Error,
+		const FWorkbenchTuning* PreviewValues)
 	{
 		SourceFile.Reset();
 		FString Text;
 		if (!Expand(Index, Name, Text, Error))
 		{
 			return nullptr;
+		}
+		if (PreviewValues)
+		{
+			// Re-read the actual template before applying offsets from the preview.
+			FString Baseline;
+			if (!Expand(Index, All()[Index].Name, Baseline, Error) ||
+				!Baseline.Equals(PreviewValues->Source.Text, ESearchCase::CaseSensitive))
+			{
+				Error = TEXT("The template changed. Reload it before creating the system.");
+				return nullptr;
+			}
+			if (PreviewValues->CountChanges() != 0)
+			{
+				if (!PreviewValues->Rewrite(Text, Error)) { return nullptr; }
+				Text.ReplaceInline(*(TEXT("Effects/") + All()[Index].Name), *(TEXT("Effects/") + Name), ESearchCase::CaseSensitive);
+			}
 		}
 		const FString Destination = FDreamFXPaths::GetProjectSourceDirectory() / TEXT("Effects") / (Name + TEXT(".dfs"));
 		const FString Package = TEXT("/Game/Effects/") + Name;
