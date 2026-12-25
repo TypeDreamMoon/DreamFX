@@ -26,10 +26,18 @@ namespace UE::DreamFX::Editor
 		void Replay();
 		void Seek(float Seconds);
 		float Position() const;
+		void SetPlaybackRate(float Rate);
+		float PlaybackRate() const;
+		/** End of the Niagara editor playback range, measured from simulation time zero. */
+		float PlaybackDuration() const;
 		void ToggleGrid();
 		void ToggleBounds();
+		bool BoundsVisible() const;
 		void Frame();
 		FText Metrics() const;
+		/** Only sampled during inspection. INDEX_NONE until the first sample. */
+		int32 ParticleCount() const;
+		bool HasGpuParticles() const;
 		UNiagaraComponent* Component() const;
 		static constexpr float Duration = 8.f;
 
