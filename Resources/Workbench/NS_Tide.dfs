@@ -1,7 +1,7 @@
 System(Name="Effects/NS_Tide", Root="Game")
 {
     Properties = {
-        int Count = 112;
+        int Count = 168;
         float Radius = 146.0;
         float Twist = 1.9;
         float Lifetime = 1.16;
@@ -17,7 +17,7 @@ System(Name="Effects/NS_Tide", Root="Game")
             Determinism = true;
             RandomSeed = 17;
             AllocationMode = Fixed;
-            PreAllocationCount = 128;
+            PreAllocationCount = 256;
         }
 
         EmitterUpdate = {
@@ -33,6 +33,17 @@ System(Name="Effects/NS_Tide", Root="Game")
             Vector2 Particles.SpriteSize = (1, 1);
             float Particles.Lifetime = User.Lifetime;
             float Particles.Phase = hlsl { Particles.UniqueID * 6.2831853 / max(1.0, float(User.Count)) };
+            float Particles.Seed = hlsl { frac(0.289 + Particles.UniqueID * 0.618034) };
+            Vector Particles.Velocity = (0, 1, 0);
+            Position Particles.Echo = (0, 0, 0);
+            Position Particles.Foam = (0, 0, 0);
+            Vector2 Particles.EchoSize = (1, 1);
+            Vector2 Particles.Droplet = (1, 1);
+            Color Particles.Undertow = (0, 0, 0, 0);
+            Color Particles.Glints = (0, 0, 0, 0);
+            Vector Particles.EchoTangent = (0, 1, 0);
+            Vector2 Particles.SwellSize = (1, 1);
+            Color Particles.SwellColor = (0, 0, 0, 0);
         }
 
         ParticleUpdate = {
@@ -43,23 +54,92 @@ System(Name="Effects/NS_Tide", Root="Game")
             float Particles.Distance = hlsl {
                 User.Radius * (1.0 - (1.0 - Particles.NormalizedAge) * (1.0 - Particles.NormalizedAge))
             };
+            float Particles.Wave = hlsl { Particles.Phase * 3.0 + Particles.NormalizedAge * 8.0 };
+            float Particles.Relief = hlsl { sin(Particles.NormalizedAge * 3.141593) };
+            Vector Particles.Velocity = hlsl {
+                float3(-sin(Particles.Theta), cos(Particles.Theta), 0.255 * cos(Particles.Wave) * Particles.Relief)
+            };
             Position Particles.Position = hlsl {
                 float3(Particles.Distance * cos(Particles.Theta), Particles.Distance * sin(Particles.Theta),
-                    14.0 + 11.0 * sin(Particles.Theta * 5.0 + Particles.NormalizedAge * 6.2831853))
+                    6.0 + Particles.Relief * (11.0 + 8.5 * sin(Particles.Wave)))
+            };
+            // The inner line trails the leading edge, with an offset crest and a delayed fade.
+            Position Particles.Echo = hlsl {
+                float3(Particles.Distance * float2(cos(Particles.Theta), sin(Particles.Theta))
+                    * (0.82 + 0.10 * sin(Particles.Wave - 0.35)),
+                    4.0 + Particles.Relief * (7.5 + 6.0 * cos(Particles.Wave)))
+            };
+            Position Particles.Foam = hlsl {
+                float3(Particles.Distance * float2(cos(Particles.Theta), sin(Particles.Theta))
+                    * (0.72 + 0.39 * frac(Particles.Seed * 17.0)),
+                    7.0 + Particles.Relief * (10.0 + 33.0 * Particles.Seed * Particles.Seed + 10.0 * sin(Particles.Wave)))
             };
             Vector2 Particles.SpriteSize = hlsl {
-                float2(1.0, 1.0) * User.Size * (1.15 + 0.53 * cos(Particles.Phase * 14.0))
+                User.Size * float2(0.11 + 0.16 * (0.5 + 0.5 * cos(Particles.Wave + 0.6)),
+                    0.75 + 0.022 * Particles.Distance) * (0.38 + 0.62 * Particles.Relief)
+            };
+            Vector2 Particles.EchoSize = hlsl { User.Size * float2(0.16 + 0.11 * cos(Particles.Wave), 0.74 + 0.019 * Particles.Distance) };
+            Vector2 Particles.Droplet = hlsl {
+                User.Size * float2(0.24, 0.32) * Particles.Relief * (0.5 + 0.78 * Particles.Seed)
             };
             Color Particles.Color = hlsl {
-                float4(User.Tint.rgb, User.Tint.a * saturate(1.0 - Particles.NormalizedAge * Particles.NormalizedAge))
+                float4(User.Tint.rgb * lerp(float3(0.21, 0.36, 0.92), float3(5.4, 1.62, 1.28),
+                    0.5 + 0.5 * sin(Particles.Wave)), User.Tint.a * (1.0 - Particles.NormalizedAge * Particles.NormalizedAge))
             };
+            Color Particles.Undertow = hlsl {
+                float4(User.Tint.rgb * float3(0.2, 0.38, 1.38), User.Tint.a * Particles.Relief * (0.41 + 0.31 * sin(Particles.Wave + 0.23)))
+            };
+            Color Particles.Glints = hlsl {
+                float4(User.Tint.rgb * float3(6.0, 1.8, 1.1), User.Tint.a * Particles.Relief * (0.42 + 0.54 * Particles.Seed))
+            };
+            Vector Particles.EchoTangent = hlsl {
+                float3(-sin(Particles.Theta) + 0.37 * cos(Particles.Wave - 0.35) * cos(Particles.Theta),
+                    cos(Particles.Theta) + 0.37 * cos(Particles.Wave - 0.35) * sin(Particles.Theta),
+                    -0.21 * sin(Particles.Wave) * Particles.Relief)
+            };
+            Vector2 Particles.SwellSize = hlsl {
+                User.Size * float2(0.56 + 0.38 * sin(Particles.Wave), 0.82 + 0.023 * Particles.Distance)
+            };
+            Color Particles.SwellColor = hlsl {
+                float4(User.Tint.rgb * float3(0.25, 0.62, 1.28), User.Tint.a * (0.058 + 0.05 * cos(Particles.Wave)) * Particles.Relief)
+            };
+        }
+
+        SpriteRenderer Swell
+        {
+            Alignment = VelocityAligned;
+            FacingMode = FaceCamera;
+            SortMode = ViewDepth;
+            Bind SpriteSize -> Particles.SwellSize;
+            Bind Color -> Particles.SwellColor;
+        }
+
+        SpriteRenderer EchoLine
+        {
+            Alignment = VelocityAligned;
+            FacingMode = FaceCamera;
+            SortMode = ViewDepth;
+            Bind Position -> Particles.Echo;
+            Bind SpriteSize -> Particles.EchoSize;
+            Bind Color -> Particles.Undertow;
+            Bind Velocity -> Particles.EchoTangent;
         }
 
         SpriteRenderer Core
         {
+            Alignment = VelocityAligned;
+            FacingMode = FaceCamera;
+            SortMode = ViewDepth;
+        }
+
+        SpriteRenderer Spray
+        {
             Alignment = Unaligned;
             FacingMode = FaceCamera;
             SortMode = ViewDepth;
+            Bind Position -> Particles.Foam;
+            Bind SpriteSize -> Particles.Droplet;
+            Bind Color -> Particles.Glints;
         }
     }
 }
