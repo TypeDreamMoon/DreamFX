@@ -45,7 +45,9 @@ The restart button returns to zero and plays. Templates and newly created system
 cycles. Loading a project asset uses its positive Niagara editor playback end, falling back to eight
 seconds. Playback also restarts when a system completes. This does not edit the Niagara timeline.
 A fixed simulation step can produce a slightly different age. Long seeks can take several frames.
-Nondeterministic systems can vary when replayed.
+Nondeterministic systems can vary when replayed. If the editor reduces background rendering, the
+workbench requests a short redraw for interactions and another when a paused seek finishes. This
+leaves the editor's background CPU setting unchanged.
 
 The right panel reads Niagara's exposed `User.*` defaults, including those of imported systems.
 Float, integer, boolean, Vector2, Vector, Vector4 and linear Color parameters are editable. Color
@@ -83,5 +85,6 @@ unique project effects and leaves the sources, assets, backup and screenshots in
 The rendered test needs a real RHI. The opt-in flag and the `DreamFXTestHost` project name are
 both required to exercise the editor controls. Check the log for six capture paths under `Saved/DreamFX/Workbench/`. For each template,
 inspect the paused `Draft_` image and the image of the created system with bounds enabled. The test
-also toggles languages, filters parameters, checks focus mode and reads the tuned default back from
-both the created asset and its parsed source.
+checks the actual Niagara age and reads back bright chromatic pixels from the viewport. A stale or
+empty viewport can fail even if the ruler has moved. The test also toggles languages, filters
+parameters, checks focus mode and verifies the default in the created asset and its parsed source.
