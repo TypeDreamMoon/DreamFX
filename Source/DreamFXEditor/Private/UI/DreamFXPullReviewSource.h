@@ -17,5 +17,6 @@ namespace UE::DreamFX::Editor::PullReview
 		TFunction<bool(FBuildLossReview&, FString&)> ReadHistory;
 	};
 
+	FText WindowTitle(bool bHistory);
 	TSharedRef<SWidget> CreatePanel(FSource Source);
 }

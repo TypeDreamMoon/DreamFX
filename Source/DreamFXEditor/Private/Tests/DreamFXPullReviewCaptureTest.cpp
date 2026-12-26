@@ -4,6 +4,8 @@
 
 #include "Framework/Application/SlateApplication.h"
 #include "ImageUtils.h"
+#include "Internationalization/Culture.h"
+#include "Internationalization/Internationalization.h"
 #include "Layout/Children.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
@@ -93,7 +95,7 @@ namespace UE::DreamFX::Editor::ReviewCapture
 		explicit FInteraction(FAutomationTestBase& InTest)
 			: Test(InTest)
 			, Window(SNew(SWindow).ClientSize(FVector2D(990, 620)).FocusWhenFirstShown(false)
-				.Title(FText::FromString(TEXT("DreamFX · Write Back to Source")))[ PullReview::CreatePanel(Changes()) ])
+				.Title(PullReview::WindowTitle(false))[ PullReview::CreatePanel(Changes()) ])
 			, Folder(FPaths::ProjectSavedDir() / TEXT("DreamFX/Review") / FGuid::NewGuid().ToString(EGuidFormats::Digits))
 		{
 			FSlateApplication::Get().AddWindow(Window);
@@ -119,6 +121,7 @@ namespace UE::DreamFX::Editor::ReviewCapture
 			{
 				const auto Row = StaticCastSharedPtr<SCheckBox>(Find(Window, TEXT("DreamFX.Pull.Row")));
 				if (!Test.TestTrue(TEXT("first row generated"), Row.IsValid())) { return Close(); }
+				CheckTitle(TEXT("写回源文件"), TEXT("Write Back to Source"));
 				Test.TestFalse(TEXT("no default selection"), Save->IsEnabled());
 				Row->ToggleCheckedState();
 				break;
@@ -145,10 +148,11 @@ namespace UE::DreamFX::Editor::ReviewCapture
 				break;
 			case 5:
 				Test.TestTrue(TEXT("refresh unlocks selection without restoring checks"), Select->IsEnabled() && !Save->IsEnabled());
-				Window->SetTitle(FText::FromString(TEXT("DreamFX · Latest Build Safety Report")));
+				Window->SetTitle(PullReview::WindowTitle(true));
 				Window->SetContent(PullReview::CreatePanel(History()));
 				break;
 			case 6:
+				CheckTitle(TEXT("最新构建安全报告"), TEXT("Latest Build Safety Report"));
 				Test.TestTrue(TEXT("report has no write or selection"), !Save && !Find(Window, TEXT("DreamFX.Pull.Row"))
 					&& (!Select || !Select->GetVisibility().IsVisible()) && !Empty->GetVisibility().IsVisible());
 				Capture(TEXT("BuildSafety-Refused"));
@@ -166,6 +170,16 @@ namespace UE::DreamFX::Editor::ReviewCapture
 		{
 			Window->RequestDestroyWindow();
 			return true;
+		}
+
+		void CheckTitle(const TCHAR* Chinese, const TCHAR* English)
+		{
+			const FString& Language = FInternationalization::Get().GetCurrentLanguage()->GetTwoLetterISOLanguageName();
+			if (Language == TEXT("zh") || Language == TEXT("en"))
+			{
+				Test.TestTrue(TEXT("title follows the editor language"),
+					Window->GetTitle().ToString().Contains(Language == TEXT("zh") ? Chinese : English));
+			}
 		}
 
 		void Capture(const TCHAR* Name)

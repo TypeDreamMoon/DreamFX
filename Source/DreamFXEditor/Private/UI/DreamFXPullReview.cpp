@@ -1,6 +1,8 @@
 #include "UI/DreamFXPullReview.h"
 
 #include "Framework/Application/SlateApplication.h"
+#include "Internationalization/Culture.h"
+#include "Internationalization/Internationalization.h"
 #include "Misc/Paths.h"
 #include "NiagaraSystem.h"
 #include "UI/DreamFXPullReviewSource.h"
@@ -36,26 +38,39 @@ namespace UE::DreamFX::Editor
 		};
 		using FItem = TSharedPtr<FRow>;
 
+		FText ReviewText(const FText& Default, const TCHAR* Chinese)
+		{
+			return FInternationalization::Get().GetCurrentLanguage()->GetTwoLetterISOLanguageName() == TEXT("zh")
+				? FText::AsCultureInvariant(Chinese) : Default;
+		}
+
+		FText WindowTitle(bool bHistory)
+		{
+			return bHistory
+				? ReviewText(LOCTEXT("HistoryTitle", "DreamFX · Latest Build Safety Report"), TEXT("DreamFX · 最新构建安全报告"))
+				: ReviewText(LOCTEXT("Title", "DreamFX · Write Back to Source"), TEXT("DreamFX · 写回源文件"));
+		}
+
 		FText Outcome(const FBuildLossReview& Report)
 		{
 			if (Report.Decision == TEXT("refused"))
 			{
-				return LOCTEXT("Refused", "Save refused. Changes below were proposed.");
+				return ReviewText(LOCTEXT("Refused", "Save refused. Changes below were proposed."), TEXT("已阻止保存。下方更改未写入资产。"));
 			}
 			if (Report.Decision == TEXT("backupFailed"))
 			{
-				return LOCTEXT("BackupFailed", "Backup failed. Save blocked.");
+				return ReviewText(LOCTEXT("BackupFailed", "Backup failed. Save blocked."), TEXT("备份失败，已阻止保存。"));
 			}
 			return Report.bSaveRecorded
-				? LOCTEXT("Recorded", "Confirmed. A successful save was recorded for this run.")
-				: LOCTEXT("Unverified", "Confirmed. No matching save record was found.");
+				? ReviewText(LOCTEXT("Recorded", "Confirmed. A successful save was recorded for this run."), TEXT("已确认更改，记录显示本次保存成功。"))
+				: ReviewText(LOCTEXT("Unverified", "Confirmed. No matching save record was found."), TEXT("已确认更改，但未找到匹配的保存记录。"));
 		}
 
 		FString KindLabel(const FString& Kind)
 		{
-			if (Kind == TEXT("missing")) { return LOCTEXT("Missing", "Removed").ToString(); }
-			if (Kind == TEXT("suspected")) { return LOCTEXT("Suspected", "Possible loss").ToString(); }
-			if (Kind == TEXT("deterministic")) { return LOCTEXT("Changed", "Changed").ToString(); }
+			if (Kind == TEXT("missing")) { return ReviewText(LOCTEXT("Missing", "Removed"), TEXT("移除")).ToString(); }
+			if (Kind == TEXT("suspected")) { return ReviewText(LOCTEXT("Suspected", "Possible loss"), TEXT("可能丢失")).ToString(); }
+			if (Kind == TEXT("deterministic")) { return ReviewText(LOCTEXT("Changed", "Changed"), TEXT("值变更")).ToString(); }
 			return Kind;
 		}
 
@@ -120,7 +135,9 @@ namespace UE::DreamFX::Editor
 							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 							[
 								SNew(STextBlock).Font(Theme.Title).ColorAndOpacity(Theme.Text)
-								.Text(bHistory ? LOCTEXT("Safety", "Build Safety Report") : LOCTEXT("WriteBack", "Write Back to Source"))
+								.Text(bHistory
+									? ReviewText(LOCTEXT("Safety", "Build Safety Report"), TEXT("构建安全报告"))
+									: ReviewText(LOCTEXT("WriteBack", "Write Back to Source"), TEXT("写回源文件")))
 							]
 							+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(12, 0, 0, 0)
 							[
@@ -138,10 +155,10 @@ namespace UE::DreamFX::Editor
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 					[
 						SNew(SButton).Tag(TEXT("DreamFX.Pull.Refresh")).ButtonStyle(&Theme.Secondary).ContentPadding(FMargin(12, 7))
-						.ToolTipText(bHistory ? LOCTEXT("ReloadHistory", "Read the latest report for this system")
-							: LOCTEXT("RefreshHint", "Read again and clear the selection"))
+						.ToolTipText(bHistory ? ReviewText(LOCTEXT("ReloadHistory", "Read the latest report for this system"), TEXT("重新读取此系统的最新报告"))
+							: ReviewText(LOCTEXT("RefreshHint", "Read again and clear the selection"), TEXT("重新比较并清空选择")))
 						.OnClicked_Lambda([this] { Refresh(); return FReply::Handled(); })
-						[ ActionLabel("Icons.Refresh", LOCTEXT("Refresh", "Refresh")) ]
+						[ ActionLabel("Icons.Refresh", ReviewText(LOCTEXT("Refresh", "Refresh"), TEXT("刷新"))) ]
 					];
 			}
 
@@ -157,7 +174,7 @@ namespace UE::DreamFX::Editor
 						SNew(SBox).WidthOverride(248)
 						[
 							SNew(SSearchBox).Tag(TEXT("DreamFX.Pull.Search")).Style(&Theme.Search)
-							.HintText(LOCTEXT("Search", "Filter fields or values"))
+							.HintText(ReviewText(LOCTEXT("Search", "Filter fields or values"), TEXT("按字段或值筛选")))
 							.DelayChangeNotificationsWhileTyping(false)
 							.OnTextChanged_Lambda([this](const FText& Text) { Query = Text.ToString(); Filter(); })
 						]
@@ -178,11 +195,15 @@ namespace UE::DreamFX::Editor
 			TSharedRef<SWidget> Table()
 			{
 				const auto Headings = Columns(
-					SNew(STextBlock).Font(Theme.Label).ColorAndOpacity(Theme.Muted).Text(LOCTEXT("Field", "Field")),
+					SNew(STextBlock).Font(Theme.Label).ColorAndOpacity(Theme.Muted).Text(ReviewText(LOCTEXT("Field", "Field"), TEXT("字段"))),
 					SNew(STextBlock).Font(Theme.Label).ColorAndOpacity(Theme.Muted).AutoWrapText(true)
-						.Text(bHistory ? LOCTEXT("Before", "Before build") : LOCTEXT("Source", "Source (.dfs)")),
+						.Text(bHistory
+							? ReviewText(LOCTEXT("Before", "Before build"), TEXT("构建前"))
+							: ReviewText(LOCTEXT("Source", "Source (.dfs)"), TEXT("源文件（.dfs）"))),
 					SNew(STextBlock).Font(Theme.Label).ColorAndOpacity(bHistory ? Theme.Amber : Theme.Mint).AutoWrapText(true)
-						.Text(bHistory ? LOCTEXT("Proposed", "Proposed by build") : LOCTEXT("Asset", "Asset (new value)")));
+						.Text(bHistory
+							? ReviewText(LOCTEXT("Proposed", "Proposed by build"), TEXT("构建拟写入的值"))
+							: ReviewText(LOCTEXT("Asset", "Asset (new value)"), TEXT("资产新值"))));
 				return SNew(SBorder).BorderImage(&Theme.Surface).Padding(0)
 				[
 					SNew(SVerticalBox)
@@ -195,7 +216,7 @@ namespace UE::DreamFX::Editor
 							[
 								SNew(SCheckBox).Tag(TEXT("DreamFX.Pull.SelectVisible")).Style(&Theme.Check).Padding(0)
 								.Visibility(bHistory ? EVisibility::Collapsed : EVisibility::Visible)
-								.ToolTipText(LOCTEXT("Toggle", "Select or clear visible rows"))
+								.ToolTipText(ReviewText(LOCTEXT("Toggle", "Select or clear visible rows"), TEXT("全选或取消选择当前可见项")))
 								.IsEnabled_Lambda([this] { return bCanSelect && !Visible.IsEmpty(); })
 								.IsChecked(this, &SReview::AllChecked)
 								.OnCheckStateChanged(this, &SReview::ToggleVisible)
@@ -224,9 +245,14 @@ namespace UE::DreamFX::Editor
 								SNew(STextBlock).Font(Theme.Strong).ColorAndOpacity(Theme.Muted)
 								.Text_Lambda([this]
 								{
-									if (!Rows.IsEmpty()) { return LOCTEXT("NoMatch", "No matches. Clear the filter to see all changes."); }
-									if (!bRead) { return LOCTEXT("Unavailable", "Review unavailable"); }
-									return bHistory ? LOCTEXT("NoLoss", "No changes in this report") : LOCTEXT("NoEdits", "No writable differences");
+									if (!Rows.IsEmpty())
+									{
+										return ReviewText(LOCTEXT("NoMatch", "No matches. Clear the filter to see all changes."), TEXT("没有匹配项，清空筛选即可查看全部更改。"));
+									}
+									if (!bRead) { return ReviewText(LOCTEXT("Unavailable", "Review unavailable"), TEXT("暂时无法查看")); }
+									return bHistory
+										? ReviewText(LOCTEXT("NoLoss", "No changes in this report"), TEXT("此报告没有变更记录"))
+										: ReviewText(LOCTEXT("NoEdits", "No writable differences"), TEXT("没有可写回的差异"));
 								})
 							]
 						]
@@ -242,7 +268,7 @@ namespace UE::DreamFX::Editor
 					.HeaderContent()
 					[
 						SNew(STextBlock).Font(Theme.Label).ColorAndOpacity(Theme.Muted)
-						.Text(LOCTEXT("Details", "Skipped changes and diagnostics"))
+						.Text(ReviewText(LOCTEXT("Details", "Skipped changes and diagnostics"), TEXT("已跳过的更改与诊断")))
 					]
 					.BodyContent()
 					[
@@ -304,7 +330,8 @@ namespace UE::DreamFX::Editor
 							}
 							return FReply::Handled();
 						})
-						[ SNew(STextBlock).Text(LOCTEXT("Close", "Close")).Font(Theme.Strong).ColorAndOpacity(FSlateColor::UseForeground()) ]
+						[ SNew(STextBlock).Text(ReviewText(LOCTEXT("Close", "Close"), TEXT("关闭")))
+							.Font(Theme.Strong).ColorAndOpacity(FSlateColor::UseForeground()) ]
 					];
 				if (!bHistory)
 				{
@@ -313,7 +340,7 @@ namespace UE::DreamFX::Editor
 						SNew(SButton).Tag(TEXT("DreamFX.Pull.Save")).ButtonStyle(&Theme.Primary).ContentPadding(FMargin(16, 8))
 						.IsEnabled_Lambda([this] { return bCanSelect && !Selected.IsEmpty(); })
 						.OnClicked(this, &SReview::Save)
-						[ ActionLabel("Icons.Save", LOCTEXT("Save", "Write Selected to Source")) ]
+						[ ActionLabel("Icons.Save", ReviewText(LOCTEXT("Save", "Write Selected to Source"), TEXT("将所选项写回源文件"))) ]
 					];
 				}
 				return Bar;
@@ -339,8 +366,8 @@ namespace UE::DreamFX::Editor
 				{
 					Path->SetText(FText::FromString(Source.Package));
 					Summary->SetColorAndOpacity(Theme.Amber);
-					Summary->SetText(bHistory ? LOCTEXT("ReportUnavailable", "Could not read the latest report")
-						: LOCTEXT("SourceUnavailable", "Could not compare the system and source"));
+					Summary->SetText(bHistory ? ReviewText(LOCTEXT("ReportUnavailable", "Could not read the latest report"), TEXT("无法读取最新报告"))
+						: ReviewText(LOCTEXT("SourceUnavailable", "Could not compare the system and source"), TEXT("无法比较系统与源文件")));
 					SetNotice(FText::FromString(Error), true);
 				}
 				else if (bHistory) { ShowHistory(Report); }
@@ -354,8 +381,9 @@ namespace UE::DreamFX::Editor
 				const FPullResult& Result = Review.Preview;
 				Path->SetText(FText::FromString(Review.Source.Path));
 				Summary->SetColorAndOpacity(Theme.Muted);
-				Summary->SetText(FText::Format(LOCTEXT("Summary",
+				Summary->SetText(FText::Format(ReviewText(LOCTEXT("Summary",
 					"{0} writable   ·   {1} kept from source   ·   {2} undeclared   ·   {3} unsupported   ·   {4} skipped stacks"),
+						TEXT("可写回 {0}   ·   保留源值 {1}   ·   未声明 {2}   ·   不支持 {3}   ·   跳过 {4} 个堆栈")),
 					Result.Changes.Num(), Result.Withheld, Result.Undeclared, Result.Unwritable,
 					Result.Unaddressable + Result.StructureRefused));
 				for (const FPullChange& Change : Result.Changes)
@@ -383,8 +411,10 @@ namespace UE::DreamFX::Editor
 					Details->SetVisibility(EVisibility::Visible);
 				}
 				SetNotice(!Review.Baseline.bLoaded
-					? LOCTEXT("First", "No previous write-back baseline. Check both values before choosing which source literals to replace.")
-					: LOCTEXT("Values", "Only checked values will be written. Structural changes are report-only."), !Review.Baseline.bLoaded);
+					? ReviewText(LOCTEXT("First", "No previous write-back baseline. Check both values before choosing which source literals to replace."),
+						TEXT("暂无写回基线。请先核对两列数值，再勾选要写回的项。"))
+					: ReviewText(LOCTEXT("Values", "Only checked values will be written. Structural changes are report-only."),
+						TEXT("只写回勾选的值。结构变更仅供查看。")), !Review.Baseline.bLoaded);
 			}
 
 			void ShowHistory(const FBuildLossReview& Report)
@@ -392,7 +422,8 @@ namespace UE::DreamFX::Editor
 				Path->SetText(FText::FromString(FPaths::ConvertRelativePathToFull(Report.ReportPath)));
 				Summary->SetColorAndOpacity(Report.bSaveRecorded ? Theme.Mint : Theme.Amber);
 				Summary->SetText(Outcome(Report));
-				SetNotice(FText::Format(LOCTEXT("Historical", "Latest report from {0} UTC. The current asset may have changed since then."),
+				SetNotice(FText::Format(ReviewText(LOCTEXT("Historical", "Latest report from {0} UTC. The current asset may have changed since then."),
+					TEXT("最新报告生成于 {0} UTC。此后资产可能已有变化。")),
 					FText::FromString(Report.Recorded.ToString())), false);
 				for (const FBuildLossReview::FLoss& Loss : Report.Losses)
 				{
@@ -430,17 +461,20 @@ namespace UE::DreamFX::Editor
 				Count->SetColorAndOpacity(Hidden > 0 ? Theme.Amber : Selected.IsEmpty() ? Theme.Muted : Theme.Mint);
 				if (bHistory)
 				{
-					Count->SetText(FText::Format(LOCTEXT("HistoryCount", "{0} of {1} changes shown   ·   Read only"),
+					Count->SetText(FText::Format(ReviewText(LOCTEXT("HistoryCount", "{0} of {1} changes shown   ·   Read only"),
+						TEXT("显示 {0} / {1} 项   ·   只读")),
 						Visible.Num(), Rows.Num()));
 				}
 				else if (Hidden > 0)
 				{
-					Count->SetText(FText::Format(LOCTEXT("Hidden", "{0} of {1} shown   ·   {2} selected, including {3} hidden"),
+					Count->SetText(FText::Format(ReviewText(LOCTEXT("Hidden", "{0} of {1} shown   ·   {2} selected, including {3} hidden"),
+						TEXT("显示 {0} / {1} 项   ·   已选 {2} 项，其中 {3} 项已隐藏")),
 						Visible.Num(), Rows.Num(), Selected.Num(), Hidden));
 				}
 				else
 				{
-					Count->SetText(FText::Format(LOCTEXT("Selection", "{0} of {1} shown   ·   {2} selected"),
+					Count->SetText(FText::Format(ReviewText(LOCTEXT("Selection", "{0} of {1} shown   ·   {2} selected"),
+						TEXT("显示 {0} / {1} 项   ·   已选 {2} 项")),
 						Visible.Num(), Rows.Num(), Selected.Num()));
 				}
 			}
@@ -530,7 +564,8 @@ namespace UE::DreamFX::Editor
 				if (Review.Apply(Source.System.Get(), Selected, Backup, Message))
 				{
 					Refresh();
-					const FText Result = FText::Format(LOCTEXT("Saved", "Wrote {0} values. Backup saved at {1}  {2}"),
+					const FText Result = FText::Format(ReviewText(LOCTEXT("Saved", "Wrote {0} values. Backup saved at {1}  {2}"),
+						TEXT("已写回 {0} 项。备份位置为 {1}  {2}")),
 						Written, FText::FromString(Backup), FText::FromString(Message));
 					SetNotice(bRead ? Result : FText::Format(LOCTEXT("AfterWrite", "{0}\n{1}"), Result, Status->GetText()),
 						!Message.IsEmpty() || !bRead);
@@ -540,7 +575,8 @@ namespace UE::DreamFX::Editor
 					Selected.Reset();
 					bCanSelect = false;
 					UpdateCount();
-					SetNotice(FText::Format(LOCTEXT("ReviewAgain", "Write blocked. Refresh before selecting again.\n{0}"),
+					SetNotice(FText::Format(ReviewText(LOCTEXT("ReviewAgain", "Write blocked. Refresh before selecting again.\n{0}"),
+						TEXT("已阻止写回。请刷新后重新选择。\n{0}")),
 						FText::FromString(Message)), true);
 				}
 				return FReply::Handled();
@@ -579,7 +615,11 @@ namespace UE::DreamFX::Editor
 		{
 			Source.ReadHistory = [Weak = Source.System](FBuildLossReview& Report, FString& Error)
 			{
-				if (!Weak.IsValid()) { Error = LOCTEXT("Closed", "The system is no longer available.").ToString(); return false; }
+				if (!Weak.IsValid())
+				{
+					Error = PullReview::ReviewText(LOCTEXT("Closed", "The system is no longer available."), TEXT("此系统已不可用。")).ToString();
+					return false;
+				}
 				return Report.ReadLatest(FPaths::ProjectSavedDir() / TEXT("DreamFX/BuildSafety"),
 					Weak->GetOutermost()->GetName(), Error);
 			};
@@ -588,7 +628,11 @@ namespace UE::DreamFX::Editor
 		{
 			Source.ReadChanges = [Weak = Source.System](FPullSelection& Review, FString& Error)
 			{
-				if (!Weak.IsValid()) { Error = LOCTEXT("Closed", "The system is no longer available.").ToString(); return false; }
+				if (!Weak.IsValid())
+				{
+					Error = PullReview::ReviewText(LOCTEXT("Closed", "The system is no longer available."), TEXT("此系统已不可用。")).ToString();
+					return false;
+				}
 				return Review.Read(Weak.Get(), Error);
 			};
 		}
@@ -599,8 +643,7 @@ namespace UE::DreamFX::Editor
 	{
 		if (!IsValid(System)) { return; }
 		const auto Window = SNew(SWindow)
-			.Title(bLossHistory ? LOCTEXT("HistoryTitle", "DreamFX · Latest Build Safety Report")
-				: LOCTEXT("Title", "DreamFX · Write Back to Source"))
+			.Title(PullReview::WindowTitle(bLossHistory))
 			.ClientSize(FVector2D(990, 620)).MinWidth(680).MinHeight(460)
 			.SupportsMinimize(false).SupportsMaximize(true)
 			[ CreateContent(System, bLossHistory) ];
