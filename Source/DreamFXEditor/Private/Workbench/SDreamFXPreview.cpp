@@ -103,30 +103,44 @@ namespace UE::DreamFX::Editor
 			return true;
 		}
 
+		void RefreshView()
+		{
+			// A background editor can override realtime. Redraw this viewport for the interaction
+			// and its render-thread handoff without changing the user's performance settings.
+			RequestRealTimeFrames(4);
+			Invalidate(false, false);
+		}
+
 		void FrameCurrent()
 		{
 			if (Effect->GetAsset() && Fit(Effect->Bounds.GetBox())) { bAutoFrame = false; }
+			RefreshView();
+		}
+
+		bool ReachedPlayhead() const
+		{
+			const auto Controller = Effect->GetSystemInstanceController();
+			const UNiagaraSystem* System = Effect->GetAsset();
+			if (!System || !Controller || !Controller->IsValid() || !Controller->IsSolo()) { return false; }
+			const float Step = System->HasFixedTickDelta() ? System->GetFixedTickDeltaTime() : Effect->GetSeekDelta();
+			return FMath::Abs(Controller->GetAge() - Seconds) <= Step + UE_KINDA_SMALL_NUMBER;
 		}
 
 		void FrameOpening()
 		{
 			// Don't chase individual particles or the shrinking tail of each loop. A paused first
 			// seek instead gets a tight shot of its chosen instant, once Niagara catches up.
-			if (!bAutoFrame || Seconds <= 0.f || Seconds == LastFramedAge ||
+			if (!bAutoFrame || !Viewport || Seconds <= 0.f ||
+				(Seconds == LastFramedAge && Viewport->GetSizeXY() == LastFramedSize) ||
 				(bPlaying && Seconds < FMath::Min(.35f, EndTime * .5f))) { return; }
-			if (!bPlaying)
-			{
-				const auto Controller = Effect->GetSystemInstanceController();
-				const UNiagaraSystem* System = Effect->GetAsset();
-				const float Step = System->HasFixedTickDelta() ? System->GetFixedTickDeltaTime() : Effect->GetSeekDelta();
-				if (!Controller || !Controller->IsValid() || !Controller->IsSolo() || Controller->GetAge() + Step < Seconds) { return; }
-			}
+			if (!bPlaying && !ReachedPlayhead()) { return; }
 			const FBox Box = Effect->Bounds.GetBox();
 			if (Box.GetExtent().GetMax() <= 1. || Box.Min.ContainsNaN() || Box.Max.ContainsNaN()) { return; }
 			OpeningBounds += Box;
 			if (Fit(OpeningBounds))
 			{
 				LastFramedAge = Seconds;
+				LastFramedSize = Viewport->GetSizeXY();
 				if (Seconds >= 2.f) { bAutoFrame = false; }
 			}
 		}
@@ -210,6 +224,13 @@ namespace UE::DreamFX::Editor
 			Effect->SetDesiredAge(Seconds);
 			Stage.GetWorld()->Tick(LEVELTICK_All, DeltaSeconds);
 			FrameOpening();
+			// Niagara may split a long seek over several ticks. Request one final draw only
+			// when the simulation has caught up, including for parameter edits while paused.
+			if (bPendingSeekDraw && (ReachedPlayhead() || Effect->IsComplete()))
+			{
+				bPendingSeekDraw = false;
+				RefreshView();
+			}
 			if (bCaptureStats)
 			{
 				CaptureStats();
@@ -258,6 +279,8 @@ namespace UE::DreamFX::Editor
 		EPreviewCamera Preset = EPreviewCamera::Perspective;
 		FBox OpeningBounds{ForceInit};
 		float LastFramedAge = -1.f;
+		FIntPoint LastFramedSize = FIntPoint::ZeroValue;
+		bool bPendingSeekDraw = false;
 		bool bAutoFrame = true;
 		float Seconds = 0;
 		float EndTime = SDreamFXPreview::Duration;
@@ -291,6 +314,8 @@ namespace UE::DreamFX::Editor
 		Preview->ClearStats();
 		Preview->Seconds = 0;
 		Preview->EndTime = Duration;
+		Preview->bPendingSeekDraw = false;
+		Preview->RefreshView();
 		Preview->bPlaying = false;
 		Preview->bResimulate = false;
 		if (!Asset || !Asset->GetEmitterHandles().ContainsByPredicate(
@@ -335,9 +360,16 @@ namespace UE::DreamFX::Editor
 		if (!Component()->GetAsset() || Row.Value.IsEmpty()) { return; }
 		Row.SetPreview(*Component());
 		Preview->bResimulate = true;
+		Preview->bPendingSeekDraw = !Playing();
+		Preview->RefreshView();
 	}
 
-	void SDreamFXPreview::Play(bool bPlay) { Preview->bPlaying = bPlay && Component()->GetAsset(); }
+	void SDreamFXPreview::Play(bool bPlay)
+	{
+		Preview->bPlaying = bPlay && Component()->GetAsset();
+		Preview->bPendingSeekDraw = !Playing() && Component()->GetAsset();
+		Preview->RefreshView();
+	}
 	bool SDreamFXPreview::Playing() const { return Preview->bPlaying; }
 	float SDreamFXPreview::Position() const { return Preview->Seconds; }
 	float SDreamFXPreview::PlaybackDuration() const { return Preview->EndTime; }
@@ -363,15 +395,20 @@ namespace UE::DreamFX::Editor
 	void SDreamFXPreview::Replay()
 	{
 		if (!Component()->GetAsset()) { return; }
+		if (Preview->bAutoFrame)
+		{
+			Preview->OpeningBounds.Init();
+			Preview->LastFramedAge = -1.f;
+		}
 		Seek(0.f);
 		Play(true);
 		Preview->bResimulate = false;
 		Component()->ReinitializeSystem();
 	}
 
-	void SDreamFXPreview::SetBackdrop(EPreviewBackdrop Theme) { Preview->Theme = Theme; }
+	void SDreamFXPreview::SetBackdrop(EPreviewBackdrop Theme) { Preview->Theme = Theme; Preview->RefreshView(); }
 	EPreviewBackdrop SDreamFXPreview::Backdrop() const { return Preview->Theme; }
-	void SDreamFXPreview::ToggleGrid() { Preview->bGridVisible = !Preview->bGridVisible; }
+	void SDreamFXPreview::ToggleGrid() { Preview->bGridVisible = !Preview->bGridVisible; Preview->RefreshView(); }
 	bool SDreamFXPreview::GridVisible() const { return Preview->bGridVisible; }
 
 	void SDreamFXPreview::ToggleBounds()
@@ -379,6 +416,7 @@ namespace UE::DreamFX::Editor
 		Preview->bCaptureStats = !Preview->bCaptureStats;
 		Preview->bDrawAxes = Preview->bDrawAxesGame = Preview->bCaptureStats;
 		Preview->ClearStats();
+		Preview->RefreshView();
 	}
 
 	bool SDreamFXPreview::BoundsVisible() const { return Preview->bCaptureStats; }
