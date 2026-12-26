@@ -21,7 +21,9 @@
 
 - [恢复工具](Docs/tools/recovery.md)支持 `dfx.ps1 restore <manifest.json>` 预检，显式 `-Apply` 后恢复。目标在有损构建后再被编辑时拒绝自动恢复。
 - 系统菜单的 *Write Back to Source…* 支持比较并勾选要写回的字面量，未选项留待下次处理。可查看该资产最近一次有损重建报告。
-- *Tools ▸ DreamFX Workbench* 提供火花、波环、螺旋三个模板，在临时副本中回放、逐帧检查、查看边界与统计、调节参数并审阅源码改动。
+- [特效工作台](Docs/tools/workbench.md)和写回、构建安全审查窗口跟随 UE 编辑器主题。菜单与审查窗口支持中文，工作台可单独切换中英文。
+- 工作台可先预览模板、调节参数，再创建带有新默认值的 Niagara 系统和源码。焰火、水波、双轨螺旋新增方向拖尾、错层波峰、细光丝与飞散粒子。已有系统仍在隔离副本中预览。
+- 预览支持自动取景、透视、正面和顶部机位、三种背景、专注模式和倍率调节。时间尺可拖动和逐帧检查。参数面板支持筛选已修改项、分组、HDR 取色和重置。
 - [画面预览与回归](Docs/tools/visual-regression.md)支持单系统 `build -Preview`、已保存系统 `preview`、离线 `visual-diff`。新增关键帧、逐帧 HTML 查看器、JSON 报告和基于原件重播的差异判定。
 - [星鸢](Examples/Combat/README.md)演示 DreamShader 材质和 DreamFX 特效的联合构建。清单按顺序检查和构建指定源，可选自动渲染。
 

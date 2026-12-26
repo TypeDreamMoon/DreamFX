@@ -16,12 +16,17 @@ Registration is idempotent — a second pass adds nothing — and is skipped whi
 down. **Every entry calls the same code the commandlet calls.** A menu is an entry point, never a
 second implementation: if *Rebuild DFX* works, `dfx build -All` works, and vice versa.
 
+Menus and tooltips use Chinese when the editor language is Chinese. The [workbench](workbench.md)
+has its own session language switch. The workbench, write-back comparison and build safety report
+use the current editor theme for panels, controls and selection feedback.
+
 ## Tools menu
 
 *Tools ▸ DreamFX*, extending `LevelEditor.MainMenu.Tools`, section `DreamFX`.
 
 | Entry name | Label | Icon | Effect |
 | :-- | :-- | :-- | :-- |
+| `DreamFX.Workbench` | **DreamFX Workbench** | `Icons.Adjust` | Preview and tune a template before creating a Niagara System |
 | `DreamFX.RebuildAll` | **Rebuild DFX** | `Icons.Refresh` | Queues every `.dfs` / `.dfe` / `.dfm` into the watcher's build queue, exactly as if each had been saved. One summary toast when the queue drains |
 | `DreamFX.VerifyAll` | **Verify DFX** | `Icons.Adjust` | Verifies every source against its generated asset. Writes nothing. One toast: clean, or a drift count pointing at the Output Log |
 | `DreamFX.OpenWorkspace` | **Open DreamFX Workspace (VSCode)** | `Icons.OpenInExternalEditor` | Rewrites `DreamFX.code-workspace` in the project's source directory from the current source roots, then launches it |
@@ -54,6 +59,10 @@ Added into the stock `GetAssetActions` section of the per-class asset context me
 `DreamFX.SystemActions` — label **DreamFX**, icon `Icons.Settings`. Its contents depend on whether
 the asset carries a DreamFX [provenance stamp](../../README.md), because a generated asset and an
 imported one need opposite things.
+
+Both kinds of system provide **Preview in DreamFX Workbench** (`DreamFX.SystemWorkbench`).
+It opens a temporary preview of the chosen system. See [Workbench](workbench.md) for the conditions
+under which you can apply defaults to source.
 
 **Without provenance** (an asset DreamFX did not make), section `DreamFX.DecompileActions`,
 titled *Decompiler*:
