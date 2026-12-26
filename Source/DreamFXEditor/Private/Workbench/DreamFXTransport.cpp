@@ -152,7 +152,9 @@ namespace UE::DreamFX::Editor
 							{
 								FString Dims, Rest;
 								Preview->Metrics().ToString().Split(TEXT("\n"), &Dims, &Rest);
-								Dims.RemoveFromStart(FString::Printf(TEXT("%.2f s   |   "), Preview->Position()));
+								// The stats sample may precede the transport by a frame.
+								const int32 Separator = Dims.Find(TEXT("|"));
+								if (Separator != INDEX_NONE) { Dims.RightChopInline(Separator + 1); Dims.TrimStartInline(); }
 								return FText::FromString(Dims);
 							})
 						]

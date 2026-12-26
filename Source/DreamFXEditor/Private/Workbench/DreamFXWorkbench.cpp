@@ -30,6 +30,8 @@ namespace UE::DreamFX::Editor
 	{
 		static TWeakPtr<SWindow> Live;
 		static TOptional<bool> ChineseOverride;
+		// Show three full cycles in the library. Existing assets keep their own editor playback range.
+		constexpr float TemplateRange = 3.f * 1.3f;
 
 		static FString SuggestedName(int32 Index)
 		{
@@ -327,8 +329,11 @@ namespace UE::DreamFX::Editor
 		Original.Reset(System);
 		Tuning = Next;
 		bDraft = true;
-		Name->SetText(FText::FromString(Workbench::SuggestedName(Index)));
-		Preview->Load(System);
+		const FString PriorName = Name->GetText().ToString();
+		const bool bAuto = PriorName.IsEmpty() || PriorName == AutoName;
+		AutoName = Workbench::SuggestedName(Index);
+		if (bAuto) { Name->SetText(FText::FromString(AutoName)); }
+		Preview->Load(System, EPreviewSource::PrivateTemplate, Workbench::TemplateRange);
 		bChangedOnly = false;
 		Filter->SetText(FText::GetEmpty());
 		Query.Reset();
@@ -336,12 +341,13 @@ namespace UE::DreamFX::Editor
 		RefreshState();
 	}
 
-	void SDreamFXWorkbench::Load(UNiagaraSystem* System)
+	void SDreamFXWorkbench::Load(UNiagaraSystem* System, float PreviewSeconds)
 	{
 		if (!IsValid(System)) { Message(WB("无法载入系统", "Could not load the system.").ToString(), true); return; }
 		Original.Reset(System);
 		bDraft = false;
-		Preview->Load(System);
+		Name->SetText(FText::GetEmpty());
+		Preview->Load(System, EPreviewSource::ProjectAsset, PreviewSeconds);
 		Tuning = MakeShared<FWorkbenchTuning>();
 		Tuning->Read(System);
 		bChangedOnly = false;
@@ -363,7 +369,7 @@ namespace UE::DreamFX::Editor
 		if (!bDraft || !HasPreview()) { return; }
 		FString Path, Error;
 		UNiagaraSystem* NewSystem = FWorkbenchTemplates::Create(Selected, Name->GetText().ToString(), Path, Error, Tuning.Get());
-		if (NewSystem) { Load(NewSystem); }
+		if (NewSystem) { Load(NewSystem, Workbench::TemplateRange); }
 		else { Message(Error, true); }
 	}
 

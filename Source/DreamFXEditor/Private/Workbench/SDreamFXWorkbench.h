@@ -24,7 +24,7 @@ namespace UE::DreamFX::Editor
 
 		void Construct(const FArguments& Args);
 		bool ConfirmSwitch() const;
-		void Load(UNiagaraSystem* System);
+		void Load(UNiagaraSystem* System, float PreviewSeconds = 0.f);
 
 	private:
 		FText Tr(const TCHAR* Chinese, const TCHAR* English) const;
@@ -63,6 +63,7 @@ namespace UE::DreamFX::Editor
 		TMap<FName, FString> Groups;
 		TMap<FName, FString> Descriptions;
 		FString Query;
+		FString AutoName;
 		bool bChinese = false;
 		bool bChangedOnly = false;
 		bool bMessageError = false;
