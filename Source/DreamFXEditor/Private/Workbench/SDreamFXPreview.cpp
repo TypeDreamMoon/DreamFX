@@ -282,7 +282,7 @@ namespace UE::DreamFX::Editor
 		return Preview.ToSharedRef();
 	}
 
-	void SDreamFXPreview::Load(UNiagaraSystem* Asset, EPreviewSource Source)
+	void SDreamFXPreview::Load(UNiagaraSystem* Asset, EPreviewSource Source, float PreviewSeconds)
 	{
 		Component()->DeactivateImmediate();
 		Component()->SetAsset(nullptr);
@@ -296,7 +296,11 @@ namespace UE::DreamFX::Editor
 		if (!Asset || !Asset->GetEmitterHandles().ContainsByPredicate(
 			[](const FNiagaraEmitterHandle& Handle) { return Handle.GetIsEnabled(); })) { return; }
 
-		if (const auto* Data = Cast<UNiagaraSystemEditorData>(Asset->GetEditorData()))
+		if (FMath::IsFinite(PreviewSeconds) && PreviewSeconds > 0.f)
+		{
+			Preview->EndTime = PreviewSeconds;
+		}
+		else if (const auto* Data = Cast<UNiagaraSystemEditorData>(Asset->GetEditorData()))
 		{
 			const TRange<float> Range = Data->GetPlaybackRange();
 			if (Range.HasUpperBound() && FMath::IsFinite(Range.GetUpperBoundValue()) && Range.GetUpperBoundValue() > 0.f)

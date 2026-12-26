@@ -22,8 +22,9 @@ namespace UE::DreamFX::Editor
 		SLATE_END_ARGS()
 
 		void Construct(const FArguments& Args);
-		/** PrivateTemplate is reserved for a freshly compiled FWorkbenchTemplates::Preview result. */
-		void Load(UNiagaraSystem* Asset, EPreviewSource Source = EPreviewSource::ProjectAsset);
+		/** PrivateTemplate is reserved for a freshly compiled FWorkbenchTemplates::Preview result.
+		 * A positive PreviewSeconds overrides only this viewport's loop end until the next load. */
+		void Load(UNiagaraSystem* Asset, EPreviewSource Source = EPreviewSource::ProjectAsset, float PreviewSeconds = 0.f);
 		void Update(const FTuningParameter& Row);
 		void Play(bool bPlay);
 		bool Playing() const;
@@ -32,7 +33,7 @@ namespace UE::DreamFX::Editor
 		float Position() const;
 		void SetPlaybackRate(float Rate);
 		float PlaybackRate() const;
-		/** End of the Niagara editor playback range, measured from simulation time zero. */
+		/** Preview loop end measured from simulation time zero. Defaults to Niagara's playback end. */
 		float PlaybackDuration() const;
 		void SetBackdrop(EPreviewBackdrop Theme);
 		EPreviewBackdrop Backdrop() const;
