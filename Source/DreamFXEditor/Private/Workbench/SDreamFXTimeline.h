@@ -88,7 +88,7 @@ namespace UE::DreamFX::Editor::Workbench
 				Rect(Left, bMajor ? 17.f : 23.f, 1.f, bMajor ? 10.f : 4.f, Left <= X ? Skin().Mint : Axis, 1);
 				if (bMajor)
 				{
-					const FString Caption = FString::Printf(Major >= 1 ? TEXT("%.0fs") : Major >= .1f ? TEXT("%.1fs") : TEXT("%.2fs"), Time);
+					const FString Caption = FString::Printf(TEXT("%.*fs"), Major >= 1 ? 0 : Major >= .1f ? 1 : 2, Time);
 					const float LabelX = FMath::Clamp(Left - 6.f, 0.f, Width - 12.f);
 					FSlateDrawElement::MakeText(List, Layer+2, Geo.ToPaintGeometry(FVector2f(44,16), FSlateLayoutTransform(FVector2f(LabelX,0))),
 						Caption, Font, ESlateDrawEffect::None, Skin().Muted);

@@ -4,6 +4,7 @@
 #include "Brushes/SlateImageBrush.h"
 #include "Interfaces/IPluginManager.h"
 #include "Styling/CoreStyle.h"
+#include "Styling/AppStyle.h"
 #include "Styling/SlateTypes.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Input/SButton.h"
@@ -80,7 +81,7 @@ namespace UE::DreamFX::Editor::Workbench
 				.SetActiveFillBrush(FSlateRoundedBoxBrush(Sea, 4.f))
 				.SetHoveredFillBrush(FSlateRoundedBoxBrush(Ink(TEXT("26443F")), 4.f))
 				.SetInactiveFillBrush(FSlateRoundedBoxBrush(FLinearColor::Transparent, 4.f))
-				.SetArrowsImage(*FCoreStyle::Get().GetNoBrush()).SetTextPadding(FMargin(4, 2)).SetInsetPadding(0)
+				.SetArrowsImage(*FAppStyle::GetNoBrush()).SetTextPadding(FMargin(4, 2)).SetInsetPadding(0)
 				.SetForegroundColor(Text);
 			Number.ActiveBackgroundBrush = FSlateRoundedBoxBrush(Canvas, 4.f, Mint, 1.f);
 			Track.SetNormalBarImage(FSlateRoundedBoxBrush(Ink(TEXT("3A4655")), 1.f))

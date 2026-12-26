@@ -49,8 +49,8 @@ namespace UE::DreamFX::Editor::Workbench
 			};
 			const auto Translucent = [](FLinearColor C, float Alpha) { C.A = Alpha; return C; };
 			FSlateDrawElement::MakeGradient(List, Layer, Geo.ToPaintGeometry(),
-				{FSlateGradientStop({0, 0}, Outside), FSlateGradientStop({Center.X, 0}, Inside),
-				 FSlateGradientStop({Size.X, 0}, Outside)}, Orient_Vertical, ESlateDrawEffect::None, FVector4f(5.f));
+				{FSlateGradientStop(FVector2f(0, 0), Outside), FSlateGradientStop(FVector2f(Center.X, 0), Inside),
+				 FSlateGradientStop(FVector2f(Size.X, 0), Outside)}, Orient_Vertical, ESlateDrawEffect::None, FVector4f(5.f));
 			FRandomStream Stream(3781 + Index);
 			auto Spark = [&](FVector2f Point, FLinearColor Color, float Radius)
 			{
@@ -60,7 +60,7 @@ namespace UE::DreamFX::Editor::Workbench
 			};
 			for (int32 I = 0; I < 44; ++I)
 			{
-				Spark({ Stream.FRandRange(-89.f, 89.f), Stream.FRandRange(-37.f, 37.f) },
+				Spark(FVector2f(Stream.FRandRange(-89.f, 89.f), Stream.FRandRange(-37.f, 37.f)),
 					Translucent(Hot, Stream.FRandRange(.2f, .65f)), Stream.FRandRange(.22f, .76f));
 			}
 			if (Index == 0)
