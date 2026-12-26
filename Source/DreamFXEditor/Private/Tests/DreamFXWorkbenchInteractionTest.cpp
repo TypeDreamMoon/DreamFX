@@ -9,6 +9,7 @@
 #include "Misc/FileHelper.h"
 #include "NiagaraComponent.h"
 #include "NiagaraSystem.h"
+#include "NiagaraSystemInstanceController.h"
 #include "SourceFiles/DreamFXPaths.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
@@ -144,6 +145,7 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 					FDreamFXPaths::GetProjectSourceDirectory() / TEXT("Effects") / (SuggestedName + TEXT(".dfs"))));
 				Test.TestEqual(TEXT("draft size default"), Draft->GetExposedParameters().GetParameterValue<float>(Size), Index == 1 ? 8.f : 7.f);
 				if (!Capture(TEXT("Draft_") + Name)) { return Fail(TEXT("draft Slate capture failed")); }
+				CheckDraft(Stage.ToSharedRef(), DraftTime);
 				Stage->SetCamera(EPreviewCamera::Top);
 				Stage->SetBackdrop(EPreviewBackdrop::Black);
 				Test.TestTrue(TEXT("top camera on black"), Stage->Camera() == EPreviewCamera::Top && Stage->Backdrop() == EPreviewBackdrop::Black);
@@ -266,6 +268,42 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 		}
 
 		bool Shown(FName Tag) const { return Find(Window, Tag, true).IsValid(); }
+
+		void CheckDraft(const TSharedRef<SDreamFXPreview>& Stage, float Target)
+		{
+			// A successful seek request does not prove that the viewport has actually presented the effect.
+			const auto Controller = Stage->Component()->GetSystemInstanceController();
+			const float Age = Controller && Controller->IsValid() && Controller->IsSolo() ? Controller->GetAge() : -1.f;
+			Test.TestTrue(TEXT("Niagara reached the draft time"), FMath::Abs(Target - Age) <= 1.f/60.f + .0001f);
+			TArray<FColor> Pixels;
+			FIntVector Dims;
+			if (!FSlateApplication::Get().TakeScreenshot(Stage, Pixels, Dims) || Pixels.Num() < Dims.X * Dims.Y)
+			{
+				Test.AddError(TEXT("draft viewport readback failed"));
+				return;
+			}
+			FIntPoint Lo(Dims.X, Dims.Y), Hi(-1, -1);
+			int32 Lit = 0;
+			for (int32 Y = 0; Y < Dims.Y; ++Y)
+			{
+				for (int32 X = 0; X < Dims.X; ++X)
+				{
+					// Disregard neutral text and the dark studio field. All three templates have bright chromatic cores.
+					const FColor& P = Pixels[Y * Dims.X + X];
+					const uint8 Peak = FMath::Max3(P.R, P.G, P.B);
+					if (Peak <= 110 || Peak - FMath::Min3(P.R, P.G, P.B) <= 36) { continue; }
+					++Lit;
+					Lo.X = FMath::Min(Lo.X, X);
+					Lo.Y = FMath::Min(Lo.Y, Y);
+					Hi.X = FMath::Max(Hi.X, X);
+					Hi.Y = FMath::Max(Hi.Y, Y);
+				}
+			}
+			Test.AddInfo(FString::Printf(TEXT("Draft %d at %.3f s (target %.3f), extent %s, viewport %d x %d, %d lit pixels, box %d %d %d %d"),
+				Index, Age, Target, *Stage->Component()->Bounds.BoxExtent.ToString(), Dims.X, Dims.Y, Lit, Lo.X, Lo.Y, Hi.X, Hi.Y));
+			Test.TestTrue(TEXT("draft has a visible, well-sized silhouette"), Lit >= Dims.X * Dims.Y / 1000
+				&& Hi.X - Lo.X >= Dims.X / 5 && Hi.Y - Lo.Y >= Dims.Y / 6);
+		}
 
 		bool Capture(const FString& Name)
 		{
