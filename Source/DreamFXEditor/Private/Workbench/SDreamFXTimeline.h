@@ -46,10 +46,10 @@ namespace UE::DreamFX::Editor::Workbench
 		virtual FReply OnKeyDown(const FGeometry&, const FKeyEvent& Event) override
 		{
 			const auto View = Owner.Pin();
-			if (!View) { return FReply::Unhandled(); }
+			if (!View || Event.GetModifierKeys().AnyModifiersDown()) { return FReply::Unhandled(); }
 			const FKey Key = Event.GetKey();
 			if (Key == EKeys::Left || Key == EKeys::Right) { View->Seek(View->Position() + (Key == EKeys::Left ? -1.f : 1.f) / 60.f); }
-			else if (Key == EKeys::SpaceBar) { View->Play(!View->Playing()); }
+			else if (Key == EKeys::SpaceBar) { if (!Event.IsRepeat()) { View->Play(!View->Playing()); } }
 			else if (Key == EKeys::Home) { View->Seek(0); }
 			else if (Key == EKeys::End) { View->Seek(View->PlaybackDuration()); }
 			else { return FReply::Unhandled(); }

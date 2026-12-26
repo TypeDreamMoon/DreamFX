@@ -21,7 +21,7 @@ namespace UE::DreamFX::Editor::Workbench
 			SetClipping(EWidgetClipping::ClipToBounds);
 		}
 
-		virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D(150, 88); }
+		virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D(150, 76); }
 
 		virtual int32 OnPaint(const FPaintArgs&, const FGeometry& Geo, const FSlateRect&,
 			FSlateWindowElementList& List, int32 Layer, const FWidgetStyle& Style, bool) const override

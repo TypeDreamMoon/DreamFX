@@ -31,7 +31,7 @@ namespace UE::DreamFX::Editor
 		static TWeakPtr<SWindow> Live;
 		static TOptional<bool> ChineseOverride;
 		// Show three full cycles in the library. Existing assets keep their own editor playback range.
-		constexpr float TemplateRange = 3.f * 1.3f;
+		constexpr float TemplateRange = 3.9f; // 3 x 1.3 s, rounded once to single precision.
 
 		static FString SuggestedName(int32 Index)
 		{
@@ -54,6 +54,31 @@ namespace UE::DreamFX::Editor
 	FText SDreamFXWorkbench::Tr(const TCHAR* Chinese, const TCHAR* English) const
 	{
 		return FText::FromString(bChinese ? Chinese : English);
+	}
+
+	FText SDreamFXWorkbench::WindowTitle() const
+	{
+		return WB("DreamFX 特效工作台", "DreamFX Workbench");
+	}
+
+	FReply SDreamFXWorkbench::OnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
+	{
+		// Descendant fields, sliders and the timeline get first refusal. Leave editor shortcuts alone.
+		if (HasPreview() && !Event.GetModifierKeys().AnyModifiersDown())
+		{
+			const FKey Key = Event.GetKey();
+			if (Key == EKeys::SpaceBar)
+			{
+				if (!Event.IsRepeat()) { Preview->Play(!Preview->Playing()); }
+				return FReply::Handled();
+			}
+			if (Key == EKeys::Left || Key == EKeys::Right)
+			{
+				Preview->Seek(Preview->Position() + (Key == EKeys::Left ? -1.f : 1.f) / 60.f);
+				return FReply::Handled();
+			}
+		}
+		return SCompoundWidget::OnKeyDown(Geometry, Event);
 	}
 
 	FText SDreamFXWorkbench::TemplateTitle(int32 Index) const
@@ -139,6 +164,7 @@ namespace UE::DreamFX::Editor
 	{
 		bChinese = !bChinese;
 		Workbench::ChineseOverride = bChinese;
+		if (const auto Window = Workbench::Live.Pin()) { Window->SetTitle(WindowTitle()); }
 		const FText Prior = Status->GetText();
 		const bool bHadError = bMessageError;
 		Layout();
@@ -236,7 +262,7 @@ namespace UE::DreamFX::Editor
 		{
 			const auto& Entry = Catalog[I];
 			const FText Detail = I == 0 ? WB("冲击火花", "Impact") : I == 1 ? WB("径向扩散", "Radial") : WB("循环轨迹", "Loop");
-			Cards->AddSlot().Padding(0, 0, 0, 12)
+			Cards->AddSlot().Padding(0, 0, 0, 10)
 			[
 				SNew(SButton).Tag(FName(*Entry.Name)).ButtonStyle(&T.Plain).ContentPadding(0)
 				.HAlign(HAlign_Fill).VAlign(VAlign_Fill)
@@ -245,7 +271,8 @@ namespace UE::DreamFX::Editor
 					if ((!bDraft || I != Selected) && ConfirmSwitch()) { SelectTemplate(I); }
 					return FReply::Handled();
 				})
-				.ToolTipText(Entry.Description)
+				.ToolTipText(!bChinese ? Entry.Description : FText::FromString(I == 0 ? TEXT("调整火花数量、速度和重力") :
+					I == 1 ? TEXT("调整水波半径、扭转和寿命") : TEXT("调整发射速率、圈数和高度")))
 				[
 					SNew(SBorder).Padding(2)
 					.BorderImage_Lambda([this, I] { return Selected == I && bDraft ? &Skin().ActiveCard : &Skin().Card; })
@@ -403,7 +430,7 @@ namespace UE::DreamFX::Editor
 			return Existing.ToSharedRef();
 		}
 		const auto Body = SNew(SDreamFXWorkbench).InitialSystem(System);
-		TSharedRef<SWindow> Window = SNew(SWindow).Title(FText::FromString(TEXT("DreamFX Workbench")))
+		TSharedRef<SWindow> Window = SNew(SWindow).Title(Body->WindowTitle())
 			.ClientSize(FVector2D(1380, 780)).MinWidth(1080).MinHeight(530)[Body];
 		Window->SetRequestDestroyWindowOverride(FRequestDestroyWindowOverride::CreateLambda(
 			[Weak = TWeakPtr<SDreamFXWorkbench>(Body)](const TSharedRef<SWindow>& W)

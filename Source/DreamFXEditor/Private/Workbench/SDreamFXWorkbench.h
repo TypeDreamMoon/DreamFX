@@ -24,6 +24,8 @@ namespace UE::DreamFX::Editor
 
 		void Construct(const FArguments& Args);
 		bool ConfirmSwitch() const;
+		FText WindowTitle() const;
+		virtual FReply OnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
 		void Load(UNiagaraSystem* System, float PreviewSeconds = 0.f);
 
 	private:

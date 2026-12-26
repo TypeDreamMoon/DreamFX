@@ -64,7 +64,8 @@ namespace UE::DreamFX::Editor::Workbench
 			Search = Edit;
 			Search.SetPadding(FMargin(32, 6, 30, 6));
 			Number = App.GetWidgetStyle<FSpinBoxStyle>("SpinBox");
-			Number.SetArrowsImage(*FAppStyle::GetNoBrush()).SetTextPadding(FMargin(4, 2)).SetInsetPadding(0);
+			Number.SetArrowsImage(*FAppStyle::GetNoBrush()).SetTextPadding(FMargin(4, 2)).SetInsetPadding(0)
+				.SetInactiveFillBrush(*FAppStyle::GetNoBrush());
 			Track = App.GetWidgetStyle<FSliderStyle>("Slider");
 		}
 
