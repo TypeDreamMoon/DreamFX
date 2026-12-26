@@ -1221,7 +1221,7 @@
       "code": "DFX5097",
       "severity": "error",
       "stage": "Generation and asset writing",
-      "title": "Only System documents can be generated right now; this file declares a %s.",
+      "title": "A template preview requires a standalone system and a synchronous, unsaved build.",
       "meaning": "Only `.dfs` and `.dfm` produce assets. A `.dfe` is merged into its host by copy (R3) and has nothing of its own to generate.",
       "fix": "Reference the `.dfe` from a `.dfs` with `from`.",
       "doc": "https://fx.toolchain.64hz.cn/en/docs/diagnostics/dfx5xxx/#dfx5097"
@@ -1482,7 +1482,7 @@
       "code": "DFX7106",
       "severity": "info",
       "stage": "Provenance, drift and lint",
-      "title": "pull: %s.%s is stored on the asset and not declared in this text -- skipped. pull adds no structure.",
+      "title": "ScaleColor.ScaleRGBA is stored on the asset but not declared in this source.",
       "meaning": "The asset's store holds a value for an input the text does not write. pull rewrites the literals a call already has and nothing else: adding the argument would change the structure the text describes, which is a different edit with a different owner -- the build safety gate (DFX8017) is what decides whether a rebuild would drop such a value.\n\nThe list is long by nature. The engine materialises a constant for every input of every module, so most of these lines are the module's own defaults sitting in the store; on this project's content one system reports 94 of them and 8 are values someone actually tuned.",
       "fix": "Nothing, when the value is the module's default -- a rebuild reproduces it and loses nothing, which is why these lines are information and not a failure. When it is a tuned value (the ones DFX8017 refuses a save over), write the input into the text and run pull again, or export with `decompile -NoDefaults`, which prints every input a module has. Either way the next pull has a literal to correct.",
       "doc": "https://fx.toolchain.64hz.cn/en/docs/diagnostics/dfx7xxx/#dfx7106"

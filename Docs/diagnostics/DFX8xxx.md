@@ -200,7 +200,7 @@ Because DFX8010 already ruled out every *known* gap, a mismatch here is a real d
 This file sits in the decompiled output directory but Name=\"%s\" builds '%s', outside the '%s/' namespace. That would overwrite the asset it was exported from. Re-export it, or move the file out of the decompiled tree to keep this name.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4849`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4850`
 <!-- generated:end DFX8013 -->
 
 **Cause.** The file lives under the *Decompiled Output Directory* (`Decompiled/` inside the source directory, `DreamSource/FX/Decompiled`, by default), but its
@@ -311,7 +311,7 @@ emitter '%s' uses unsupported Lightweight/Stateless mode. Keep this emitter in N
 '%s' was not saved. Rebuilding would drop %d undeclared fact(s). LossId=%s. %sReview the list above and %s. -Force alone never permits loss.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:437`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:446`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:514`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:538`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:602`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:611`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5053`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5205`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5223`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5279`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5381`
+**Raised by** `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:437`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:446`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:514`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:538`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:602`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:611`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5054`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5208`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5226`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5293`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5395`
 <!-- generated:end DFX8018 -->
 
 **Cause.** A rebuild would lose facts on the original asset. The console truncates long values.
