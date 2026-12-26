@@ -12,6 +12,7 @@ namespace UE::DreamFX::Editor
 	class FWorkbenchViewportClient;
 	enum class EPreviewCamera : uint8 { Perspective, Front, Top };
 	enum class EPreviewBackdrop : uint8 { Studio, Black, Slate };
+	enum class EPreviewSource : uint8 { ProjectAsset, PrivateTemplate };
 
 	/** One transient scene per workbench. Camera input and rendering belong to the editor viewport. */
 	class SDreamFXPreview final : public SEditorViewport
@@ -21,7 +22,8 @@ namespace UE::DreamFX::Editor
 		SLATE_END_ARGS()
 
 		void Construct(const FArguments& Args);
-		void Load(UNiagaraSystem* Asset);
+		/** PrivateTemplate is reserved for a freshly compiled FWorkbenchTemplates::Preview result. */
+		void Load(UNiagaraSystem* Asset, EPreviewSource Source = EPreviewSource::ProjectAsset);
 		void Update(const FTuningParameter& Row);
 		void Play(bool bPlay);
 		bool Playing() const;

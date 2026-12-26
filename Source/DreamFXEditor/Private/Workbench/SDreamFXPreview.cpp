@@ -12,6 +12,7 @@
 #include "PrimitiveDrawInterface.h"
 #include "SceneView.h"
 #include "UnrealClient.h"
+#include "UObject/Package.h"
 #include "Workbench/DreamFXTuning.h"
 
 namespace UE::DreamFX::Editor
@@ -281,7 +282,7 @@ namespace UE::DreamFX::Editor
 		return Preview.ToSharedRef();
 	}
 
-	void SDreamFXPreview::Load(UNiagaraSystem* Asset)
+	void SDreamFXPreview::Load(UNiagaraSystem* Asset, EPreviewSource Source)
 	{
 		Component()->DeactivateImmediate();
 		Component()->SetAsset(nullptr);
@@ -304,16 +305,24 @@ namespace UE::DreamFX::Editor
 			}
 		}
 
-		// Keep live instances off the generated asset. A watcher rebuild can replace its renderers.
-		UNiagaraSystem* Copy = DuplicateObject<UNiagaraSystem>(Asset, GetTransientPackage());
-		Copy->ClearFlags(RF_Public | RF_Standalone);
-		Copy->SetFlags(RF_Transient);
-		// Duplication omits script runtime tables. Waiting alone returns immediately on
-		// a newly duplicated system, before solo execution can bind data interfaces.
-		Copy->RequestCompile(true);
-		Copy->WaitForCompilationComplete();
-		if (!Copy->IsValid()) { return; }
-		Component()->SetAsset(Copy);
+		// Only the template factory hands over a private, already compiled system. Transient
+		// assets from other callers still need a snapshot, as do freshly saved project assets.
+		const bool bReuse = Source == EPreviewSource::PrivateTemplate && Asset->GetOuter() == GetTransientPackage()
+			&& Asset->HasAnyFlags(RF_Transient) && !Asset->HasAnyFlags(RF_Public | RF_Standalone)
+			&& Asset->IsReadyToRun();
+		UNiagaraSystem* Snapshot = Asset;
+		if (!bReuse)
+		{
+			// A watcher rebuild can replace renderers. Duplication omits script runtime tables,
+			// so a new copy needs an explicit compile before solo execution binds interfaces.
+			Snapshot = DuplicateObject<UNiagaraSystem>(Asset, GetTransientPackage());
+			Snapshot->ClearFlags(RF_Public | RF_Standalone);
+			Snapshot->SetFlags(RF_Transient);
+			Snapshot->RequestCompile(true);
+			Snapshot->WaitForCompilationComplete();
+		}
+		if (!Snapshot->IsValid()) { return; }
+		Component()->SetAsset(Snapshot);
 		Replay();
 	}
 
