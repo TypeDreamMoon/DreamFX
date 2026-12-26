@@ -124,7 +124,7 @@ namespace UE::DreamFX::Editor
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 12, 0)
 					[
 						SNew(SBorder).BorderImage(&Theme.Tint).BorderBackgroundColor(Theme.Selected).Padding(10)
-						[ Icon(bHistory ? "Icons.Lock" : "Icons.Edit", Theme.Mint, 20) ]
+						[ Icon(bHistory ? "Icons.Lock" : "Icons.Edit", Theme.Accent, 20) ]
 					]
 					+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(0, 0, 14, 0)
 					[
@@ -141,7 +141,7 @@ namespace UE::DreamFX::Editor
 							]
 							+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(12, 0, 0, 0)
 							[
-								SNew(STextBlock).Font(Theme.Strong).ColorAndOpacity(Theme.Mint)
+								SNew(STextBlock).Font(Theme.Strong).ColorAndOpacity(Theme.Accent)
 								.Text(FText::FromString(FPaths::GetCleanFilename(Source.Package)))
 								.ToolTipText(FText::FromString(Source.Package)).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
 							]
@@ -200,7 +200,7 @@ namespace UE::DreamFX::Editor
 						.Text(bHistory
 							? ReviewText(LOCTEXT("Before", "Before build"), TEXT("构建前"))
 							: ReviewText(LOCTEXT("Source", "Source (.dfs)"), TEXT("源文件（.dfs）"))),
-					SNew(STextBlock).Font(Theme.Label).ColorAndOpacity(bHistory ? Theme.Amber : Theme.Mint).AutoWrapText(true)
+					SNew(STextBlock).Font(Theme.Label).ColorAndOpacity(bHistory ? Theme.Warning : Theme.Accent).AutoWrapText(true)
 						.Text(bHistory
 							? ReviewText(LOCTEXT("Proposed", "Proposed by build"), TEXT("构建拟写入的值"))
 							: ReviewText(LOCTEXT("Asset", "Asset (new value)"), TEXT("资产新值"))));
@@ -293,7 +293,7 @@ namespace UE::DreamFX::Editor
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top).Padding(0, 0, 9, 0)
 						[
 							SNew(SImage).Image_Lambda([this] { return FAppStyle::GetBrush(bWarning ? "Icons.Warning" : "Icons.Info"); })
-							.ColorAndOpacity_Lambda([this] { return bWarning ? Theme.Amber : Theme.Mint; })
+							.ColorAndOpacity_Lambda([this] { return bWarning ? Theme.Warning : Theme.Accent; })
 						]
 						+ SHorizontalBox::Slot().FillWidth(1)
 						[
@@ -303,7 +303,7 @@ namespace UE::DreamFX::Editor
 								+ SScrollBox::Slot()
 								[
 									SAssignNew(Status, STextBlock).Tag(TEXT("DreamFX.Pull.Notice")).Font(Theme.Body)
-									.ColorAndOpacity_Lambda([this] { return bWarning ? Theme.Amber : Theme.Text; })
+									.ColorAndOpacity_Lambda([this] { return bWarning ? Theme.Warning : Theme.Text; })
 									.AutoWrapText(true).WrappingPolicy(ETextWrappingPolicy::AllowPerCharacterWrapping)
 								]
 							]
@@ -365,7 +365,7 @@ namespace UE::DreamFX::Editor
 				if (!bRead)
 				{
 					Path->SetText(FText::FromString(Source.Package));
-					Summary->SetColorAndOpacity(Theme.Amber);
+					Summary->SetColorAndOpacity(Theme.Warning);
 					Summary->SetText(bHistory ? ReviewText(LOCTEXT("ReportUnavailable", "Could not read the latest report"), TEXT("无法读取最新报告"))
 						: ReviewText(LOCTEXT("SourceUnavailable", "Could not compare the system and source"), TEXT("无法比较系统与源文件")));
 					SetNotice(FText::FromString(Error), true);
@@ -420,7 +420,7 @@ namespace UE::DreamFX::Editor
 			void ShowHistory(const FBuildLossReview& Report)
 			{
 				Path->SetText(FText::FromString(FPaths::ConvertRelativePathToFull(Report.ReportPath)));
-				Summary->SetColorAndOpacity(Report.bSaveRecorded ? Theme.Mint : Theme.Amber);
+				Summary->SetColorAndOpacity(Report.bSaveRecorded ? Theme.Accent : Theme.Warning);
 				Summary->SetText(Outcome(Report));
 				SetNotice(FText::Format(ReviewText(LOCTEXT("Historical", "Latest report from {0} UTC. The current asset may have changed since then."),
 					TEXT("最新报告生成于 {0} UTC。此后资产可能已有变化。")),
@@ -458,7 +458,7 @@ namespace UE::DreamFX::Editor
 				VisibleChecks = 0;
 				for (const FItem& Item : Visible) { VisibleChecks += Selected.Contains(Item->Index); }
 				const int32 Hidden = Selected.Num() - VisibleChecks;
-				Count->SetColorAndOpacity(Hidden > 0 ? Theme.Amber : Selected.IsEmpty() ? Theme.Muted : Theme.Mint);
+				Count->SetColorAndOpacity(Hidden > 0 ? Theme.Warning : Selected.IsEmpty() ? Theme.Muted : Theme.Accent);
 				if (bHistory)
 				{
 					Count->SetText(FText::Format(ReviewText(LOCTEXT("HistoryCount", "{0} of {1} changes shown   ·   Read only"),
@@ -498,7 +498,7 @@ namespace UE::DreamFX::Editor
 				UpdateCount();
 			}
 
-			TSharedRef<SWidget> Cell(const FString& Value, const FSlateFontInfo& Font, FLinearColor Color) const
+			TSharedRef<SWidget> Cell(const FString& Value, const FSlateFontInfo& Font, FSlateColor Color) const
 			{
 				const FText Text = FText::FromString(Value);
 				return SNew(STextBlock).Text(Text).ToolTipText(Text).Font(Font).ColorAndOpacity(Color)
@@ -514,14 +514,14 @@ namespace UE::DreamFX::Editor
 						SNew(SHorizontalBox)
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top)
 						[
-							SNew(STextBlock).Text(FText::FromString(Item->Kind)).Font(Theme.Label).ColorAndOpacity(Theme.Amber)
+							SNew(STextBlock).Text(FText::FromString(Item->Kind)).Font(Theme.Label).ColorAndOpacity(Theme.Warning)
 							.Visibility(bHistory ? EVisibility::Visible : EVisibility::Collapsed)
 						]
 						+ SHorizontalBox::Slot().FillWidth(1).Padding(bHistory ? 8 : 0, 0, 0, 0)
 						[ Cell(Item->Context, Theme.Caption, Theme.Muted) ]
 					];
 				TSharedRef<SWidget> Content = Columns(Field, Cell(Item->Old, Theme.Body, Theme.Text),
-					Cell(Item->New, Theme.Strong, bHistory ? Theme.Amber : Theme.Mint));
+					Cell(Item->New, Theme.Strong, bHistory ? Theme.Warning : Theme.Accent));
 				if (!bHistory)
 				{
 					Content = SNew(SCheckBox).Tag(TEXT("DreamFX.Pull.Row")).Style(&Theme.Check)
@@ -547,7 +547,7 @@ namespace UE::DreamFX::Editor
 						SNew(SBorder).BorderImage(&Theme.Flat).Padding(FMargin(14, 10))
 						.BorderBackgroundColor_Lambda([this, Item]() -> FSlateColor
 						{
-							return Selected.Contains(Item->Index) ? Theme.Selected : FLinearColor::Transparent;
+							return Selected.Contains(Item->Index) ? Theme.Selected : FSlateColor(FLinearColor::Transparent);
 						})
 						[ Content ]
 					]
