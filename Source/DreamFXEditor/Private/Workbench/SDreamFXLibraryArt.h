@@ -28,6 +28,8 @@ namespace UE::DreamFX::Editor::Workbench
 		{
 			const FVector2f Size = Geo.GetLocalSize();
 			if (Size.X <= 0 || Size.Y <= 0) { return Layer; }
+			// Only the illustrations use a fixed palette. The surrounding Slate chrome follows the editor.
+			const auto Ink = [](const TCHAR* Hex) { return FLinearColor::FromSRGBColor(FColor::FromHex(Hex)); };
 			const FLinearColor Hot = Index == 0 ? Ink(TEXT("FF913A")) :
 				Index == 1 ? Ink(TEXT("35E6FF")) : Ink(TEXT("CCA1FF"));
 			const FLinearColor Cool = Index == 0 ? Ink(TEXT("FF4835")) :

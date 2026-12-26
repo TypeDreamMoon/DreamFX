@@ -6,6 +6,7 @@
 #include "Styling/CoreStyle.h"
 #include "Styling/AppStyle.h"
 #include "Styling/SlateTypes.h"
+#include "Styling/StyleColors.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBox.h"
@@ -14,31 +15,27 @@
 
 namespace UE::DreamFX::Editor::Workbench
 {
-	inline FLinearColor Ink(const TCHAR* Hex) { return FLinearColor::FromSRGBColor(FColor::FromHex(Hex)); }
-
-	/** Local styling keeps the workbench independent of the current project's editor theme. */
+	/** Keep table colors linked. Resolving them once at construction would freeze the editor theme. */
 	struct FTheme
 	{
-		const FLinearColor Canvas = Ink(TEXT("101319"));
-		const FLinearColor Surface = Ink(TEXT("181C23"));
-		const FLinearColor Raised = Ink(TEXT("212630"));
-		const FLinearColor Edge = Ink(TEXT("303642"));
-		const FLinearColor Text = Ink(TEXT("E8EEF5"));
-		const FLinearColor Soft = Ink(TEXT("BBC6D6"));
-		const FLinearColor Muted = Ink(TEXT("95A2B3"));
-		const FLinearColor Mint = Ink(TEXT("53E2C2"));
-		const FLinearColor Sea = Ink(TEXT("193731"));
-		const FLinearColor Gold = Ink(TEXT("FFBE68"));
-		const FLinearColor Hover = Ink(TEXT("2E3644"));
-		const FLinearColor Low = Ink(TEXT("0F1219"));
-		const FLinearColor Film = Ink(TEXT("090C13"));
+		const FSlateColor Canvas = FStyleColors::Background;
+		const FSlateColor Surface = FStyleColors::Panel;
+		const FSlateColor Raised = FStyleColors::Header;
+		const FSlateColor Edge = FStyleColors::InputOutline;
+		const FSlateColor Text = FStyleColors::ForegroundHeader;
+		const FSlateColor Soft = FStyleColors::Foreground;
+		const FSlateColor Muted = FStyleColors::Foreground;
+		const FSlateColor Accent = FStyleColors::AccentBlue;
+		const FSlateColor Selection = FStyleColors::SelectParent;
+		const FSlateColor Warning = FStyleColors::Warning;
+		const FSlateColor Low = FStyleColors::Input;
 		const FSlateRoundedBoxBrush Flat{FLinearColor::White, 0.f};
-		const FSlateRoundedBoxBrush Round{FLinearColor::White, 5.f};
-		const FSlateRoundedBoxBrush SoftRound{FLinearColor::White, 8.f};
+		const FSlateRoundedBoxBrush Round{FLinearColor::White, 4.f};
+		const FSlateRoundedBoxBrush SoftRound{FLinearColor::White, 4.f};
 		const FSlateRoundedBoxBrush Badge{FLinearColor::White, 13.f};
-		const FSlateRoundedBoxBrush Card{Low, 7.f, Edge, 1.f};
-		const FSlateRoundedBoxBrush ActiveCard{Sea, 7.f, Mint, 1.f};
-		FButtonStyle Plain, Subtle, Action, Play, EdgeButton;
+		const FSlateRoundedBoxBrush Card{Low, 4.f, Edge, 1.f};
+		const FSlateRoundedBoxBrush ActiveCard{Selection, 4.f, FStyleColors::Select, 1.f};
+		FButtonStyle Plain, Subtle, Action, Play;
 		FEditableTextBoxStyle Edit, Search;
 		FSpinBoxStyle Number;
 		FSliderStyle Track;
@@ -49,46 +46,26 @@ namespace UE::DreamFX::Editor::Workbench
 		{
 			const auto Plugin = IPluginManager::Get().FindPlugin(TEXT("DreamFX"));
 			if (Plugin) { Root = Plugin->GetBaseDir() / TEXT("Resources/Workbench/Icons"); }
-			auto Configure = [&](FButtonStyle& Style, FLinearColor Normal, FLinearColor Hot, FLinearColor Pressed,
-				FLinearColor Foreground, float Radius)
+			const ISlateStyle& App = FAppStyle::Get();
+			Plain = App.GetWidgetStyle<FButtonStyle>("SimpleButton");
+			Subtle = App.GetWidgetStyle<FButtonStyle>("Button");
+			Action = App.GetWidgetStyle<FButtonStyle>("PrimaryButton");
+			for (FButtonStyle* Style : { &Plain, &Subtle, &Action })
 			{
-				Style.SetNormal(FSlateRoundedBoxBrush(Normal, Radius))
-					.SetHovered(FSlateRoundedBoxBrush(Hot, Radius))
-					.SetPressed(FSlateRoundedBoxBrush(Pressed, Radius))
-					.SetDisabled(FSlateRoundedBoxBrush(Normal == Mint ? Raised : Normal, Radius))
-					.SetNormalForeground(Foreground).SetHoveredForeground(Foreground == Canvas ? Canvas : Text)
-					.SetPressedForeground(Foreground).SetDisabledForeground(Muted)
-					.SetNormalPadding(0).SetPressedPadding(0);
-			};
-			Configure(Plain, FLinearColor::Transparent, Hover, Edge, Soft, 5.f);
-			Configure(Subtle, Raised, Hover, Edge, Text, 5.f);
-			Configure(Action, Mint, Ink(TEXT("89F6D9")), Ink(TEXT("30CAB0")), Canvas, 6.f);
-			Configure(Play, Mint, Ink(TEXT("89F6D9")), Ink(TEXT("30CAB0")), Canvas, 20.f);
-			EdgeButton = Plain;
-			EdgeButton.SetNormal(FSlateRoundedBoxBrush(Canvas, 6.f, Edge, 1.f));
-			Edit = FCoreStyle::Get().GetWidgetStyle<FEditableTextBoxStyle>("NormalEditableTextBox");
-			Edit.SetBackgroundImageNormal(FSlateRoundedBoxBrush(Low, 5.f, Edge, 1.f))
-				.SetBackgroundImageHovered(FSlateRoundedBoxBrush(Canvas, 5.f, Muted, 1.f))
-				.SetBackgroundImageFocused(FSlateRoundedBoxBrush(Canvas, 5.f, Mint, 1.f))
-				.SetBackgroundImageReadOnly(FSlateRoundedBoxBrush(Canvas, 5.f))
-				.SetPadding(FMargin(10, 6)).SetFont(Font(10)).SetForegroundColor(Text)
-				.SetFocusedForegroundColor(Text).SetBackgroundColor(FLinearColor::White);
+				Style->SetNormalPadding(0).SetPressedPadding(0);
+			}
+			Play = Action;
+			Play.SetNormal(FSlateRoundedBoxBrush(FStyleColors::Primary, 20.f))
+				.SetHovered(FSlateRoundedBoxBrush(FStyleColors::PrimaryHover, 20.f))
+				.SetPressed(FSlateRoundedBoxBrush(FStyleColors::PrimaryPress, 20.f))
+				.SetDisabled(FSlateRoundedBoxBrush(FStyleColors::Dropdown, 20.f));
+			Edit = App.GetWidgetStyle<FEditableTextBoxStyle>("NormalEditableTextBox");
+			Edit.SetPadding(FMargin(10, 6)).SetFont(Font(10));
 			Search = Edit;
 			Search.SetPadding(FMargin(32, 6, 30, 6));
-			Number = FCoreStyle::Get().GetWidgetStyle<FSpinBoxStyle>("SpinBox");
-			Number.SetBackgroundBrush(FSlateRoundedBoxBrush(Low, 4.f))
-				.SetHoveredBackgroundBrush(FSlateRoundedBoxBrush(Hover, 4.f))
-				.SetActiveFillBrush(FSlateRoundedBoxBrush(Sea, 4.f))
-				.SetHoveredFillBrush(FSlateRoundedBoxBrush(Ink(TEXT("26443F")), 4.f))
-				.SetInactiveFillBrush(FSlateRoundedBoxBrush(FLinearColor::Transparent, 4.f))
-				.SetArrowsImage(*FAppStyle::GetNoBrush()).SetTextPadding(FMargin(4, 2)).SetInsetPadding(0)
-				.SetForegroundColor(Text);
-			Number.ActiveBackgroundBrush = FSlateRoundedBoxBrush(Canvas, 4.f, Mint, 1.f);
-			Track.SetNormalBarImage(FSlateRoundedBoxBrush(Ink(TEXT("3A4655")), 1.f))
-				.SetHoveredBarImage(FSlateRoundedBoxBrush(Ink(TEXT("5A6B82")), 1.f))
-				.SetNormalThumbImage(FSlateRoundedBoxBrush(Mint, 5.f, FVector2f(9.f, 9.f)))
-				.SetHoveredThumbImage(FSlateRoundedBoxBrush(Text, 6.f, FVector2f(11.f, 11.f)))
-				.SetBarThickness(2.f);
+			Number = App.GetWidgetStyle<FSpinBoxStyle>("SpinBox");
+			Number.SetArrowsImage(*FAppStyle::GetNoBrush()).SetTextPadding(FMargin(4, 2)).SetInsetPadding(0);
+			Track = App.GetWidgetStyle<FSliderStyle>("Slider");
 		}
 
 		const FSlateBrush* Icon(FName Key)

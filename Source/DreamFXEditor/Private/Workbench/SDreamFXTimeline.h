@@ -77,26 +77,27 @@ namespace UE::DreamFX::Editor::Workbench
 			const float Unit = Need / Decade;
 			const float Major = Decade * (Unit <= 1 ? 1 : Unit <= 2 ? 2 : Unit <= 5 ? 5 : 10);
 			const FSlateFontInfo Font = FTheme::Font(8);
-			const FLinearColor Axis = Ink(TEXT("455060"));
+			const FLinearColor Axis = FStyleColors::Hover.GetSpecifiedColor();
+			const FLinearColor Progress = FStyleColors::PrimaryHover.GetSpecifiedColor();
 			Rect(Margin, 30, Width, 3, Axis, 0);
-			Rect(Margin, 30, X-Margin, 3, Skin().Mint, 1);
+			Rect(Margin, 30, X-Margin, 3, Progress, 1);
 			for (int32 I = 0; I <= FMath::FloorToInt(End * 5.f / Major + .0001f); ++I)
 			{
 				const float Time = I * Major * .2f;
 				const float Left = Margin + Width * Time / End;
 				const bool bMajor = I % 5 == 0;
-				Rect(Left, bMajor ? 17.f : 23.f, 1.f, bMajor ? 10.f : 4.f, Left <= X ? Skin().Mint : Axis, 1);
+				Rect(Left, bMajor ? 17.f : 23.f, 1.f, bMajor ? 10.f : 4.f, Left <= X ? Progress : Axis, 1);
 				if (bMajor)
 				{
 					const FString Caption = FString::Printf(TEXT("%.*fs"), Major >= 1 ? 0 : Major >= .1f ? 1 : 2, Time);
 					const float LabelX = FMath::Clamp(Left - 6.f, 0.f, Width - 12.f);
 					FSlateDrawElement::MakeText(List, Layer+2, Geo.ToPaintGeometry(FVector2f(44,16), FSlateLayoutTransform(FVector2f(LabelX,0))),
-						Caption, Font, ESlateDrawEffect::None, Skin().Muted);
+						Caption, Font, ESlateDrawEffect::None, Skin().Muted.GetSpecifiedColor());
 				}
 			}
-			Rect(X-1, 16.f, 2.f, 18.f, Skin().Mint, 3);
+			Rect(X-1, 16.f, 2.f, 18.f, Progress, 3);
 			FSlateDrawElement::MakeBox(List, Layer+4, Geo.ToPaintGeometry(FVector2f(10,10), FSlateLayoutTransform(FVector2f(X-5,26))),
-				&Skin().Badge, ESlateDrawEffect::None, Skin().Mint);
+				&Skin().Badge, ESlateDrawEffect::None, Progress);
 			return Layer+4;
 		}
 	private:

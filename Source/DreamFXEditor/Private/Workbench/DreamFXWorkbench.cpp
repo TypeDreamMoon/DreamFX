@@ -123,7 +123,7 @@ namespace UE::DreamFX::Editor
 					[
 						SNew(SImage).DesiredSizeOverride(FVector2D(14, 14))
 						.Image_Lambda([this]{ return Skin().Icon(bMessageError ? "Error" : "Dot"); })
-						.ColorAndOpacity_Lambda([this]{ return bMessageError ? Skin().Gold : Skin().Mint; })
+						.ColorAndOpacity_Lambda([this]{ return bMessageError ? Skin().Warning : Skin().Accent; })
 					]
 					+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(6, 0, 18, 0)
 					[ SAssignNew(Status, STextBlock).Font(FTheme::Font(9)).OverflowPolicy(ETextOverflowPolicy::Ellipsis) ]
@@ -169,11 +169,11 @@ namespace UE::DreamFX::Editor
 		return SNew(SBox).HeightOverride(64).Padding(FMargin(18, 0))
 		[
 			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Glyph("Mark", 30)]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Glyph("Mark", 30, FStyleColors::PrimaryHover)]
 			+ SHorizontalBox::Slot().AutoWidth().Padding(8, 0, 0, 1).VAlign(VAlign_Center)
 			[ Label(FText::FromString(TEXT("Dream")), T.Text, 15, true) ]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0,0,14,1)
-			[ Label(FText::FromString(TEXT("FX")), T.Mint, 15, true) ]
+			[ Label(FText::FromString(TEXT("FX")), T.Accent, 15, true) ]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			[ Label(WB("特效工作台", "Workbench"), T.Muted, 10) ]
 			+ SHorizontalBox::Slot().AutoWidth().Padding(12,0,12,0).VAlign(VAlign_Center)[ Toggle ]
@@ -236,7 +236,6 @@ namespace UE::DreamFX::Editor
 		{
 			const auto& Entry = Catalog[I];
 			const FText Detail = I == 0 ? WB("冲击火花", "Impact") : I == 1 ? WB("径向扩散", "Radial") : WB("循环轨迹", "Loop");
-			const FLinearColor Tint = I == 0 ? Ink(TEXT("FFB16B")) : I == 1 ? Ink(TEXT("72E7FF")) : Ink(TEXT("CCAAFF"));
 			Cards->AddSlot().Padding(0, 0, 0, 12)
 			[
 				SNew(SButton).Tag(FName(*Entry.Name)).ButtonStyle(&T.Plain).ContentPadding(0)
@@ -258,9 +257,9 @@ namespace UE::DreamFX::Editor
 							+ SOverlay::Slot()[ SNew(SLibraryArt).Index(I) ]
 							+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(8)
 							[
-								SNew(SBorder).Padding(3).BorderImage(&T.Badge).BorderBackgroundColor(T.Mint)
+								SNew(SBorder).Padding(3).BorderImage(&T.Badge).BorderBackgroundColor(FStyleColors::Select)
 								.Visibility_Lambda([this, I] { return bDraft && I == Selected ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
-								[ Glyph("Check", 12, T.Canvas) ]
+								[ Glyph("Check", 12, FStyleColors::ForegroundHover) ]
 							]
 						]
 						+ SVerticalBox::Slot().AutoHeight().Padding(10, 9, 10, 10)
@@ -269,7 +268,7 @@ namespace UE::DreamFX::Editor
 							+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
 							[ Label(TemplateTitle(I), T.Text, 11, true) ]
 							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-							[ Label(Detail, Tint, 9) ]
+							[ Label(Detail, T.Muted, 9) ]
 						]
 					]
 				]
@@ -285,7 +284,7 @@ namespace UE::DreamFX::Editor
 			+ SVerticalBox::Slot().AutoHeight().Padding(1, 3, 1, 15)
 			[
 				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Glyph("Library", 17, T.Mint)]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Glyph("Library", 17, T.Accent)]
 				+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(8,0)
 				[Label(WB("特效模板","Templates"), T.Text, 12, true)]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
@@ -376,7 +375,7 @@ namespace UE::DreamFX::Editor
 	void SDreamFXWorkbench::Message(const FString& Text, bool bError)
 	{
 		bMessageError = bError;
-		Status->SetColorAndOpacity(bError ? Workbench::Skin().Gold : Workbench::Skin().Muted);
+		Status->SetColorAndOpacity(bError ? Workbench::Skin().Warning : Workbench::Skin().Muted);
 		Status->SetText(FText::FromString(Text));
 		Status->SetToolTipText(FText::FromString(Text));
 	}

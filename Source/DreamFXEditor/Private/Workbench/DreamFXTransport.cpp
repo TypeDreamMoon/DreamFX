@@ -79,9 +79,9 @@ namespace UE::DreamFX::Editor
 					SNew(SBox).WidthOverride(30).HeightOverride(30)
 					[
 						SNew(SBorder).BorderImage(&Skin().Round).Padding(6)
-						.BorderBackgroundColor_Lambda([Active]{ return Active && Active() ? Skin().Sea : FLinearColor::Transparent; })
+						.BorderBackgroundColor_Lambda([Active]{ return Active && Active() ? Skin().Selection : FSlateColor(FLinearColor::Transparent); })
 						[ SNew(SImage).Image(Skin().Icon(Icon)).ColorAndOpacity_Lambda(
-							[Active]{ return Active && Active() ? Skin().Mint : Skin().Soft; }) ]
+							[Active]{ return Active && Active() ? Skin().Accent : Skin().Soft; }) ]
 					]
 				];
 		}
@@ -132,14 +132,14 @@ namespace UE::DreamFX::Editor
 				+ SOverlay::Slot()[Preview.ToSharedRef()]
 				+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(15)
 				[
-					SNew(SBorder).BorderImage(&T.Round).BorderBackgroundColor(FLinearColor(.009f,.012f,.018f,.84f))
+					SNew(SBorder).BorderImage(&T.Round).BorderBackgroundColor(FStyleColors::Panel)
 					.Visibility_Lambda([this] { return Preview->BoundsVisible() && Preview->ParticleCount() >= 0 ?
 						EVisibility::HitTestInvisible : EVisibility::Collapsed; }).Padding(FMargin(11, 8))
 					[
 						SNew(SVerticalBox)
 						+ SVerticalBox::Slot().AutoHeight()
 						[
-							SNew(STextBlock).Font(FTheme::Font(10, true)).ColorAndOpacity(T.Mint).Text_Lambda([this]
+							SNew(STextBlock).Font(FTheme::Font(10, true)).ColorAndOpacity(T.Accent).Text_Lambda([this]
 							{
 								const FText Count = FText::AsNumber(Preview->ParticleCount());
 								return FText::Format(Preview->HasGpuParticles() ? WB("约 {0} 个粒子","~{0} particles") :
@@ -206,7 +206,7 @@ namespace UE::DreamFX::Editor
 					.OnClicked_Lambda([this]{ Preview->Play(!Preview->Playing()); return FReply::Handled(); })
 					[
 						SNew(SBox).WidthOverride(38).HeightOverride(38).Padding(9)
-						[ SNew(SImage).Image_Lambda([this]{ return Skin().Icon(Preview->Playing() ? "Pause" : "Play"); }).ColorAndOpacity(T.Canvas) ]
+						[ SNew(SImage).Image_Lambda([this]{ return Skin().Icon(Preview->Playing() ? "Pause" : "Play"); }).ColorAndOpacity(FSlateColor::UseForeground()) ]
 					]
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10,0,38,0)

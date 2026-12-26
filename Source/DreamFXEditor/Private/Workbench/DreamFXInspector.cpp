@@ -39,7 +39,7 @@ namespace UE::DreamFX::Editor
 			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 12)
 			[
 				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[ Glyph("Sliders", 17, T.Mint) ]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[ Glyph("Sliders", 17, T.Accent) ]
 				+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(8,0)
 				[ Label(WB("参数调节", "Parameters"), T.Text, 12, true) ]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
@@ -49,14 +49,14 @@ namespace UE::DreamFX::Editor
 					.OnClicked_Lambda([this]{ bChangedOnly = !bChangedOnly; return FReply::Handled(); })
 					[
 						SNew(SBorder).BorderImage(&T.Badge).Padding(FMargin(8,5))
-						.BorderBackgroundColor_Lambda([this]{ return bChangedOnly ? Skin().Sea : Skin().Raised; })
+						.BorderBackgroundColor_Lambda([this]{ return bChangedOnly ? Skin().Selection : Skin().Raised; })
 						[
 							SNew(STextBlock).Font(FTheme::Font(9, true))
 							.Text_Lambda([this]
 							{
 								return FText::Format(WB("已修改  {0}", "Edited  {0}"), FText::AsNumber(Tuning->CountChanges()));
 							})
-							.ColorAndOpacity_Lambda([this]{ return bChangedOnly || Tuning->CountChanges() ? Skin().Mint : Skin().Muted; })
+							.ColorAndOpacity_Lambda([this]{ return bChangedOnly || Tuning->CountChanges() ? Skin().Accent : Skin().Muted; })
 						]
 					]
 				]
@@ -106,7 +106,7 @@ namespace UE::DreamFX::Editor
 						SNew(SButton).ButtonStyle(&T.Subtle).ContentPadding(FMargin(10,6))
 						.Visibility_Lambda([this]{ return Tuning->Parameters.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
 						.OnClicked_Lambda([this] { bChangedOnly = false; Filter->SetText(FText::GetEmpty()); Query.Reset(); return FReply::Handled(); })
-						[ Label(WB("清除筛选", "Clear filters"), T.Mint, 9, true) ]
+						[ Label(WB("清除筛选", "Clear filters"), T.Accent, 9, true) ]
 					]
 				]
 			]
@@ -171,7 +171,7 @@ namespace UE::DreamFX::Editor
 				Rows->AddSlot().Padding(0,10,0,6)
 				[
 					SNew(STextBlock).Text(Section.IsEmpty() ? WB("其他", "Other") : FText::FromString(Section)).Font(FTheme::Font(9, true))
-					.ColorAndOpacity(Skin().Mint).Visibility_Lambda([this, Section]
+					.ColorAndOpacity(Skin().Accent).Visibility_Lambda([this, Section]
 					{
 						return Tuning->Parameters.ContainsByPredicate([&](const FTuningParameter& Item)
 						{
@@ -289,7 +289,7 @@ namespace UE::DreamFX::Editor
 				else
 				{
 					const TCHAR* Channel = bColor ? TEXT("RGBA") : TEXT("XYZW");
-					const FLinearColor Colors[] = {Ink(TEXT("FF888D")), Ink(TEXT("71DFB9")), Ink(TEXT("85B9FF")), T.Muted};
+					const FSlateColor Colors[] = { FStyleColors::AccentRed, FStyleColors::AccentGreen, FStyleColors::AccentBlue, T.Muted };
 					Controls->AddSlot().FillWidth(1).Padding(I ? 3 : 0,0,0,0)
 					[
 						SNew(SBorder).BorderImage(&T.Round).BorderBackgroundColor(T.Low).Padding(0)
@@ -316,7 +316,7 @@ namespace UE::DreamFX::Editor
 				+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
 				[ SNew(STextBlock).Text(FText::FromString(Bare)).ToolTipText(Tip)
 					.Font(FTheme::Font(10, true)).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
-					.ColorAndOpacity_Lambda([Session, &Row]{ return Row.Changed() ? Skin().Mint : Skin().Text; }) ]
+					.ColorAndOpacity_Lambda([Session, &Row]{ return Row.Changed() ? Skin().Accent : Skin().Text; }) ]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(5,0)
 				[ Reset ]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
