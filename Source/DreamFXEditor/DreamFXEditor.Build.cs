@@ -131,6 +131,7 @@ public class DreamFXEditor : ModuleRules
 		PrivateDependencyModuleNames.AddRange(
 			new[]
 			{
+				"AppFramework",
 				"AssetRegistry",
 				"AssetTools",
 				"ContentBrowser",

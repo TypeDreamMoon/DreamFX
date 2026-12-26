@@ -1,391 +1,414 @@
 #include "Workbench/DreamFXWorkbench.h"
 
+#include "Workbench/SDreamFXWorkbench.h"
+#include "Workbench/DreamFXTemplates.h"
+#include "Workbench/SDreamFXLibraryArt.h"
+#include "Workbench/SDreamFXPreview.h"
+#include "AssetRegistry/AssetData.h"
+#include "ContentBrowserModule.h"
 #include "Framework/Application/SlateApplication.h"
+#include "IContentBrowserSingleton.h"
+#include "Internationalization/Internationalization.h"
+#include "Internationalization/Culture.h"
 #include "Misc/MessageDialog.h"
-#include "NiagaraSystem.h"
-#include "PropertyCustomizationHelpers.h"
+#include "Misc/PackageName.h"
+#include "NiagaraComponent.h"
 #include "SourceFiles/DreamFXPaths.h"
-#include "Styling/AppStyle.h"
 #include "UI/DreamFXAssetCommands.h"
-#include "UObject/StrongObjectPtr.h"
-#include "Widgets/Colors/SColorBlock.h"
-#include "Widgets/Input/SButton.h"
-#include "Widgets/Input/SCheckBox.h"
+#include "Widgets/Input/SComboButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
-#include "Widgets/Input/SSlider.h"
-#include "Widgets/Input/SSpinBox.h"
 #include "Widgets/Layout/SBorder.h"
-#include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
-#include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/SWindow.h"
-#include "Widgets/Text/STextBlock.h"
-#include "Workbench/DreamFXTemplates.h"
-#include "Workbench/DreamFXTuning.h"
-#include "Workbench/SDreamFXPreview.h"
-#include "Workspace/DreamFXSourceWatcher.h"
 
-#define LOCTEXT_NAMESPACE "DreamFXWorkbench"
+#define WB(Chinese, English) Tr(TEXT(Chinese), TEXT(English))
 
 namespace UE::DreamFX::Editor
 {
 	namespace Workbench
 	{
 		static TWeakPtr<SWindow> Live;
-		const FLinearColor Accent(.15f, .79f, .83f);
-		const FLinearColor Muted(.50f, .55f, .64f);
-		const FLinearColor Panel(.033f, .04f, .055f);
-		const FLinearColor Raised(.055f, .065f, .083f);
+		static TOptional<bool> ChineseOverride;
 
-		TSharedRef<STextBlock> Heading(FText Text)
+		static FString SuggestedName(int32 Index)
 		{
-			return SNew(STextBlock).Text(Text).ColorAndOpacity(Accent).Font(FAppStyle::GetFontStyle("BoldFont"));
-		}
-
-		TSharedRef<SButton> Button(FName Tag, TAttribute<FText> Label, TFunction<void()> Action, bool bAccent = false, TAttribute<bool> Enabled = true)
-		{
-			return SNew(SButton).Tag(Tag).IsEnabled(Enabled).HAlign(HAlign_Center).VAlign(VAlign_Center)
-				.ContentPadding(FMargin(9, 5)).ButtonColorAndOpacity(bAccent ? FLinearColor(.04f, .5f, .62f) : FLinearColor::White)
-				.OnClicked_Lambda([Action = MoveTemp(Action)] { Action(); return FReply::Handled(); })
-				[SNew(STextBlock).Text(Label)];
+			const FString Base = FWorkbenchTemplates::All()[Index].Name;
+			const FString Directory = FDreamFXPaths::GetProjectSourceDirectory() / TEXT("Effects");
+			for (int32 Serial = 0; Serial < 1000; ++Serial)
+			{
+				const FString Candidate = Serial == 0 ? Base : Base + FString::Printf(TEXT("_%02d"), Serial);
+				const FString Package = TEXT("/Game/Effects/") + Candidate;
+				if (!FPaths::FileExists(Directory / (Candidate + TEXT(".dfs"))) &&
+					!FindPackage(nullptr, *Package) && !FPackageName::DoesPackageExist(Package))
+				{
+					return Candidate;
+				}
+			}
+			return Base + TEXT("_") + FGuid::NewGuid().ToString(EGuidFormats::Digits).Left(8);
 		}
 	}
 
-	class SDreamFXWorkbench final : public SCompoundWidget
+	FText SDreamFXWorkbench::Tr(const TCHAR* Chinese, const TCHAR* English) const
 	{
-	public:
-		SLATE_BEGIN_ARGS(SDreamFXWorkbench) {}
-		SLATE_END_ARGS()
+		return FText::FromString(bChinese ? Chinese : English);
+	}
 
-		void Construct(const FArguments& Args)
-		{
-			using namespace Workbench;
-			ChildSlot
-			[
-				SNew(SBorder).BorderImage(FAppStyle::GetBrush("WhiteBrush"))
-				.BorderBackgroundColor(Panel).Padding(14)
-				[
-					SNew(SVerticalBox)
-					+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 12)
-					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 22, 0)
-						[ Heading(LOCTEXT("Title", "DREAMFX   /   WORKBENCH")) ]
-						+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
-						[
-							SNew(SObjectPropertyEntryBox).AllowedClass(UNiagaraSystem::StaticClass())
-							.DisplayThumbnail(false).AllowCreate(false).AllowClear(false)
-							.ObjectPath_Lambda([this] { return Original ? Original->GetPathName() : FString(); })
-							.OnObjectChanged_Lambda([this](const FAssetData& Asset)
-							{
-								if (ConfirmSwitch()) { Load(Cast<UNiagaraSystem>(Asset.GetAsset())); }
-							})
-						]
-						+ SHorizontalBox::Slot().AutoWidth().Padding(8, 0, 0, 0)
-						[ Button("Reload", LOCTEXT("Reload", "Reload"), [this] { if (ConfirmSwitch()) { Load(Original.Get()); } }, false, TAttribute<bool>::CreateLambda([this] { return Original.IsValid(); })) ]
-						+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
-						[ Button("OpenSource", LOCTEXT("Source", "Open .dfs"), [this] { FDreamFXCommands::OpenSource(Original.Get()); }, false, TAttribute<bool>::CreateLambda([this] { return Original && FDreamFXCommands::HasProvenance(Original.Get()); })) ]
-					]
-					+ SVerticalBox::Slot().FillHeight(1)
-					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 12, 0)
-						[ SNew(SBox).WidthOverride(212)[TemplatePanel()] ]
-						+ SHorizontalBox::Slot().FillWidth(1)[StagePanel()]
-						+ SHorizontalBox::Slot().AutoWidth().Padding(12, 0, 0, 0)
-						[ SNew(SBox).WidthOverride(306)[ParameterPanel()] ]
-					]
-					+ SVerticalBox::Slot().AutoHeight().MaxHeight(88).Padding(0, 12, 0, 0)
-					[
-						SNew(SScrollBox)
-						+ SScrollBox::Slot()[ SAssignNew(Status, STextBlock).AutoWrapText(true)]
-					]
-				]
-			];
-			Load(nullptr);
-		}
+	FText SDreamFXWorkbench::TemplateTitle(int32 Index) const
+	{
+		const auto& Item = FWorkbenchTemplates::All()[Index];
+		if (!bChinese) { return Item.Label; }
+		if (Item.Name == TEXT("NS_Cinder")) { return WB("焰火迸发", "Cinder burst"); }
+		if (Item.Name == TEXT("NS_Tide")) { return WB("水波涟漪", "Tidal ring"); }
+		if (Item.Name == TEXT("NS_Orbit")) { return WB("双轨螺旋", "Orbital helix"); }
+		return Item.Label;
+	}
 
-		bool ConfirmSwitch() const
-		{
-			return Tuning->CountChanges() == 0 || FMessageDialog::Open(EAppMsgType::YesNo,
-				LOCTEXT("Discard", "Discard preview overrides and load a fresh copy?")) == EAppReturnType::Yes;
-		}
+	FText SDreamFXWorkbench::DisplayName() const
+	{
+		if (bDraft) { return TemplateTitle(Selected); }
+		return Original ? FText::FromString(Original->GetName()) : WB("选择 Niagara 系统", "Select a Niagara system");
+	}
 
-		void Load(UNiagaraSystem* System)
-		{
-			Original.Reset(System);
-			Preview->Load(System);
-			Rows->ClearChildren();
-			Tuning = MakeShared<FWorkbenchTuning>();
-			Tuning->Read(System);
-			for (FTuningParameter& Row : Tuning->Parameters)
-			{
-				Rows->AddSlot().Padding(0, 0, 0, 6)[ParameterRow(Row)];
-			}
-			if (Tuning->Parameters.IsEmpty())
-			{
-				Rows->AddSlot()[ SNew(STextBlock).ColorAndOpacity(Workbench::Muted).AutoWrapText(true)
-					.Text(System ? LOCTEXT("NoParams", "No exposed User parameters on this system.") :
-						LOCTEXT("NoSelection", "Choose a Niagara system or create one from a template.")) ];
-			}
-			Message(!System ? FDreamFXPaths::GetProjectSourceDirectory() :
-				!Tuning->ReadOnlyReason.IsEmpty() ? Tuning->ReadOnlyReason : Tuning->Source.Path);
-		}
+	bool SDreamFXWorkbench::HasPreview() const
+	{
+		return Preview && Preview->Component() && Preview->Component()->GetAsset() != nullptr;
+	}
 
-	private:
-		void Message(const FString& Text, bool bError = false)
-		{
-			Status->SetColorAndOpacity(bError ? FLinearColor(1.f, .42f, .18f) : Workbench::Muted);
-			Status->SetText(FText::FromString(Text));
-			Status->SetToolTipText(FText::FromString(Text));
-		}
+	void SDreamFXWorkbench::Construct(const FArguments& Args)
+	{
+		bChinese = Workbench::ChineseOverride.Get(
+			FInternationalization::Get().GetCurrentLanguage()->GetTwoLetterISOLanguageName() == TEXT("zh"));
+		Preview = SNew(SDreamFXPreview).Tag("Preview");
+		Layout();
+		if (Args._InitialSystem) { Load(Args._InitialSystem); }
+		else { SelectTemplate(0); }
+	}
 
-		TSharedRef<SWidget> TemplatePanel()
-		{
-			using namespace Workbench;
-			TSharedRef<SVerticalBox> Cards = SNew(SVerticalBox);
-			for (int32 I = 0; I < FWorkbenchTemplates::All().Num(); ++I)
-			{
-				const FWorkbenchTemplate& Entry = FWorkbenchTemplates::All()[I];
-				Cards->AddSlot().AutoHeight().Padding(0, 0, 0, 7)
-				[
-					SNew(SButton).Tag(FName(*Entry.Name)).ContentPadding(0)
-					.OnClicked_Lambda([this, I]
-					{
-						const bool bDefault = Name->GetText().ToString() == FWorkbenchTemplates::All()[Selected].Name;
-						Selected = I;
-						if (bDefault) { Name->SetText(FText::FromString(FWorkbenchTemplates::All()[I].Name)); }
-						return FReply::Handled();
-					})
-					[
-						SNew(SBorder).BorderImage(FAppStyle::GetBrush("WhiteBrush")).Padding(10)
-						.BorderBackgroundColor_Lambda([this, I] { return Selected == I ? Raised * 2.f : Raised; })
-						[
-							SNew(SVerticalBox)
-							+ SVerticalBox::Slot().AutoHeight()
-							[ SNew(STextBlock).Text(Entry.Label).ColorAndOpacity(Entry.Tint).Font(FAppStyle::GetFontStyle("BoldFont")) ]
-							+ SVerticalBox::Slot().AutoHeight().Padding(0, 6, 0, 0)
-							[ SNew(STextBlock).Text(Entry.Description).AutoWrapText(true) ]
-						]
-					]
-				];
-			}
-			return SNew(SScrollBox)
-				+ SScrollBox::Slot().Padding(0, 3, 0, 12)[Heading(LOCTEXT("Templates", "TEMPLATES"))]
-				+ SScrollBox::Slot()[ Cards ]
-				+ SScrollBox::Slot().Padding(0, 12, 0, 5)
-				[ SNew(STextBlock).ColorAndOpacity(Muted).Text(LOCTEXT("Dest", "New system in /Game/Effects")) ]
-				+ SScrollBox::Slot()
-				[ SAssignNew(Name, SEditableTextBox).Tag("NewName").Text(FText::FromString(FWorkbenchTemplates::All()[0].Name)) ]
-				+ SScrollBox::Slot().Padding(0, 8, 0, 0)
-				[ Button("CreateSystem", LOCTEXT("Create", "Create + preview"), [this]
-				{
-					if (!ConfirmSwitch()) { return; }
-					FString SourceFile, Error;
-					if (UNiagaraSystem* NewAsset = FWorkbenchTemplates::Create(Selected, Name->GetText().ToString(), SourceFile, Error))
-					{
-						Load(NewAsset);
-					}
-					else { Message(Error, true); }
-				}, true) ];
-		}
-
-		TSharedRef<SWidget> StagePanel()
-		{
-			using namespace Workbench;
-			return SNew(SVerticalBox)
-				+ SVerticalBox::Slot().FillHeight(1)
-				[
-					SNew(SOverlay)
-					+ SOverlay::Slot()[ SAssignNew(Preview, SDreamFXPreview).Tag("Preview") ]
-					+ SOverlay::Slot().Padding(12).HAlign(HAlign_Left).VAlign(VAlign_Top)
-					[ SNew(STextBlock).Visibility(EVisibility::HitTestInvisible).ColorAndOpacity(Accent)
-						.ShadowOffset(FVector2D(1, 1)).ShadowColorAndOpacity(FLinearColor::Black)
-						.Text_Lambda([this] { return Preview->Metrics(); }) ]
-					+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
-					[ SNew(STextBlock).Text(LOCTEXT("Empty", "Select a system above or create a template"))
-						.ColorAndOpacity(Muted).Visibility_Lambda([this] { return Original ? EVisibility::Collapsed : EVisibility::HitTestInvisible; }) ]
-				]
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 6)
-				[
-					SNew(SHorizontalBox).IsEnabled_Lambda([this] { return Original.IsValid(); })
-					+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
-					[ SNew(SSlider).Tag("Timeline").MinValue(0).MaxValue(SDreamFXPreview::Duration)
-						.Value_Lambda([this] { return Preview->Position(); }).SliderHandleColor(Accent)
-						.OnValueChanged_Lambda([this](float V) { Preview->Seek(V); }) ]
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8, 0)
-					[ SNew(STextBlock).Text_Lambda([this] { return FText::FromString(FString::Printf(TEXT("%.2f / %.0f s"),
-						Preview->Position(), SDreamFXPreview::Duration)); }) ]
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					SNew(SHorizontalBox).IsEnabled_Lambda([this] { return Original.IsValid(); })
-					+ SHorizontalBox::Slot().AutoWidth()
-					[ Button("Replay", LOCTEXT("Replay", "Replay"), [this] { Preview->Replay(); }) ]
-					+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0)
-					[ Button("PlayPause", TAttribute<FText>::CreateLambda([this]
-						{ return Preview->Playing() ? LOCTEXT("Pause", "Pause") : LOCTEXT("Play", "Play"); }),
-						[this] { Preview->Play(!Preview->Playing()); }, true) ]
-					+ SHorizontalBox::Slot().AutoWidth()
-					[ Button("Step", LOCTEXT("Step", "+1 frame"), [this] { Preview->Seek(Preview->Position() + 1.f / 60.f); }) ]
-					+ SHorizontalBox::Slot().FillWidth(1)[SNullWidget::NullWidget]
-					+ SHorizontalBox::Slot().AutoWidth()
-					[ Button("Frame", LOCTEXT("Frame", "Frame"), [this] { Preview->Frame(); }) ]
-					+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0)
-					[ Button("Grid", LOCTEXT("Grid", "Grid"), [this] { Preview->ToggleGrid(); }) ]
-					+ SHorizontalBox::Slot().AutoWidth()
-					[ Button("Inspect", LOCTEXT("Inspect", "Bounds + stats"), [this] { Preview->ToggleBounds(); }) ]
-				];
-		}
-
-		TSharedRef<SWidget> ParameterPanel()
-		{
-			using namespace Workbench;
-			return SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 3, 0, 12)
-				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().FillWidth(1)[Heading(LOCTEXT("Params", "USER PARAMETERS"))]
-					+ SHorizontalBox::Slot().AutoWidth()
-					[ SNew(STextBlock).ColorAndOpacity(Muted).Text_Lambda([this]
-						{ return FText::Format(LOCTEXT("Edited", "{0} changed"), Tuning->CountChanges()); }) ]
-				]
-				+ SVerticalBox::Slot().FillHeight(1)[ SAssignNew(Rows, SScrollBox) ]
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 8)
-				[ SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(Muted)
-					.Text(LOCTEXT("Overrides", "Preview changes stay on a private copy. Apply writes changed defaults to the project source.")) ]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					SNew(SHorizontalBox).IsEnabled_Lambda([this] { return Tuning->CountChanges() != 0; })
-					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)
-					[ Button("ResetAll", LOCTEXT("ResetAll", "Reset all"), [this]
-						{ for (FTuningParameter& Row : Tuning->Parameters) { ResetRow(Row); } }) ]
-					+ SHorizontalBox::Slot().FillWidth(1)
-					[ Button("Apply", LOCTEXT("Apply", "Apply to .dfs..."), [this] { Apply(); }, true, TAttribute<bool>::CreateLambda([this] { return Tuning->ReadOnlyReason.IsEmpty(); })) ]
-				];
-		}
-
-		void ResetRow(FTuningParameter& Row)
-		{
-			if (!Row.Changed()) { return; }
-			Row.Value = Row.Default;
-			Preview->Update(Row);
-		}
-
-		TSharedRef<SWidget> ParameterRow(FTuningParameter& Row)
-		{
-			using namespace Workbench;
-			TSharedRef<SHorizontalBox> Controls = SNew(SHorizontalBox);
-			const TSharedPtr<FWorkbenchTuning> Session = Tuning;
-			if (Row.Value.IsEmpty())
-			{
-				Controls->AddSlot()[ SNew(STextBlock).ColorAndOpacity(Muted).Text(LOCTEXT("Unsupported", "Read only")) ];
-			}
-			else if (Row.Type == TEXT("bool"))
-			{
-				Controls->AddSlot()[ SNew(SCheckBox).Tag(Row.Name)
-					.IsChecked_Lambda([Session, &Row] { return Row.Value[0] ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-					.OnCheckStateChanged_Lambda([this, Session, &Row](ECheckBoxState State)
-					{
-						if (Tuning == Session)
-						{
-							Row.Value[0] = State == ECheckBoxState::Checked;
-							Preview->Update(Row);
-						}
-					}) ];
-			}
-			else
-			{
-				const bool bInteger = Row.Type == TEXT("int");
-				if (Row.Type == TEXT("Color"))
-				{
-					Controls->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 4, 0)
-					[ SNew(SColorBlock).Size(FVector2D(23, 20)).Color_Lambda([Session, &Row]
-						{ return FLinearColor(Row.Value[0], Row.Value[1], Row.Value[2], Row.Value[3]); }) ];
-				}
-				for (int32 I = 0; I < Row.Value.Num(); ++I)
-				{
-					const double Range = FMath::Max(1., FMath::Abs(Row.Default[I]) * 3.);
-					Controls->AddSlot().FillWidth(1).Padding(1, 0)
-					[
-						SNew(SSpinBox<double>).Tag(Row.Name).MinValue(bInteger ? double(MIN_int32) : -double(MAX_flt))
-						.MaxValue(bInteger ? double(MAX_int32) : double(MAX_flt))
-						.MinSliderValue(-Range).MaxSliderValue(Range).Delta(bInteger ? 1. : .001)
-						.MaxFractionalDigits(bInteger ? 0 : 4).Value_Lambda([Session, &Row, I] { return Row.Value[I]; })
-						.OnValueChanged_Lambda([this, Session, &Row, I, bInteger](double Value)
-						{
-							if (Tuning != Session || !FMath::IsFinite(Value)) { return; }
-							Row.Value[I] = bInteger ? FMath::RoundToDouble(Value) : double(float(Value));
-							Preview->Update(Row);
-						})
-					];
-				}
-			}
-			return SNew(SBorder).BorderImage(FAppStyle::GetBrush("WhiteBrush")).BorderBackgroundColor(Raised).Padding(8)
+	void SDreamFXWorkbench::Layout()
+	{
+		using namespace Workbench;
+		auto& T = Skin();
+		const FText SavedName = Name ? Name->GetText() : FText::GetEmpty();
+		ChildSlot[SNullWidget::NullWidget];
+		ChildSlot
+		[
+			SNew(SBorder).BorderImage(&T.Flat).BorderBackgroundColor(T.Canvas).Padding(0)
 			[
 				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 5)
+				+ SVerticalBox::Slot().AutoHeight()[Header()]
+				+ SVerticalBox::Slot().FillHeight(1).Padding(10, 0, 10, 0)
 				[
 					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
-					[ SNew(STextBlock).Text(FText::FromName(Row.Name)).AutoWrapText(true)
-						.ColorAndOpacity_Lambda([Session, &Row] { return Row.Changed() ? Accent : FLinearColor::White; }) ]
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4, 0)
-					[ SNew(STextBlock).Text(FText::FromString(Row.Type)).ColorAndOpacity(Muted) ]
 					+ SHorizontalBox::Slot().AutoWidth()
-					[ Button("ResetRow", LOCTEXT("Reset", "Reset"), [this, Session, &Row] { if (Session == Tuning) { ResetRow(Row); } }, false, TAttribute<bool>::CreateLambda([Session, &Row] { return Row.Changed(); })) ]
+					[
+						SNew(SBox).WidthOverride(248).Padding(0, 0, 10, 0)
+						.Visibility_Lambda([this] { return bLibrary && !bSolo ? EVisibility::Visible : EVisibility::Collapsed; })
+						[Library()]
+					]
+					+ SHorizontalBox::Slot().FillWidth(1)[StagePanel()]
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						SNew(SBox).WidthOverride(330).Padding(10, 0, 0, 0)
+						.Visibility_Lambda([this] { return bSolo ? EVisibility::Collapsed : EVisibility::Visible; })
+						[Inspector()]
+					]
 				]
-				+ SVerticalBox::Slot().AutoHeight()[Controls]
+				+ SVerticalBox::Slot().AutoHeight().Padding(18, 9, 18, 10)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					[
+						SNew(SImage).DesiredSizeOverride(FVector2D(14, 14))
+						.Image_Lambda([this]{ return Skin().Icon(bMessageError ? "Error" : "Dot"); })
+						.ColorAndOpacity_Lambda([this]{ return bMessageError ? Skin().Gold : Skin().Mint; })
+					]
+					+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(6, 0, 18, 0)
+					[ SAssignNew(Status, STextBlock).Font(FTheme::Font(9)).OverflowPolicy(ETextOverflowPolicy::Ellipsis) ]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					[ Label(WB("空格  播放 / 暂停     ·     ←  →  逐帧", "Space  Play / pause     ·     ←  →  Step"), T.Muted, 9) ]
+				]
+			]
+		];
+		if (!SavedName.IsEmpty()) { Name->SetText(SavedName); }
+	}
+
+	void SDreamFXWorkbench::ToggleLanguage()
+	{
+		bChinese = !bChinese;
+		Workbench::ChineseOverride = bChinese;
+		const FText Prior = Status->GetText();
+		const bool bHadError = bMessageError;
+		Layout();
+		BuildRows();
+		if (bHadError) { Message(Prior.ToString(), true); }
+		else { RefreshState(); }
+	}
+
+	TSharedRef<SWidget> SDreamFXWorkbench::Header()
+	{
+		using namespace Workbench;
+		auto& T = Skin();
+		auto Reload = Press("Reload", "Reload", FText::GetEmpty(), [this]{ Refresh(); }, T.Plain);
+		Reload->SetToolTipText(WB("重新加载当前系统或模板", "Reload this system or template"));
+		auto Source = Press("OpenSource", "Source", WB("打开源码", "Open source"), [this]
+		{
+			if (Original && !bDraft) { FDreamFXCommands::OpenSource(Original.Get()); }
+		}, T.Subtle, TAttribute<bool>::CreateLambda([this]{ return Original && !bDraft && FDreamFXCommands::HasProvenance(Original.Get()); }));
+		Source->SetToolTipText(WB("打开此系统的 .dfs 原文件", "Open this system's .dfs file"));
+		auto Language = Press("Language", "Globe", WB("EN", "中文"), [this]{ ToggleLanguage(); }, T.Plain);
+		Language->SetToolTipText(WB("切换工作台语言", "Switch workbench language"));
+		auto Toggle = Press("Library", "Collapse", FText::GetEmpty(), [this]
+		{
+			bLibrary = bSolo || !bLibrary;
+			bSolo = false;
+		}, T.Plain);
+		Toggle->SetToolTipText(WB("展开或收起模板库", "Show or hide the template library"));
+		return SNew(SBox).HeightOverride(64).Padding(FMargin(18, 0))
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Glyph("Mark", 30)]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(8, 0, 0, 1).VAlign(VAlign_Center)
+			[ Label(FText::FromString(TEXT("Dream")), T.Text, 15, true) ]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0,0,14,1)
+			[ Label(FText::FromString(TEXT("FX")), T.Mint, 15, true) ]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[ Label(WB("特效工作台", "Workbench"), T.Muted, 10) ]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(12,0,12,0).VAlign(VAlign_Center)[ Toggle ]
+			+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
+			[
+				SNew(SBox).MaxDesiredWidth(520)
+				[
+					SAssignNew(Browse, SComboButton).Tag("Browse").HasDownArrow(false).ButtonStyle(&T.Subtle)
+					.ContentPadding(FMargin(12,0)).OnGetMenuContent(this, &SDreamFXWorkbench::AssetMenu)
+					.ToolTipText(WB("选择一个 Niagara 系统，在副本上预览", "Browse Niagara systems and preview a private copy"))
+					.ButtonContent()
+					[
+						SNew(SBox).HeightOverride(34)
+						[
+							SNew(SHorizontalBox)
+							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[ Glyph("Folder", 17, T.Soft) ]
+							+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(10,0)
+							[ Label(TAttribute<FText>::CreateSP(this, &SDreamFXWorkbench::DisplayName), T.Text, 10, true) ]
+							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4,0,12,0)
+							[ Label(WB("选择系统", "Browse"), T.Muted, 9) ]
+							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[ Glyph("Open", 13, T.Soft) ]
+						]
+					]
+				]
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8,0)[ Reload ]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0,0,12,0)[ Source ]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[ Language ]
+		];
+	}
+
+	TSharedRef<SWidget> SDreamFXWorkbench::AssetMenu()
+	{
+		FAssetPickerConfig Config;
+		Config.Filter.ClassPaths.Add(UNiagaraSystem::StaticClass()->GetClassPathName());
+		Config.SelectionMode = ESelectionMode::Single;
+		Config.InitialAssetViewType = EAssetViewType::List;
+		Config.bAllowNullSelection = false;
+		Config.bFocusSearchBoxWhenOpened = true;
+		Config.OnAssetSelected = FOnAssetSelected::CreateSPLambda(this, [this](const FAssetData& Asset)
+		{
+			if (!Asset.IsValid()) { return; }
+			Browse->SetIsOpen(false);
+			if (ConfirmSwitch())
+			{
+				if (auto* System = Cast<UNiagaraSystem>(Asset.GetAsset())) { Load(System); }
+			}
+		});
+		auto& Browser = FModuleManager::LoadModuleChecked<FContentBrowserModule>("ContentBrowser").Get();
+		return SNew(SBox).WidthOverride(480).HeightOverride(425)[ Browser.CreateAssetPicker(Config) ];
+	}
+
+	TSharedRef<SWidget> SDreamFXWorkbench::Library()
+	{
+		using namespace Workbench;
+		auto& T = Skin();
+		TSharedRef<SScrollBox> Cards = SNew(SScrollBox).ScrollBarThickness(FVector2D(4, 4));
+		const auto Catalog = FWorkbenchTemplates::All();
+		for (int32 I = 0; I < Catalog.Num(); ++I)
+		{
+			const auto& Entry = Catalog[I];
+			const FText Detail = I == 0 ? WB("冲击火花", "Impact") : I == 1 ? WB("径向扩散", "Radial") : WB("循环轨迹", "Loop");
+			const FLinearColor Tint = I == 0 ? Ink(TEXT("FFB16B")) : I == 1 ? Ink(TEXT("72E7FF")) : Ink(TEXT("CCAAFF"));
+			Cards->AddSlot().Padding(0, 0, 0, 12)
+			[
+				SNew(SButton).Tag(FName(*Entry.Name)).ButtonStyle(&T.Plain).ContentPadding(0)
+				.HAlign(HAlign_Fill).VAlign(VAlign_Fill)
+				.OnClicked_Lambda([this, I]
+				{
+					if ((!bDraft || I != Selected) && ConfirmSwitch()) { SelectTemplate(I); }
+					return FReply::Handled();
+				})
+				.ToolTipText(Entry.Description)
+				[
+					SNew(SBorder).Padding(2)
+					.BorderImage_Lambda([this, I] { return Selected == I && bDraft ? &Skin().ActiveCard : &Skin().Card; })
+					[
+						SNew(SVerticalBox)
+						+ SVerticalBox::Slot().AutoHeight()
+						[
+							SNew(SOverlay)
+							+ SOverlay::Slot()[ SNew(SLibraryArt).Index(I) ]
+							+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(8)
+							[
+								SNew(SBorder).Padding(3).BorderImage(&T.Badge).BorderBackgroundColor(T.Mint)
+								.Visibility_Lambda([this, I] { return bDraft && I == Selected ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
+								[ Glyph("Check", 12, T.Canvas) ]
+							]
+						]
+						+ SVerticalBox::Slot().AutoHeight().Padding(10, 9, 10, 10)
+						[
+							SNew(SHorizontalBox)
+							+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
+							[ Label(TemplateTitle(I), T.Text, 11, true) ]
+							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+							[ Label(Detail, Tint, 9) ]
+						]
+					]
+				]
 			];
 		}
 
-		void Apply()
-		{
-			FString Backup, Error, Summary;
-			for (const FTuningParameter& Row : Tuning->Parameters)
-			{
-				if (!Row.Changed()) { continue; }
-				Summary += TEXT("\n") + Row.Name.ToString();
-				for (int32 I = 0; I < Row.Value.Num(); ++I)
-				{
-					if (Row.Value[I] != Row.Default[I])
-					{
-						Summary += FString::Printf(TEXT("   [%d] %.9g -> %.9g"), I, Row.Default[I], Row.Value[I]);
-					}
-				}
-			}
-			if (FMessageDialog::Open(EAppMsgType::YesNo,
-				FText::Format(LOCTEXT("Confirm", "Apply these changes to {0} and queue a rebuild?\n{1}\n\nA backup will be saved under Saved/DreamFX/Workbench."),
-					FText::FromString(Tuning->Source.Path), FText::FromString(Summary))) != EAppReturnType::Yes) { return; }
-			if (!Tuning->Apply(Original.Get(), Backup, Error)) { Message(Error, true); return; }
-			FSourceWatcher::QueueFile(Tuning->Source.Path, true);
-			Tuning->ReadOnlyReason = TEXT("Source saved. Reload after the build.");
-			Message(Tuning->ReadOnlyReason + TEXT(" Backup: ") + Backup);
-		}
+		auto Create = Press("CreateSystem", "Plus", WB("创建系统", "Create system"), [this]{ CreateSystem(); },
+			T.Action, TAttribute<bool>::CreateLambda([this]{ return bDraft && Name && !Name->GetText().IsEmpty() && HasPreview(); }), 36);
+		Create->SetToolTipText(WB("将当前模板和调好的参数保存为新的 .dfs 和 Niagara 系统", "Create a new .dfs and system with the current template values"));
+		return SNew(SBorder).BorderImage(&T.SoftRound).BorderBackgroundColor(T.Surface).Padding(14)
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight().Padding(1, 3, 1, 15)
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Glyph("Library", 17, T.Mint)]
+				+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(8,0)
+				[Label(WB("特效模板","Templates"), T.Text, 12, true)]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[Label(FText::AsNumber(Catalog.Num()), T.Muted, 10, true)]
+			]
+			+ SVerticalBox::Slot().FillHeight(1)[Cards]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 1)
+			[
+				SNew(SVerticalBox).Visibility_Lambda([this]{ return bDraft ? EVisibility::Visible : EVisibility::Collapsed; })
+				+ SVerticalBox::Slot().AutoHeight().Padding(0,0,0,7)
+				[ Label(WB("新系统名称","New system name"), T.Soft, 9, true) ]
+				+ SVerticalBox::Slot().AutoHeight()
+				[ SNew(SBox).HeightOverride(33)[SAssignNew(Name, SEditableTextBox).Tag("NewName").Style(&T.Edit)] ]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0,6,0,14)
+				[ Label(FText::FromString(TEXT("/Game/Effects/")), T.Muted, 9) ]
+				+ SVerticalBox::Slot().AutoHeight()[Create]
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(STextBlock).Font(FTheme::Font(9)).ColorAndOpacity(T.Muted).AutoWrapText(true)
+				.Visibility_Lambda([this]{ return bDraft ? EVisibility::Collapsed : EVisibility::Visible; })
+				.Text(WB("选择模板，试调后创建新系统。","Pick a template to start another system."))
+			]
+		];
+	}
 
-		TStrongObjectPtr<UNiagaraSystem> Original;
-		TSharedPtr<FWorkbenchTuning> Tuning = MakeShared<FWorkbenchTuning>();
-		TSharedPtr<SDreamFXPreview> Preview;
-		TSharedPtr<SScrollBox> Rows;
-		TSharedPtr<SEditableTextBox> Name;
-		TSharedPtr<STextBlock> Status;
-		int32 Selected = 0;
-	};
+	bool SDreamFXWorkbench::ConfirmSwitch() const
+	{
+		return Tuning->CountChanges() == 0 || FMessageDialog::Open(EAppMsgType::YesNo,
+			WB("放弃当前未应用的参数改动？", "Discard the unapplied preview changes?")) == EAppReturnType::Yes;
+	}
+
+	void SDreamFXWorkbench::SelectTemplate(int32 Index)
+	{
+		if (!FWorkbenchTemplates::All().IsValidIndex(Index)) { return; }
+		auto Next = MakeShared<FWorkbenchTuning>();
+		FString Error;
+		UNiagaraSystem* System = FWorkbenchTemplates::Preview(Index, *Next, Error);
+		if (!System) { Message(Error, true); return; }
+		Selected = Index;
+		Original.Reset(System);
+		Tuning = Next;
+		bDraft = true;
+		Name->SetText(FText::FromString(Workbench::SuggestedName(Index)));
+		Preview->Load(System);
+		bChangedOnly = false;
+		Filter->SetText(FText::GetEmpty());
+		Query.Reset();
+		BuildRows();
+		RefreshState();
+	}
+
+	void SDreamFXWorkbench::Load(UNiagaraSystem* System)
+	{
+		if (!IsValid(System)) { Message(WB("无法载入系统", "Could not load the system.").ToString(), true); return; }
+		Original.Reset(System);
+		bDraft = false;
+		Preview->Load(System);
+		Tuning = MakeShared<FWorkbenchTuning>();
+		Tuning->Read(System);
+		bChangedOnly = false;
+		Filter->SetText(FText::GetEmpty());
+		Query.Reset();
+		BuildRows();
+		RefreshState();
+	}
+
+	void SDreamFXWorkbench::Refresh()
+	{
+		if (!ConfirmSwitch()) { return; }
+		if (bDraft || !Original) { SelectTemplate(Selected); }
+		else { Load(Original.Get()); }
+	}
+
+	void SDreamFXWorkbench::CreateSystem()
+	{
+		if (!bDraft || !HasPreview()) { return; }
+		FString Path, Error;
+		UNiagaraSystem* NewSystem = FWorkbenchTemplates::Create(Selected, Name->GetText().ToString(), Path, Error, Tuning.Get());
+		if (NewSystem) { Load(NewSystem); }
+		else { Message(Error, true); }
+	}
+
+	void SDreamFXWorkbench::Message(const FString& Text, bool bError)
+	{
+		bMessageError = bError;
+		Status->SetColorAndOpacity(bError ? Workbench::Skin().Gold : Workbench::Skin().Muted);
+		Status->SetText(FText::FromString(Text));
+		Status->SetToolTipText(FText::FromString(Text));
+	}
+
+	void SDreamFXWorkbench::RefreshState()
+	{
+		if (!HasPreview()) { Message(WB("没有可播放的发射器", "No playable emitter. Check the system and try again.").ToString(), true); return; }
+		if (bDraft) { Message(WB("模板预览    ·    创建系统前不会写入文件", "Template preview    ·    No files written until you create a system").ToString()); }
+		else if (!Tuning->ReadOnlyReason.IsEmpty()) { Message(Tuning->ReadOnlyReason); }
+		else
+		{
+			FString Relative = Tuning->Source.Path;
+			FPaths::MakePathRelativeTo(Relative, *FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()));
+			Message(Relative);
+		}
+	}
 
 	TSharedRef<SWindow> FDreamFXWorkbench::Open(UNiagaraSystem* System)
 	{
 		if (TSharedPtr<SWindow> Existing = Workbench::Live.Pin())
 		{
 			Existing->BringToFront(true);
-			const TSharedRef<SDreamFXWorkbench> Body = StaticCastSharedRef<SDreamFXWorkbench>(Existing->GetContent());
+			const auto Body = StaticCastSharedRef<SDreamFXWorkbench>(Existing->GetContent());
 			if (System && Body->ConfirmSwitch()) { Body->Load(System); }
 			return Existing.ToSharedRef();
 		}
-		TSharedRef<SDreamFXWorkbench> Body = SNew(SDreamFXWorkbench);
-		if (System) { Body->Load(System); }
-		TSharedRef<SWindow> Window = SNew(SWindow).Title(LOCTEXT("Window", "DreamFX Workbench"))
-			.ClientSize(FVector2D(1240, 690)).MinWidth(1060).MinHeight(490)[Body];
+		const auto Body = SNew(SDreamFXWorkbench).InitialSystem(System);
+		TSharedRef<SWindow> Window = SNew(SWindow).Title(FText::FromString(TEXT("DreamFX Workbench")))
+			.ClientSize(FVector2D(1380, 780)).MinWidth(1080).MinHeight(530)[Body];
+		Window->SetRequestDestroyWindowOverride(FRequestDestroyWindowOverride::CreateLambda(
+			[Weak = TWeakPtr<SDreamFXWorkbench>(Body)](const TSharedRef<SWindow>& W)
+			{
+				const auto Panel = Weak.Pin();
+				if (!Panel || IsEngineExitRequested() || Panel->ConfirmSwitch())
+				{
+					FSlateApplication::Get().RequestDestroyWindow(W);
+				}
+			}));
 		Workbench::Live = Window;
 		FSlateApplication::Get().AddWindow(Window);
 		return Window;
@@ -395,10 +418,11 @@ namespace UE::DreamFX::Editor
 	{
 		if (TSharedPtr<SWindow> Existing = Workbench::Live.Pin())
 		{
+			Existing->SetRequestDestroyWindowOverride(FRequestDestroyWindowOverride());
 			Existing->RequestDestroyWindow();
 		}
 		Workbench::Live.Reset();
 	}
 }
 
-#undef LOCTEXT_NAMESPACE
+#undef WB
