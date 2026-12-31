@@ -7,11 +7,13 @@
 #include "Schema/DreamFXModuleLibraryCache.h"
 #include "Schema/DreamFXModuleLibrary.h"
 #include "DreamFXParser.h"
-#include "Components/SceneComponent.h"
+#include "FXSystem.h"
+#include "NiagaraComponent.h"
+#include "NiagaraEmitterInstance.h"
+#include "NiagaraSystemInstanceController.h"
 #include "Engine/World.h"
 #include "NiagaraDataSet.h"
 #include "NiagaraSystemInstance.h"
-#include "Misc/ScopeExit.h"
 #include "PreviewScene.h"
 #include "Misc/PackageName.h"
 #include "Adapter/DreamFXNiagaraAdapter.h"
@@ -862,39 +864,46 @@ bool FDreamFXGraphConsumerRuntime::RunTest(const FString& Parameters)
 	}
 
 	FPreviewScene Scene(FPreviewScene::ConstructionValues().SetTransactional(false).SetCreateDefaultLighting(false));
-	if (!Scene.GetWorld()) { AddError(TEXT("No private preview world.")); return false; }
-	auto* Anchor = NewObject<USceneComponent>(Scene.GetWorld(), NAME_None, RF_Transient);
-	Scene.AddComponent(Anchor, FTransform::Identity);
-	FNiagaraSystemInstancePtr Instance;
-	if (!FNiagaraSystemInstance::AllocateSystemInstance(Instance, *Scene.GetWorld(), *System, nullptr, Anchor) || !Instance)
-	{
-		AddError(TEXT("Cannot allocate runtime instance."));
-		return false;
-	}
-	ON_SCOPE_EXIT
-	{
-		Instance->Deactivate(true);
-		FNiagaraSystemInstance::DeallocateSystemInstance(Instance);
-	};
-	Instance->Init(true);
-	if (!Instance->IsReadyToRun() || Instance->IsComplete() || !Instance->GetSystemSimulation())
-	{
-		AddError(TEXT("Cannot start runtime instance."));
-		return false;
-	}
+	UWorld* World = Scene.GetWorld();
+	if (!World || !World->Scene) { AddError(TEXT("No private preview world.")); return false; }
+	if (!World->FXSystem) { World->FXSystem = FFXSystemInterface::Create(World->GetFeatureLevel(), World->Scene); }
+	if (!World->FXSystem) { AddError(TEXT("No preview FX system.")); return false; }
+	// The component owns the override parameter store and the lifetime of the simulation.
+	auto* Component = NewObject<UNiagaraComponent>(World);
+	Component->SetAutoActivate(false);
+	Component->SetForceSolo(true);
+	Component->SetAllowScalability(false);
+	Component->SetAsset(System);
+	Scene.AddComponent(Component, FTransform::Identity);
+	Component->Activate(true);
+	if (!Component->IsActive()) { AddError(TEXT("Vortex component did not activate.")); return false; }
 
 	TOptional<FVector3f> Previous;
+	int32 PreviousFrame = INDEX_NONE;
 	for (int32 Frame = 1; Frame <= 24; ++Frame)
 	{
-		Instance->AdvanceSimulation(1, 1.0f / 60.0f);
-		Instance->WaitForConcurrentTickAndFinalize();
+		Component->AdvanceSimulation(1, 1.0f / 60.0f);
+		const auto Controller = Component->GetSystemInstanceController();
+		if (!Controller || !Controller->IsValid() || !Controller->IsSolo())
+		{
+			AddError(TEXT("Vortex component has no active solo controller."));
+			return false;
+		}
+		Controller->WaitForConcurrentTickAndFinalize();
+		const FNiagaraSystemInstance* Instance = Controller->IsValid() && Controller->IsSolo()
+			? Controller->GetSoloSystemInstance() : nullptr;
+		if (!Instance || Instance->IsComplete()) { AddError(TEXT("Vortex simulation ended before readback.")); return false; }
 		const auto Emitters = Instance->GetEmitters();
 		if (Emitters.Num() != 1 || Emitters[0]->IsDisabled() || Emitters[0]->GetSimTarget() != ENiagaraSimTarget::CPUSim)
 		{
 			AddError(TEXT("Expected one active CPU emitter."));
 			return false;
 		}
-		if (!Emitters[0]->GetNumParticles()) { continue; }
+		if (!Emitters[0]->GetNumParticles())
+		{
+			Previous.Reset();
+			continue;
+		}
 		const auto& Set = Emitters[0]->GetParticleData();
 		const auto* Buffer = Set.GetCurrentData();
 		const auto& Type = FNiagaraTypeDefinition::GetVec3Def();
@@ -918,6 +927,7 @@ bool FDreamFXGraphConsumerRuntime::RunTest(const FString& Parameters)
 		}
 		if (Previous.IsSet())
 		{
+			if (!TestEqual(TEXT("consecutive particle frames"), Frame, PreviousFrame + 1)) { return false; }
 			// The dynamic input doubles 0.25. The module adds this coefficient times
 			// the perpendicular XY vector, leaving the third component unchanged.
 			const FVector3f V = Previous.GetValue();
@@ -927,6 +937,7 @@ bool FDreamFXGraphConsumerRuntime::RunTest(const FString& Parameters)
 			return TestTrue(TEXT("Vortex uses Gain(0.25) in the reloaded update VM"), Velocity.Equals(Expected, 0.0001f));
 		}
 		Previous = Velocity;
+		PreviousFrame = Frame;
 	}
 	AddError(TEXT("No consecutive CPU particle samples in 24 fixed steps."));
 	return false;
