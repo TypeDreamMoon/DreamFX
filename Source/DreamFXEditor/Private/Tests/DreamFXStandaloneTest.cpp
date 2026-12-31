@@ -250,6 +250,11 @@ bool FDreamFXStandaloneParentTest::RunTest(const FString& Parameters)
 	Original->GetLatestEmitterData()->RandomSeed = 71;
 	Original->GetOutermost()->SetDirtyFlag(false);
 
+	const FIoHash ParentHash = Original->GetOutermost()->GetSavedHash();
+	Original->GetOutermost()->SetSavedHash(FIoHash::Zero);
+	const bool bStaleRefused = Fixture.Create(Shared, TEXT("Emitter"), SharedVersion, ChildDecl, TEXT("revision"));
+	Original->GetOutermost()->SetSavedHash(ParentHash);
+	if (!bStaleRefused || !Fixture.Fresh(Shared)) { return false; }
 	ChildDecl->SetStringField(TEXT("parentVersion"), FGuid::NewGuid().ToString());
 	if (!Fixture.Create(Shared, TEXT("Emitter"), SharedVersion, ChildDecl, TEXT("missing version"))
 		|| !Fixture.Fresh(Shared)) { return false; }

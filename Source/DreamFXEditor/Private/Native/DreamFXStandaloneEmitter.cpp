@@ -5,6 +5,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/SecureHash.h"
 #include "Native/DreamFXGraphs.h"
+#include "Native/DreamFXPackageRevision.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraGraph.h"
 #include "NiagaraNodeFunctionCall.h"
@@ -17,7 +18,7 @@
 
 namespace UE::DreamFX::Editor::Standalone
 {
-	static bool RecordDependency(UObject& Object, const FGuid& Version, FBuild& Build, FString& Error)
+	static bool FingerprintDependency(UObject& Object, FString& Digest, FString& Error)
 	{
 		const UPackage* Package = Object.GetOutermost();
 		FString File;
@@ -27,12 +28,47 @@ namespace UE::DreamFX::Editor::Standalone
 			Error = TEXT("Standalone dependencies must be public, saved and clean: ") + Object.GetPathName();
 			return false;
 		}
+		if (!HasCurrentSavedPackage(Package, Error)) { return false; }
+		const FMD5Hash Hash = FMD5Hash::HashFile(*File);
+		if (!Hash.IsValid()) { Error = TEXT("Could not fingerprint ") + Object.GetPathName(); return false; }
+		Digest = LexToString(Hash);
+		return true;
+	}
+
+	static bool RecordDependency(UObject& Object, const FGuid& Version, FBuild& Build, FString& Error)
+	{
 		const FString Key = Object.GetPathName() + TEXT("@") + Version.ToString();
-		if (!Build.Dependencies.Contains(Key))
+		if (const auto* Previous = Build.DependencyObjects.Find(Key))
 		{
-			const FMD5Hash Hash = FMD5Hash::HashFile(*File);
-			if (!Hash.IsValid()) { Error = TEXT("Could not fingerprint ") + Object.GetPathName(); return false; }
-			Build.Dependencies.Add(Key, LexToString(Hash));
+			if (Previous->Get() == &Object) { return true; }
+			Error = TEXT("Standalone dependency was replaced: ") + Key;
+			return false;
+		}
+		FString Digest;
+		if (!FingerprintDependency(Object, Digest, Error)) { return false; }
+		Build.Dependencies.Add(Key, Digest);
+		Build.DependencyObjects.Add(Key, &Object);
+		return true;
+	}
+
+	bool RecheckDependencies(const FBuild& Build, FString& Error)
+	{
+		// Resolving the parent precedes transient generation, which can pump editor work.
+		for (const auto& Item : Build.Dependencies)
+		{
+			UObject* Object = Build.DependencyObjects.FindRef(Item.Key).Get();
+			FString Digest;
+			if (!Object || !Item.Key.StartsWith(Object->GetPathName() + TEXT("@"), ESearchCase::CaseSensitive))
+			{
+				Error = TEXT("Standalone dependency disappeared or moved: ") + Item.Key;
+				return false;
+			}
+			if (!FingerprintDependency(*Object, Digest, Error)) { return false; }
+			if (Digest != Item.Value)
+			{
+				Error = TEXT("Standalone dependency changed during generation: ") + Item.Key;
+				return false;
+			}
 		}
 		return true;
 	}

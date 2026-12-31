@@ -121,6 +121,7 @@ namespace UE::DreamFX::Editor::Standalone
 		FSavePackageArgs Args;
 		Args.TopLevelFlags = RF_Public | RF_Standalone;
 		Args.Error = GWarn;
+		if (!RecheckDependencies(Build, Error)) { return false; }
 		if (FPackageName::DoesPackageExist(Build.Package) || IFileManager::Get().FileExists(*File)
 			|| !UPackage::SavePackage(Package, Asset, *File, Args))
 		{
