@@ -276,5 +276,120 @@ bool FDreamFXChannelProbeTest::RunTest(const FString& Parameters)
 	}
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXChannelPairTest,
+	"DreamFX.Native.Channel.PersistentPair",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXChannelPairTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	ChannelTests::FFixture Fixture;
+	const FString Writer = Fixture.Package + TEXT("_Writer");
+	const FString Reader = Fixture.Package + TEXT("_Reader");
+	auto Request = ChannelTests::Declaration(Fixture.Package);
+	Request->RemoveField(TEXT("target"));
+	Request->SetStringField(TEXT("asset"), Fixture.Package);
+	Request->SetStringField(TEXT("writerTarget"), Writer);
+	Request->SetStringField(TEXT("readerTarget"), Reader);
+	Request->SetStringField(TEXT("action"), TEXT("channelPairPreview"));
+	auto Payload = MakeShared<FJsonObject>();
+	Payload->SetNumberField(TEXT("HitId"), 37);
+	Payload->SetNumberField(TEXT("Strength"), 2.625);
+	Payload->SetBoolField(TEXT("Active"), true);
+	for (const TCHAR* Name : {TEXT("Origin"), TEXT("Velocity")})
+	{
+		const double Sign = FString(Name) == TEXT("Origin") ? 1.0 : -1.0;
+		TArray<TSharedPtr<FJsonValue>> Triple;
+		for (double V : {1.0, 2.5, 3.75}) { Triple.Add(MakeShared<FJsonValueNumber>(Sign * V)); }
+		Payload->SetArrayField(Name, MoveTemp(Triple));
+	}
+	Request->SetObjectField(TEXT("payload"), Payload);
+	FString Error;
+	auto Reject = [&](const TCHAR* Label)
+	{
+		TestFalse(Label, RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
+		TestFalse(TEXT("Provides a reason"), Error.IsEmpty());
+		TestFalse(TEXT("Writer not saved"), FPackageName::DoesPackageExist(Writer));
+		TestFalse(TEXT("Reader not saved"), FPackageName::DoesPackageExist(Reader));
+	};
+	Reject(TEXT("Missing channel blocks the pair"));
+	if (!Fixture.CreateAsset(Error)) { AddError(Error); return false; }
+	ON_SCOPE_EXIT { TestTrue(TEXT("Channel stays unchanged"), Fixture.RemoveOwnFile(*this)); };
+
+	Request->SetStringField(TEXT("readerTarget"), Writer);
+	Reject(TEXT("Identical targets rejected"));
+	Request->SetStringField(TEXT("readerTarget"), Fixture.Package);
+	Reject(TEXT("Cannot use channel as reader target"));
+	Request->SetStringField(TEXT("readerTarget"), TEXT("/Engine/ReadOnly"));
+	Reject(TEXT("Invalid second target detected before building first"));
+	Request->SetStringField(TEXT("readerTarget"), Reader);
+	const auto& Fields = Request->GetArrayField(TEXT("fields"));
+	Fields[0]->AsObject()->SetStringField(TEXT("name"), TEXT("Renamed"));
+	Reject(TEXT("Missing declared field"));
+	Fields[0]->AsObject()->SetStringField(TEXT("name"), TEXT("HitId"));
+	Fields[3]->AsObject()->SetStringField(TEXT("type"), TEXT("vector"));
+	Reject(TEXT("Position cannot silently become a vector"));
+	Fields[3]->AsObject()->SetStringField(TEXT("type"), TEXT("position"));
+	auto Preview = MakeShared<FJsonObject>();
+	if (!RunChannelAction(Request, Preview, Error)) { AddError(Error); return false; }
+	TestNull(TEXT("No preview writer package"), FindPackage(nullptr, *Writer));
+	TestNull(TEXT("No preview reader package"), FindPackage(nullptr, *Reader));
+	Request->SetStringField(TEXT("action"), TEXT("channelPairCreate"));
+	Request->SetStringField(TEXT("previewId"), Preview->GetStringField(TEXT("previewId")));
+	Payload->SetNumberField(TEXT("HitId"), 38);
+	Reject(TEXT("Stale payload approval refused"));
+	Payload->SetNumberField(TEXT("HitId"), 37);
+	auto Created = MakeShared<FJsonObject>();
+	if (!RunChannelAction(Request, Created, Error)) { AddError(Error); return false; }
+	const auto& Records = Created->GetArrayField(TEXT("packages"));
+	if (!TestEqual(TEXT("Two package records"), Records.Num(), 2)) { return false; }
+	TMap<FString, FMD5Hash> Hashes;
+	for (const auto& Record : Records)
+	{
+		const auto& Entry = Record->AsObject();
+		const FString Package = Entry->GetStringField(TEXT("target"));
+		if (!TestTrue(TEXT("Expected consumer saved and reloaded"), (Package == Writer || Package == Reader)
+			&& Entry->GetBoolField(TEXT("saved")) && Entry->GetBoolField(TEXT("reloaded")))) { return false; }
+		FString File;
+		if (!TestTrue(TEXT("Consumer on disk"), FPackageName::DoesPackageExist(Package, &File))) { return false; }
+		Hashes.Add(Package, FMD5Hash::HashFile(*File));
+	}
+	if (!TestEqual(TEXT("Distinct files"), Hashes.Num(), 2)) { return false; }
+	ON_SCOPE_EXIT
+	{
+		for (const auto& Entry : Hashes)
+		{
+			const FString Path = Entry.Key + TEXT(".") + FPackageName::GetShortName(Entry.Key);
+			auto* Script = FindObject<UNiagaraScript>(nullptr, *Path);
+			FString File;
+			if (!Script || Script->GetOutermost()->IsDirty() || !Entry.Value.IsValid()
+				|| !FPackageName::DoesPackageExist(Entry.Key, &File) || Entry.Value != FMD5Hash::HashFile(*File))
+			{
+				AddError(TEXT("Changed consumer retained: ") + Path);
+				continue;
+			}
+			if (TestTrue(TEXT("Delete only unchanged consumer"), IFileManager::Get().Delete(*File, true, false, true)))
+			{
+				FAssetRegistryModule::AssetDeleted(Script);
+				Script->ClearFlags(RF_Standalone | RF_Public);
+				Script->SetFlags(RF_Transient);
+			}
+		}
+	};
+	TestFalse(TEXT("Duplicate creation blocked"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
+	Request->SetStringField(TEXT("writerTarget"), Writer + TEXT("_Extra"));
+	TestFalse(TEXT("Occupied second target blocks first"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
+	TestNull(TEXT("Extra writer not allocated"), FindPackage(nullptr, *(Writer + TEXT("_Extra"))));
+	Request->SetStringField(TEXT("writerTarget"), Writer);
+	Request->SetStringField(TEXT("action"), TEXT("channelPairVerify"));
+	Fields[1]->AsObject()->SetStringField(TEXT("name"), TEXT("Changed"));
+	TestFalse(TEXT("Incompatible dependency fails verification"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
+	Fields[1]->AsObject()->SetStringField(TEXT("name"), TEXT("Strength"));
+	auto Verified = MakeShared<FJsonObject>();
+	if (!RunChannelAction(Request, Verified, Error)) { AddError(Error); return false; }
+	TestEqual(TEXT("Review fingerprint agrees"), Verified->GetStringField(TEXT("previewId")), Preview->GetStringField(TEXT("previewId")));
+	return true;
+}
 #endif
 #endif

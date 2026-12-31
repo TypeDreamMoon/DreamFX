@@ -104,3 +104,55 @@ a running game or persist consumer graphs. It covers game-side Niagara communica
 CPU particle consumers, GPU simulation, visual output and cross-frame timing remain
 outside this check. Run `DreamFX.Native.Channel.TypedPayload` for two distinct records
 in separate worlds after missing, renamed, retyped and malformed input failures.
+
+## Persist a writer and reader as Niagara modules
+
+Use a clean Global channel saved on disk. Supply its declared schema, a fixed typed
+record and separate new module destinations under `/Game/`.
+
+```json
+{
+  "action": "channelPairPreview",
+  "asset": "/Game/FX/NDC_Hit",
+  "writerTarget": "/Game/FX/NM_WriteHit",
+  "readerTarget": "/Game/FX/NM_ReadHit",
+  "channelType": "Global",
+  "fields": [
+    {"name":"HitId","type":"int"},
+    {"name":"Strength","type":"float"},
+    {"name":"Active","type":"bool"},
+    {"name":"Origin","type":"position"},
+    {"name":"Velocity","type":"vector"}
+  ],
+  "payload": {
+    "HitId": 37, "Strength": 2.625, "Active": true,
+    "Origin": [1,2.5,3.75], "Velocity": [-1,-2.5,-3.75]
+  }
+}
+```
+
+The preview compiles transient Particle Spawn modules. It binds the returned `previewId`
+to both paths, the ordered schema, the native channel version, the channel file digest
+and the simulation literals. Supply the same request with `action` changed to
+`channelPairCreate` and that identifier in `previewId`. The optional `expectedVersion`
+pins the original channel as well. Avoid the reserved field names Emit, Index, Add and
+Success. Niagara simulation floats and triples use float32. The writer checks that
+Niagara's serialized pin defaults preserve those simulation values.
+
+The writer uses the owned Data Channel Write interface to publish one fixed record at
+index zero to game and CPU consumers. Run it for one CPU particle. The reader uses an
+owned Data Channel Read interface for the same channel and reads index zero in the
+current frame. Schedule it after the writer publishes. It outputs `Particles.DFX_<field>`.
+The two status attributes are `Particles.DFXSent` and `Particles.DFXReceived`.
+
+Both paths and both module graphs must pass preflight before either is published. The
+writer is saved and independently reloaded first, then the reader. Each `packages`
+entry reports its role, target, stage, `saved` and `reloaded`. A failure stops subsequent
+work and retains published files and any reported staging file for inspection. For a
+partial save, inspect those files and choose two new targets before creating another
+pair. The service never rewrites a consumer or its channel.
+
+Use `channelPairVerify` with the same declaration to load and compile independent disk
+instances again. Verification checks typed function signatures, channel ownership,
+parameter map wiring and literal values. Run `DreamFX.Native.Channel.PersistentPair`
+to exercise missing dependencies, retyped fields, target conflicts and cold reload.

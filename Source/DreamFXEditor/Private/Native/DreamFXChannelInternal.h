@@ -35,6 +35,7 @@ namespace UE::DreamFX::Editor::Channel
 		bool Resolve();
 	};
 
+	bool TargetName(const FString& Package, FString& Filename, FString& Error);
 	bool TargetAvailable(const FString& Package, FString& Filename, FString& Error);
 	bool Probe(const FDeclaration& Decl, UNiagaraDataChannelAsset& Asset, const FJsonObject& Payload, FJsonObject& Result, FString& Error);
 	bool Create(const FDeclaration& Decl, const FStorage& Storage, FJsonObject& Result, FString& Error);

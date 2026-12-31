@@ -1,5 +1,6 @@
 #include "Native/DreamFXChannel.h"
 #include "Native/DreamFXChannelInternal.h"
+#include "Native/DreamFXChannelPair.h"
 
 #if DREAMFX_CHANNEL_API_AVAILABLE
 
@@ -66,7 +67,7 @@ namespace UE::DreamFX::Editor::Channel
 			&& !FPackageName::GetShortName(Path).Equals(TEXT("None"), ESearchCase::IgnoreCase);
 	}
 
-	bool TargetAvailable(const FString& Package, FString& Filename, FString& Error)
+	bool TargetName(const FString& Package, FString& Filename, FString& Error)
 	{
 		if (!Package.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) || !PackageName(Package)
 			|| !Identifier(FPackageName::GetShortName(Package))
@@ -77,6 +78,12 @@ namespace UE::DreamFX::Editor::Channel
 			Error = TEXT("Expected an explicit /Game/.../AssetName package target with an identifier as its leaf.");
 			return false;
 		}
+		return true;
+	}
+
+	bool TargetAvailable(const FString& Package, FString& Filename, FString& Error)
+	{
+		if (!TargetName(Package, Filename, Error)) { return false; }
 		TArray<FAssetData> Existing;
 		IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
 		Registry.GetAssetsByPackageName(FName(*Package), Existing, false, false);
@@ -277,6 +284,15 @@ namespace UE::DreamFX::Editor
 			if (!Asset) { return false; }
 			Describe(*Asset, *Result);
 			return true;
+		}
+		if (Action == TEXT("channelPairPreview") || Action == TEXT("channelPairCreate") || Action == TEXT("channelPairVerify"))
+		{
+			FPair Pair;
+			Request->TryGetStringField(TEXT("asset"), Pair.Decl.Package);
+			if (!ParseDeclaration(*Request, Pair.Decl, Error)) { return false; }
+			Pair.Channel = ResolveAsset(Pair.Decl.Package, Error);
+			if (!Pair.Channel || !Pair.Decl.Matches(Pair.Channel, Error)) { return false; }
+			return RunPair(Pair, *Request, *Result, Error);
 		}
 		if (Action == TEXT("channelProbe"))
 		{
