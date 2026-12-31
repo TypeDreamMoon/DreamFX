@@ -3,6 +3,7 @@
 
 #if WITH_AUTOMATION_TESTS && !UE_VERSION_OLDER_THAN(5, 8, 0)
 #include "Native/DreamFXSupport.h"
+#include "DreamFXSupportTestPackages.h"
 #include "Dom/JsonObject.h"
 #include "DeviceProfiles/DeviceProfile.h"
 #include "DeviceProfiles/DeviceProfileManager.h"
@@ -16,7 +17,6 @@
 #include "NiagaraParameterCollection.h"
 #include "NiagaraSystem.h"
 #include "NiagaraWorldManager.h"
-#include "PackageTools.h"
 #include "PreviewScene.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/Package.h"
@@ -32,18 +32,10 @@ namespace UE::DreamFX::Editor::SupportTests
 		FAutomationTestBase& Test;
 		const FString Id = FGuid::NewGuid().ToString(EGuidFormats::Digits);
 		const FString Root = TEXT("/Game/DreamFXAutomation/Support/") + Id + TEXT("/");
-		TArray<FString> Files;
+		FCreatedPackages Created;
 		FJson Result = MakeShared<FJsonObject>();
 
-		explicit FFixture(FAutomationTestBase& InTest) : Test(InTest) {}
-
-		~FFixture()
-		{
-			for (const FString& File : Files)
-			{
-				Test.TestTrue(TEXT("Removed the isolated fixture asset"), IFileManager::Get().Delete(*File, true, false, true));
-			}
-		}
+		explicit FFixture(FAutomationTestBase& InTest) : Test(InTest), Created(InTest, Root) {}
 
 		static FString FileFor(const FString& Asset)
 		{
@@ -97,27 +89,7 @@ namespace UE::DreamFX::Editor::SupportTests
 			if (!Preview(Req) || !Run(Req, TEXT("createSupport"))) { return false; }
 			const FString Asset = Req->GetStringField(TEXT("asset"));
 			if (!Test.TestTrue(TEXT("Saved a new isolated package"), Asset.StartsWith(Root) && Result->GetBoolField(TEXT("saved")))) { return false; }
-			Files.Add(FileFor(Asset));
-			return Test.TestTrue(TEXT("Asset persisted"), IFileManager::Get().FileSize(*Files.Last()) > 0);
-		}
-
-		bool Unload(std::initializer_list<FString> Assets)
-		{
-			TArray<UPackage*> Packages;
-			for (const FString& Path : Assets)
-			{
-				UPackage* Package = FindPackage(nullptr, *Path);
-				if (!Test.TestNotNull(TEXT("Loaded package"), Package) || !Test.TestFalse(TEXT("No hidden edits"), Package->IsDirty())) { return false; }
-				Packages.Add(Package);
-			}
-			FText Error;
-			UPackageTools::UnloadPackages(Packages, Error);
-			CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
-			for (const FString& Path : Assets)
-			{
-				if (!Test.TestNull(TEXT("Unloaded asset before reload: ") + Error.ToString(), FindObject<UObject>(nullptr, *ObjectPath(Path)))) { return false; }
-			}
-			return true;
+			return Created.Record(Asset);
 		}
 	};
 }
@@ -157,7 +129,7 @@ bool FDreamFXSupportEffectTest::RunTest(const FString&)
 	Req->GetObjectField(TEXT("declaration"))->SetStringField(TEXT("frequency"), TEXT("Low"));
 	FX.Run(Req, TEXT("createSupport"), TEXT("stale"));
 	Req->GetObjectField(TEXT("declaration"))->SetStringField(TEXT("frequency"), TEXT("High"));
-	if (!FX.Create(Req) || !FX.Unload({Path})) { return false; }
+	if (!FX.Create(Req) || !FX.Created.Unload({Path})) { return false; }
 
 	const auto Hash = FMD5Hash::HashFile(*FFixture::FileFor(Path));
 	if (!FX.Run(Req, TEXT("readSupport"))) { return false; }
@@ -230,7 +202,7 @@ bool FDreamFXSupportCollectionTest::RunTest(const FString&)
 	Req->SetStringField(TEXT("asset"), FX.Root + TEXT("NPC_Duplicate"));
 	FX.Run(Req, TEXT("previewSupport"), TEXT("Namespace already used"));
 	Req->SetStringField(TEXT("asset"), Path);
-	if (!FX.Unload({Path}) || !FX.Run(Req, TEXT("readSupport"))) { return false; }
+	if (!FX.Created.Unload({Path}) || !FX.Run(Req, TEXT("readSupport"))) { return false; }
 	auto* Parent = FindObject<UNiagaraParameterCollection>(nullptr, *FFixture::ObjectPath(Path));
 	if (!TestNotNull(TEXT("Reloaded collection"), Parent)) { return false; }
 	TestTrue(TEXT("All types read back"), FX.Result->GetArrayField(TEXT("gaps")).IsEmpty());
@@ -280,7 +252,7 @@ bool FDreamFXSupportInstanceTest::RunTest(const FString&)
 	const auto ParentHash = FMD5Hash::HashFile(*File);
 	if (!FX.Create(Req)) { return false; }
 	TestTrue(TEXT("Instance creation preserved parent file"), ParentHash.IsValid() && ParentHash == FMD5Hash::HashFile(*File));
-	if (!FX.Unload({Path, ParentPath}) || !FX.Run(Req, TEXT("readSupport"))) { return false; }
+	if (!FX.Created.Unload({Path, ParentPath}) || !FX.Run(Req, TEXT("readSupport"))) { return false; }
 	TestTrue(TEXT("Reloaded without gaps"), FX.Result->GetArrayField(TEXT("gaps")).IsEmpty());
 	auto* Parent = FindObject<UNiagaraParameterCollection>(nullptr, *FFixture::ObjectPath(ParentPath));
 	auto* Instance = FindObject<UNiagaraParameterCollectionInstance>(nullptr, *FFixture::ObjectPath(Path));
@@ -294,6 +266,7 @@ bool FDreamFXSupportInstanceTest::RunTest(const FString&)
 	const auto Reset = FX.Request(ResetPath, TEXT(R"({"kind":"instance","overrides":[]})"));
 	Reset->GetObjectField(TEXT("declaration"))->SetStringField(TEXT("parent"), ParentPath);
 	if (!FX.Preview(Reset)) { return false; }
+	if (!FX.Created.Unchanged(ParentPath)) { return false; }
 	// Simulate an author changing only the isolated fixture parent after review.
 	Parent->GetDefaultInstance()->SetFloatParameter(TEXT("Power"), 10.f);
 	Parent->GetDefaultInstance()->SetFloatParameter(TEXT("Flow"), 20.f);
@@ -304,9 +277,10 @@ bool FDreamFXSupportInstanceTest::RunTest(const FString&)
 	Args.TopLevelFlags = RF_Public | RF_Standalone;
 	Args.Error = GWarn;
 	if (!TestTrue(TEXT("Author saves new defaults"), UPackage::SavePackage(Parent->GetOutermost(), Parent, *File, Args))) { return false; }
+	if (!FX.Created.Record(ParentPath, /*bResave=*/true)) { return false; }
 	FX.Run(Reset, TEXT("createSupport"), TEXT("stale"));
 	TestNull(TEXT("Stale review allocates no package"), FindPackage(nullptr, *ResetPath));
-	if (!FX.Create(Reset) || !FX.Unload({Path, ResetPath, ParentPath})) { return false; }
+	if (!FX.Create(Reset) || !FX.Created.Unload({Path, ResetPath, ParentPath})) { return false; }
 	if (!FX.Run(Req, TEXT("readSupport")) || !FX.Run(Reset, TEXT("readSupport"))) { return false; }
 	Instance = FindObject<UNiagaraParameterCollectionInstance>(nullptr, *FFixture::ObjectPath(Path));
 	auto* Inherited = FindObject<UNiagaraParameterCollectionInstance>(nullptr, *FFixture::ObjectPath(ResetPath));
