@@ -2506,23 +2506,19 @@ namespace UE::DreamFX::Editor
 			const bool bWantEvents = !Handlers.IsEmpty();
 			if (bWantEvents || bWantStageBlocks)
 			{
-				bool bHostCreated = false;
-				UNiagaraSystem* Host = FNiagaraAdapter::AcquireSystem(
-					TEXT("/Temp/DreamFX"), TEXT("DreamFXOffStackReadHost"), bHostCreated, HostErrors);
-				UNiagaraEmitter* Instance = FNiagaraAdapter::GetEmitterInstance(EmitterAddress);
-				if (Host && Host != System && Instance)
+				// Do not attach an emitter instance from the source as the parent of a
+				// standalone scratch asset. It would retain the source across unload and
+				// leave editor transactions for what should be a read operation.
+				auto* Host = DuplicateObject<UNiagaraSystem>(System, GetTransientPackage());
+				if (Host && Host != System)
 				{
 					HostGuard.Emplace(Host);
-					TArray<FName> Existing;
-					bool bClean = FNiagaraAdapter::GetEmitterNames(Host, Existing, HostErrors);
-					for (FName Name : Existing)
-					{
-						if (!bClean) { break; }
-						bClean = FNiagaraAdapter::RemoveEmitter(FStackAddress(Host).WithEmitter(Name), HostErrors);
-					}
+					Host->ClearFlags(RF_Public | RF_Standalone);
+					Host->SetFlags(RF_Transient);
 					HostEmitter = FStackAddress(Host).WithEmitter(EmitterName);
-					bHostReady = bClean && FNiagaraAdapter::AddEmitterFromTemplate(Host, Instance, EmitterName, HostErrors)
-						&& FNiagaraAdapter::GetEmitterInstance(HostEmitter) != Instance;
+					const UNiagaraEmitter* Isolated = FNiagaraAdapter::GetEmitterInstance(HostEmitter);
+					bHostReady = Isolated && Isolated->IsIn(Host)
+						&& Isolated != FNiagaraAdapter::GetEmitterInstance(EmitterAddress);
 				}
 			}
 			if (!bListed || (bWantEvents && !bHostReady))
