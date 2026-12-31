@@ -31,5 +31,7 @@ It requires exit zero and the line `S03: OK` before reporting `ci: OK`. The GPU 
 so `-SkipBuild` and `-CleanNew` are incompatible. Omit `-StrictGpu` to keep the regular headless gate.
 
 The driver checks running Unreal processes just before launch. It refuses the same project
-or a process whose project cannot be identified. Keep the host reserved for the full run.
+or a process whose project cannot be identified. Use a regular `.uproject` descriptor. Project
+directories reached through junctions are compared by their resolved paths. Keep the host reserved
+for the full run.
 `Tests/Tools/Test-DriverModes.ps1` checks argument routing and simulated verdicts without Unreal.

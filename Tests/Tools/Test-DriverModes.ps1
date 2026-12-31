@@ -74,6 +74,22 @@ try {
     Assert-Check ($state.calls -eq 0) 'The open project was launched'
     $state.running = @{CommandLine = 'UnrealEditor.exe'}
     Test-Invocation $strict -ErrorText 'Close this project'
+    $sibling = Join-Path $fixture 'Alternate.uproject'
+    Set-Content -LiteralPath $sibling -Value '{}' -Encoding utf8
+    $state.running = @{CommandLine = 'UnrealEditor.exe "' + $sibling + '"'}
+    Test-Invocation $strict -ErrorText 'Close this project'
+
+    $alias = Join-Path $fixture 'Alias'
+    $null = New-Item -ItemType Junction -Path $alias -Target (Split-Path -Parent $otherProject)
+    try {
+        $common.Project = Join-Path $alias 'Host.uproject'
+        $state.running = @{CommandLine = 'UnrealEditor.exe "' + $otherProject + '"'}
+        Test-Invocation $strict -ErrorText 'Close this project'
+    } finally {
+        $common.Project = $uproject
+        if ((Get-Item -LiteralPath $alias).LinkType -ne 'Junction') { throw 'Unexpected fixture link' }
+        Remove-Item -LiteralPath $alias
+    }
     $state.running = @{CommandLine = 'UnrealEditor.exe "' + $otherProject + '"'}
     $complete = 'Commandlet DreamFXStrictGpuBuildCommandlet_0 finished execution (result 0)'
     $ordinary = $complete.Replace('StrictGpuBuild','SafeBuild')

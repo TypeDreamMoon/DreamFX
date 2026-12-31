@@ -2,8 +2,9 @@
 
 Use `dfx.ps1 native` to inspect saved assets on a closed Windows project. Rebuild the plugin
 before use. The driver checks for active Unreal processes and refuses the same project or an
-unknown project. Keep the host reserved until completion. Use the editor bridge for a live session
-with unsaved edits.
+unknown project. Use a regular `.uproject` file. The check resolves directory junctions and treats
+descriptors sharing one project directory as the same host. Keep the host reserved until completion.
+Use the editor bridge for a live session with unsaved edits.
 
 From the project directory, put the request in a JSON file and choose a fresh result filename
 in an existing directory. For example, to inspect the saved GPU smoke sample, put this in

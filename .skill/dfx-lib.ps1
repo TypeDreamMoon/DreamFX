@@ -24,20 +24,46 @@ function Get-DreamFXExitCode {
     return $ProcessExit
 }
 
-# Fail closed if a running Unreal process does not identify its project. Compare
-# resolved paths so independent test hosts can use identically named descriptors.
+# Two descriptors under the same directory share Content. Resolve junctions
+# before comparing, but allow independent hosts with the same descriptor name.
+function Get-DreamFXProjectDirectory {
+    param([string]$ProjectFile)
+
+    $file = Get-Item -LiteralPath $ProjectFile -Force
+    if ($file -isnot [IO.FileInfo] -or $file.Extension -ine '.uproject' -or
+        ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Expected a regular .uproject descriptor.'
+    }
+
+    $dir = $file.Directory
+    $suffix = ''
+    $links = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    while ($dir.Parent) {
+        if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            if (!$links.Add($dir.FullName)) { throw 'Loop in project directory links.' }
+            $dir = $dir.ResolveLinkTarget($true)
+            if (!$dir) { throw 'Could not resolve project directory link.' }
+        } else {
+            $suffix = [IO.Path]::Combine($dir.Name, $suffix)
+            $dir = $dir.Parent
+        }
+    }
+    return [IO.Path]::Combine($dir.FullName, $suffix)
+}
+
+# Fail closed if a running Unreal process does not identify its project.
 function Assert-DreamFXOffline {
     param([string]$ProjectFile)
 
     if (!$IsWindows) { throw 'Checking active Unreal projects requires Windows.' }
-    $projectPath = (Resolve-Path -LiteralPath $ProjectFile).ProviderPath
+    $projectPath = Get-DreamFXProjectDirectory $ProjectFile
     foreach ($proc in Get-CimInstance Win32_Process -Filter "Name LIKE 'UnrealEditor%.exe'" -ErrorAction Stop) {
         $projects = [regex]::Matches([string]$proc.CommandLine,
             '(?i)(?:^|\s)(?:-Project=)?(?:"(?:-Project=)?([^"]+\.uproject)"|([^\s"]+\.uproject))(?=\s|$)')
         $other = if ($projects.Count -eq 1) { $projects[0].Groups[1].Value + $projects[0].Groups[2].Value }
         if (!$other -or ![IO.Path]::IsPathFullyQualified($other) -or
             !(Test-Path -LiteralPath $other -PathType Leaf) -or
-            (Resolve-Path -LiteralPath $other).ProviderPath -eq $projectPath) {
+            (Get-DreamFXProjectDirectory $other) -eq $projectPath) {
             throw 'Close this project and stop its Unreal commandlets first. An active Unreal process uses this project or could not be identified.'
         }
     }
