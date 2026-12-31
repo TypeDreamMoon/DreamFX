@@ -15,6 +15,27 @@ UTF-8 bytes across checkouts. The package `/Game/FX/NS_Sparks` maps to
 normal directory for the review tree. Linked paths and overlapping DreamFX source roots are refused.
 These files have no source extension. Building, watching source files and Adopt do not import them.
 
+## Export one saved system
+
+Send the following action through the native request dispatcher.
+
+```json
+{"action":"reviewMirror","asset":"/Game/FX/NS_Sparks","nativeApply":true}
+```
+
+Use a complete, case-correct package name or its matching top-level object path. The dispatcher
+returns `status` (`written`, `unchanged`, `conflict` or `refused`), a review `path` and content
+`digest` when available, and `gaps` for the inspected graph. Check the error on failure.
+The only write is to the review tree. The exporter refuses dirty, unsaved, redirected, managed
+and Decompiled systems. Use [Write Back to Source](pull.md) for managed assets.
+
+The JSON includes sorted reflected asset facts, ordered emitter stacks, node and pin data,
+connections, and declared Scratch Pad graphs. The snapshot excludes compiled VM facts, layout and
+editor comments. A local path or transient reference detected in the rendered text blocks export.
+Inspect identified gaps in Niagara, including unresolved private references and lightweight emitters
+without a standard stack. A successful review records the observed state. It does not establish
+rebuild coverage, compile success or visual equivalence.
+
 ## Conflicts and recovery
 
 Each successful export records the package and a digest of its exact bytes in
