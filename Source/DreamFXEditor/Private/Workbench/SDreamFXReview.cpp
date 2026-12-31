@@ -28,6 +28,7 @@ namespace UE::DreamFX::Editor
 	void SDreamFXReview::Construct(const FArguments& Args)
 	{
 		OnClose = Args._OnClose;
+		OnResult = Args._OnResult;
 		Layout();
 	}
 
@@ -45,6 +46,13 @@ namespace UE::DreamFX::Editor
 	bool SDreamFXReview::ConfirmSwitch() const
 	{
 		if (bBusy) { return false; }
+		if (Selection.Receipt && Selection.bNativeTransaction && Selection.Receipt->GetBoolField(TEXT("pendingSave"))
+			&& Target.IsValid() && Target->GetOutermost()->IsDirty())
+		{
+			return FMessageDialog::Open(EAppMsgType::YesNo,
+				WB("资产仍有未保存的改动。离开后请在 Niagara 中保存，继续？",
+					"The asset is still dirty. Leave this review and handle saving in Niagara?")) == EAppReturnType::Yes;
+		}
 		return Selection.Original.Equals(Selection.Proposed, ESearchCase::CaseSensitive) ||
 			FMessageDialog::Open(EAppMsgType::YesNo, WB("放弃未应用的局部改动？", "Discard the unapplied scope edit?")) == EAppReturnType::Yes;
 	}

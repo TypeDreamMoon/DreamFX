@@ -108,7 +108,20 @@ namespace UE::DreamFX::Editor
 		bChinese = Workbench::ChineseOverride.Get(
 			FInternationalization::Get().GetCurrentLanguage()->GetTwoLetterISOLanguageName() == TEXT("zh"));
 		Preview = SNew(SDreamFXPreview).Tag("Preview");
-		Review = SNew(SDreamFXReview).OnClose(FSimpleDelegate::CreateSPLambda(this, [this]{ bReview = false; }));
+		Review = SNew(SDreamFXReview)
+			.OnClose(FSimpleDelegate::CreateSPLambda(this, [this]{ bReview = false; }))
+			.OnResult(SDreamFXReview::FOnReviewResult::CreateSPLambda(this, [this](UNiagaraSystem* Draft)
+			{
+				if (Draft)
+				{
+					const float Position = Preview->Position();
+					const bool bPlaying = Preview->Playing();
+					Preview->Load(Draft, EPreviewSource::ProjectAsset, Preview->PlaybackDuration());
+					Preview->Seek(Position);
+					Preview->Play(bPlaying);
+				}
+				RefreshState();
+			}));
 		Layout();
 		if (Args._InitialSystem) { Load(Args._InitialSystem); }
 		else { SelectTemplate(0); }

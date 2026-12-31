@@ -14,7 +14,10 @@ namespace UE::DreamFX::Editor
 	class SDreamFXReview final : public SCompoundWidget
 	{
 	public:
+		DECLARE_DELEGATE_OneParam(FOnReviewResult, UNiagaraSystem*);
+
 		SLATE_BEGIN_ARGS(SDreamFXReview) {}
+			SLATE_EVENT(FOnReviewResult, OnResult)
 			SLATE_EVENT(FSimpleDelegate, OnClose)
 		SLATE_END_ARGS()
 
@@ -44,6 +47,8 @@ namespace UE::DreamFX::Editor
 		void PublishValue();
 		void RestoreSource(bool bUndo);
 		void BuildSource();
+		void SaveNative();
+		TSharedRef<SWidget> NativeResult();
 		void AcceptResult(const TSharedRef<FJsonObject>& Request);
 		TSharedRef<SWidget> EditResult();
 		TSharedRef<FJsonObject> ValueRequest(const TCHAR* Action) const;
@@ -71,6 +76,7 @@ namespace UE::DreamFX::Editor
 		FString SourceFile;
 
 		FSimpleDelegate OnClose;
+		FOnReviewResult OnResult;
 		bool bChinese = false;
 		TWeakObjectPtr<UNiagaraSystem> Target;
 		TSharedPtr<FJsonObject> Report;

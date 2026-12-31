@@ -2,6 +2,18 @@
 
 #if WITH_DEV_AUTOMATION_TESTS && !UE_BUILD_SHIPPING
 #include "DreamFXParser.h"
+#include "Adapter/DreamFXNiagaraAdapter.h"
+#include "Generation/DreamFXGenerator.h"
+#include "Generation/DreamFXProvenance.h"
+#include "Interfaces/IPluginManager.h"
+#include "Misc/PackageName.h"
+#include "Misc/SecureHash.h"
+#include "Native/DreamFXNativeService.h"
+#include "NiagaraEmitter.h"
+#include "NiagaraEmitterHandle.h"
+#include "NiagaraScript.h"
+#include "UObject/StrongObjectPtr.h"
+#include "Widgets/Input/SCheckBox.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
@@ -307,6 +319,12 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 				Test.TestTrue(TEXT("backup exists"), FPaths::FileExists(Backup));
 				Test.TestFalse(TEXT("same preview cannot overwrite newer source"), Session.Apply(Original.Get(), Backup, Error));
 			}
+			if (Index == Catalog.Num() - 1 && !CheckNativeReview(Stage.ToSharedRef()))
+			{
+				const auto Details = StaticCastSharedPtr<SMultiLineEditableTextBox>(Find(Window, TEXT("ScopeDetails"), true));
+				if (Details) { Test.AddError(Details->GetText().ToString()); }
+				return Fail(TEXT("native scope review, draft or selected save failed"));
+			}
 			++Index;
 			return Next(EPhase::SelectDraft, 12);
 		}
@@ -377,6 +395,102 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 			return Click(TEXT("Reload")) && !Shown(TEXT("RedoSource"))
 				&& CheckScope(TEXT("SourceOutline"), TEXT("/user/Size"), TEXT("float Size = 7.0"))
 				&& Click(TEXT("CloseReview"));
+		}
+
+		// Check the Niagara parameter store directly, independent of the displayed review.
+		static bool HasGravity(UNiagaraSystem* System, float Z)
+		{
+			if (!System || System->GetEmitterHandles().Num() != 1) { return false; }
+			const auto* Data = System->GetEmitterHandles()[0].GetEmitterData();
+			if (!Data || !Data->UpdateScriptProps.Script) { return false; }
+			const auto& Store = Data->UpdateScriptProps.Script->RapidIterationParameters;
+			for (const auto& Var : Store.ReadParameterVariables())
+			{
+				if (Var.GetName().ToString().EndsWith(TEXT(".Gravity"))
+					&& Var.GetType() == FNiagaraTypeDefinition::GetVec3Def())
+				{
+					const uint8* Bytes = Store.GetParameterData(Var);
+					const FVector3f Expected(0.f, 0.f, Z);
+					return Bytes && FMemory::Memcmp(Bytes, &Expected, sizeof(Expected)) == 0;
+				}
+			}
+			return false;
+		}
+
+		bool CheckNativeReview(const TSharedRef<SDreamFXPreview>& Stage)
+		{
+			const auto Plugin = IPluginManager::Get().FindPlugin(TEXT("DreamFX"));
+			if (!Plugin) { return false; }
+			FGenerateOptions Options;
+			Options.bTemplatePreview = true;
+			Options.bSave = false;
+			FDiagnosticSink Diagnostics;
+			const auto Built = FGenerator::GenerateFromFile(Plugin->GetBaseDir() / TEXT("DreamSource/FX/CheatSheet/NS_CheatSheetSparks.dfs"),
+				Options, Diagnostics);
+			if (!Built.bSucceeded || !Built.System || Diagnostics.HasErrors()) { Test.AddError(Diagnostics.FormatAll()); return false; }
+			const FString Name = TEXT("NS_Review_") + RunId;
+			const FString Path = TEXT("/Game/Effects/") + Name;
+			const FString File = FPackageName::LongPackageNameToFilename(Path, FPackageName::GetAssetPackageExtension());
+			if (FindPackage(nullptr, *Path) || FPackageName::DoesPackageExist(Path) || FPaths::FileExists(File)) { return false; }
+			UPackage* Package = CreatePackage(*Path);
+			Package->MarkAsFullyLoaded();
+			TStrongObjectPtr<UNiagaraSystem> System(DuplicateObject<UNiagaraSystem>(Built.System, Package, FName(*Name)));
+			if (!System) { return false; }
+			System->ClearFlags(RF_Transient);
+			System->SetFlags(RF_Public | RF_Standalone | RF_Transactional);
+			FProvenance::Clear(System.Get());
+			System->SetBakeOutRapidIterationOnCook(false);
+			FCompileStateInfo State;
+			TArray<FString> Issues;
+			FNiagaraAdapter::RequestCompileAsync(System.Get(), true);
+			if (!FNiagaraAdapter::WaitAndCollect(System.Get(), false, State, Issues) || FPaths::FileExists(File)
+				|| !FNiagaraAdapter::SaveSystem(System.Get(), Issues))
+			{
+				Test.AddError(TEXT("Cannot create native test asset. ") + FString::Join(Issues, TEXT(", ")));
+				return false;
+			}
+			const FMD5Hash Before = FMD5Hash::HashFile(*File);
+			if (!Before.IsValid() || !HasGravity(System.Get(), -680.f)) { return false; }
+			Test.AddInfo(TEXT("Native workbench fixture: ") + File);
+			FDreamFXWorkbench::Open(System.Get());
+			if (!Click(TEXT("Review"))) { return false; }
+			const auto Request = MakeShared<FJsonObject>();
+			Request->SetStringField(TEXT("action"), TEXT("readScope"));
+			Request->SetStringField(TEXT("asset"), System->GetPathName());
+			Request->SetStringField(TEXT("scope"), TEXT("Gravity"));
+			const auto Read = MakeShared<FJsonObject>();
+			FString Error;
+			if (!RunNativeAction(Request, Read, Error)) { Test.AddError(Error); return false; }
+			const FString Address = Read->GetStringField(TEXT("scope"));
+			auto SelectGravity = [&]
+			{
+				if (!Click(TEXT("AssetOutline"))) { return false; }
+				for (int32 Page = 0; Page < 16; ++Page)
+				{
+					if (const auto Row = ScopeRow(Window, Address))
+					{
+						Row->SimulateClick();
+						return Shown(TEXT("ScopeValue"));
+					}
+					const auto More = Find(Window, TEXT("NextScopes"), true);
+					if (!More || !More->IsEnabled() || !Click(TEXT("NextScopes"))) { break; }
+				}
+				return false;
+			};
+			if (!SelectGravity() || !EnterValue(TEXT("(0, 0, -450)")) || !Click(TEXT("PublishValue"))) { return false; }
+			Test.TestTrue(TEXT("draft is private"), HasGravity(Stage->Component()->GetAsset(), -450.f) && HasGravity(System.Get(), -680.f)
+				&& !Shown(TEXT("SaveNative")) && !Package->IsDirty() && FMD5Hash::HashFile(*File) == Before);
+			if (!Click(TEXT("Reload")) || !HasGravity(Stage->Component()->GetAsset(), -680.f) || !SelectGravity()) { return false; }
+			const auto Native = StaticCastSharedPtr<SCheckBox>(Find(Window, TEXT("NativeTransaction"), true));
+			if (!Native || Native->IsChecked()) { return false; }
+			Native->ToggleCheckedState();
+			if (!EnterValue(TEXT("(0, 0, -530)")) || !Click(TEXT("PublishValue"))) { return false; }
+			Test.TestTrue(TEXT("native apply is memory only"), Package->IsDirty() && FMD5Hash::HashFile(*File) == Before
+				&& HasGravity(System.Get(), -530.f) && !Shown(TEXT("PublishValue")));
+			if (!Click(TEXT("SaveNative"))) { return false; }
+			const FMD5Hash Saved = FMD5Hash::HashFile(*File);
+			return !Shown(TEXT("SaveNative")) && Saved.IsValid() && !(Saved == Before) && !Package->IsDirty()
+				&& HasGravity(System.Get(), -530.f) && Click(TEXT("Reload")) && HasGravity(Stage->Component()->GetAsset(), -530.f);
 		}
 
 		bool CheckCompilation(bool bStrict)

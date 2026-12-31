@@ -256,20 +256,30 @@ namespace UE::DreamFX::Editor
 			auto Actions = SNew(SHorizontalBox);
 			Actions->AddSlot().FillWidth(1)
 			[ Press("ReviseValue", "Edit", WB("继续编辑", "Revise"), [this]{ Selection.Proposal.Reset(); Layout(); }, T.Subtle) ];
-			if (Selection.bSource)
+			FText Caption = WB("保存到 .dfs", "Save to .dfs");
+			if (!Selection.bSource)
+			{
+				Caption = Selection.bNativeTransaction ? WB("应用到资产", "Apply to asset") : WB("应用到副本", "Apply to copy");
+			}
 			{
 				View->AddSlot().AutoHeight().Padding(0,0,0,6)
 				[
 					SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(T.Warning).Font(FTheme::Font(9))
 					.Text_Lambda([this]
 					{
-						return CanPublish() ? WB("仅保存此项到磁盘。请先处理外部编辑器的未保存文本。",
-							"Save one value to disk. Resolve unsaved external text first.") :
-							WB("请先处理未应用的预览参数。", "Resolve preview overrides in Parameters first.");
+						if (!CanPublish()) { return WB("请先处理未应用的预览参数。", "Resolve preview overrides in Parameters first."); }
+						if (Selection.bSource)
+						{
+							return WB("仅保存此项到磁盘。请先处理外部编辑器的未保存文本。",
+								"Save one value to disk. Resolve unsaved external text first.");
+						}
+						return Selection.bNativeTransaction ?
+							WB("仅更改内存中的原件，稍后单独保存。", "Edit the live original. Save separately.") :
+							WB("仅更改临时预览副本。", "Change the private preview only.");
 					})
 				];
 				Actions->AddSlot().FillWidth(1).Padding(5,0,0,0)
-				[ Press("PublishValue", "Check", WB("保存到 .dfs", "Save to .dfs"), [this]{ PublishValue(); }, T.Action,
+				[ Press("PublishValue", "Check", Caption, [this]{ PublishValue(); }, T.Action,
 					TAttribute<bool>::CreateLambda([this]{ return CanPublish(); })) ];
 			}
 			View->AddSlot().AutoHeight()[Actions];
@@ -321,7 +331,7 @@ namespace UE::DreamFX::Editor
 
 	void SDreamFXReview::PublishValue()
 	{
-		if (!CanPublish() || !Selection.bSource || !Selection.Detail || !Selection.Proposal || Selection.Receipt) { return; }
+		if (!CanPublish() || !Selection.Detail || !Selection.Proposal || Selection.Receipt) { return; }
 		const auto Request = ValueRequest(TEXT("applyEdit"));
 		Request->SetStringField(TEXT("reviewId"), Selection.Proposal->GetStringField(TEXT("reviewId")));
 		Request->SetArrayField(TEXT("selected"), { MakeShared<FJsonValueString>(Request->GetStringField(TEXT("scope"))) });
@@ -340,10 +350,28 @@ namespace UE::DreamFX::Editor
 			Selection.Original.Reset();
 			Selection.Proposed.Reset();
 			Report.Reset();
+			UNiagaraSystem* Draft = nullptr;
+			if (!Selection.bSource && !Selection.bNativeTransaction)
+			{
+				FString Path;
+				if (Result->TryGetStringField(TEXT("draftAsset"), Path) && !Path.IsEmpty())
+				{
+					Draft = FindObject<UNiagaraSystem>(nullptr, *Path);
+				}
+				if (!IsValid(Draft) || Draft->GetOuter() != GetTransientPackage() || !Draft->HasAnyFlags(RF_Transient)
+					|| Draft->HasAnyFlags(RF_Public | RF_Standalone) || Draft == Target.Get())
+				{
+					Draft = nullptr;
+					Selection.Problem = WB("找不到已验证的预览副本。", "The validated draft is unavailable.").ToString();
+				}
+			}
 			if (const auto Session = Tuning.Pin())
 			{
-				Session->ReadOnlyReason = WB("局部编辑后请重新加载。", "Reload after the scope edit.").ToString();
+				Session->ReadOnlyReason = Draft ?
+					WB("正在预览临时副本。重新加载可恢复原件。", "Viewing a draft. Reload to return to the original.").ToString() :
+					WB("局部编辑后请重新加载。", "Reload after the scope edit.").ToString();
 			}
+			OnResult.ExecuteIfBound(Draft);
 		}
 		else
 		{
@@ -396,10 +424,52 @@ namespace UE::DreamFX::Editor
 		Layout();
 	}
 
+	void SDreamFXReview::SaveNative()
+	{
+		const auto& Receipt = Selection.Receipt;
+		if (!CanPublish() || Selection.bSource || !Selection.bNativeTransaction || !Receipt
+			|| !Selection.Problem.IsEmpty() || !Receipt->GetBoolField(TEXT("pendingSave"))
+			|| Receipt->GetStringField(TEXT("asset")) != Selection.Location) { return; }
+		const auto Request = MakeShared<FJsonObject>();
+		Request->SetStringField(TEXT("action"), TEXT("saveSelected"));
+		Request->SetStringField(TEXT("scope"), Receipt->GetStringField(TEXT("scope")));
+		Request->SetStringField(TEXT("revision"), Receipt->GetStringField(TEXT("revision")));
+		Request->SetArrayField(TEXT("selected"), { MakeShared<FJsonValueString>(Selection.Location) });
+		AcceptResult(Request);
+	}
+
+	TSharedRef<SWidget> SDreamFXReview::NativeResult()
+	{
+		auto& T = Skin();
+		if (!Selection.bNativeTransaction)
+		{
+			return Label(WB("已应用到临时副本，原件未更改。", "Applied to a temporary copy only."), T.Text, 10);
+		}
+		if (!Selection.Receipt->GetBoolField(TEXT("pendingSave")))
+		{
+			if (!Selection.Receipt->GetBoolField(TEXT("saved")) || Selection.Receipt->GetBoolField(TEXT("dirty")))
+			{
+				return Label(WB("未能确认保存，请检查资产。", "Save unconfirmed. Inspect the asset."), T.Warning, 10);
+			}
+			return Label(WB("资产已保存，请重新加载。", "Asset saved. Reload to refresh."), T.Text, 10);
+		}
+		return SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight().Padding(0,0,0,6)
+			[
+				SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(T.Warning).Font(FTheme::Font(9))
+				.Text(WB("原件已更改，尚未保存。可在编辑器的撤销历史中检查此次重力修改。",
+					"Original changed in memory. Check Edit Niagara Gravity in the editor undo history."))
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[ Press("SaveNative", "Check", WB("仅保存此资产", "Save this asset only"), [this]{ SaveNative(); }, T.Action,
+				TAttribute<bool>::CreateLambda([this]{ return CanPublish(); })) ];
+	}
+
 	TSharedRef<SWidget> SDreamFXReview::EditResult()
 	{
 		auto& T = Skin();
 		if (!Selection.Problem.IsEmpty()) { return Label(WB("操作失败，请查看详情。", "Action failed. Check details."), T.Warning, 9); }
+		if (!Selection.bSource) { return NativeResult(); }
 		if (Selection.bBuildQueued)
 		{
 			return Label(WB("构建已排队，完成后请重新加载。", "Build queued. Reload after it finishes."), T.Muted, 9);

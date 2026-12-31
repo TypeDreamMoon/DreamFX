@@ -58,5 +58,21 @@ continuing. Changing the system or refreshing its outline ends this local histor
 **Build source** rechecks the revision and queues the usual [protected build](build-safety.md).
 Wait for the separate completion result before reloading.
 
+## Review an unmanaged system
+
+Choose **Asset outline** and select a supported unbound CPU `GravityForce.Gravity` input.
+**Review edit** then **Apply to copy** puts a temporary draft in the viewport. **Reload** returns
+to the original. The outline and compile checks continue to target the selected original.
+
+To edit the original, enable **Allow native transaction** before reviewing. The service needs a
+clean, saved project system with rapid iteration enabled and a current VM. The editor must be idle
+outside PIE. **Apply to asset** changes its in-memory value in a named Unreal transaction.
+Inspect **Edit Niagara Gravity** in the editor's undo history before undoing anything.
+**Save this asset only** submits the exact object and the revision returned by the transaction.
+It will not save unrelated assets. Check the backup manifest or failure instructions in the receipt.
+Reload to see the saved defaults.
+
 The opt-in [Workbench interaction test](workbench.md#verify-in-a-test-host) exercises these controls
-in a real Slate window.
+in a real Slate window. It also generates a unique `/Game/Effects/NS_Review_<id>` test asset from
+the bundled sparks sample, checks the live Niagara parameter store and package bytes, and retains
+the fixture and recovery evidence in the isolated host.
