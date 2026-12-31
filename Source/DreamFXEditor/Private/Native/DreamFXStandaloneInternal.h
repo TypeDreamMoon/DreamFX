@@ -19,6 +19,9 @@ namespace UE::DreamFX::Editor::Standalone
 
 	bool CheckKeys(const FJsonObject& Object, std::initializer_list<const TCHAR*> Keys, FString& Error);
 
+	bool BuildEmitter(const FJsonObject& Declaration, FBuild& Build, FString& Error);
+	bool PrepareEmitter(UObject* Object, const FBuild& Build, FString& Error);
+	bool DescribeEmitter(UObject* Object, const TSharedRef<FJsonObject>& Result, FString& Error);
 	bool BuildFunction(const FJsonObject& Declaration, FBuild& Build, FString& Error);
 	bool DescribeFunction(UObject* Object, const TSharedRef<FJsonObject>& Result, FString& Error);
 }

@@ -41,7 +41,7 @@ namespace UE::DreamFX::Editor::Standalone
 		// An asset summary is not a lossless source export or a hand-edit baseline.
 		Result->SetBoolField(TEXT("canReplace"), false);
 		Result->SetBoolField(TEXT("canRebuildFromSummary"), false);
-		return DescribeFunction(Object, Result, Error);
+		return Kind == TEXT("Emitter") ? DescribeEmitter(Object, Result, Error) : DescribeFunction(Object, Result, Error);
 	}
 
 	static bool Available(const FString& Package, const FString& File, FString& Error)
@@ -88,6 +88,7 @@ namespace UE::DreamFX::Editor::Standalone
 		if (!Asset) { Error = TEXT("Could not instantiate ") + ObjectPath; return false; }
 		Asset->SetFlags(RF_Public | RF_Standalone | RF_Transactional);
 		Package->SetAssetAccessSpecifier(EAssetAccessSpecifier::Public);
+		if (Kind == TEXT("Emitter") && !PrepareEmitter(Asset, Build, Error)) { return false; }
 		if (!Describe(Asset, Kind, ObjectPath, Result, Error)) { return false; }
 		if (Result->GetStringField(TEXT("version")) != Build.Version.ToString())
 		{
@@ -142,9 +143,9 @@ namespace UE::DreamFX::Editor
 		Request->TryGetStringField(TEXT("action"), Action);
 		Request->TryGetStringField(TEXT("kind"), Kind);
 		Request->TryGetStringField(TEXT("asset"), Package);
-		if (Kind != TEXT("Function"))
+		if (Kind != TEXT("Function") && Kind != TEXT("Emitter"))
 		{
-			Error = TEXT("Expected standalone kind Function.");
+			Error = TEXT("Expected standalone kind Emitter or Function.");
 			return false;
 		}
 		if (!Package.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive)
@@ -192,7 +193,10 @@ namespace UE::DreamFX::Editor
 			return false;
 		}
 		if (!Available(Package, File, Error)) { return false; }
-		if (!BuildFunction(**Declaration, Build, Error)) { return false; }
+		const bool bReady = Kind == TEXT("Emitter")
+			? BuildEmitter(**Declaration, Build, Error)
+			: BuildFunction(**Declaration, Build, Error);
+		if (!bReady) { return false; }
 		return Publish(Build, Kind, File, ObjectPath, Result, Error);
 	}
 }
