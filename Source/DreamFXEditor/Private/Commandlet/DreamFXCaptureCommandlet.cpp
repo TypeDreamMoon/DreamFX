@@ -1,6 +1,7 @@
 #include "Commandlet/DreamFXCaptureCommandlet.h"
 
 #include "Commandlet/DreamFXCaptureSettings.h"
+#include "Commandlet/DreamFXCapturePass.h"
 #include "Algo/Count.h"
 #include "AssetCompilingManager.h"
 #include "CanvasTypes.h"
@@ -129,6 +130,19 @@ namespace UE::DreamFX::Capture
 		{
 			return FString::Printf(TEXT("Cannot load Niagara system %s. Build the source first."), *Object);
 		}
+		return RenderPass(System.Get(), Settings, Directory, Report, Frames, nullptr);
+	}
+
+	FString RenderPass(UNiagaraSystem* InSystem, const FSettings& Settings, const FString& Directory,
+		FJsonObject& Report, TArray<TSharedPtr<FJsonValue>>& Frames, TArray<TArray<FColor>>* Samples)
+	{
+		const bool bCommandlet = IsRunningCommandlet();
+		if (!IsInGameThread() || !IsValid(InSystem) || !Frames.IsEmpty() || !FApp::CanEverRender() || !GDynamicRHI
+			|| GUsingNullRHI || (bCommandlet && (!GIsClient || !IsAllowCommandletRendering())))
+		{
+			return TEXT("A valid system and a rendering RHI are required.");
+		}
+		TStrongObjectPtr<UNiagaraSystem> System(InSystem);
 		bool bHasGPU = false;
 		bool bDeterministic = System->NeedsDeterminism() || Settings.Seed.IsSet();
 		for (const FNiagaraEmitterHandle& Handle : System->GetEmitterHandles())
@@ -141,10 +155,16 @@ namespace UE::DreamFX::Capture
 			}
 		}
 		Report.SetBoolField(TEXT("hasGpuEmitters"), bHasGPU);
+		if (bHasGPU && !bCommandlet)
+		{
+			// An editor owns an in-progress RHI frame. GPU simulation needs a real
+			// begin/end pair per tick, which the synchronous editor protocol cannot drive.
+			return TEXT("GPU capture requires the offscreen commandlet. Use native -RenderNative on a closed host.");
+		}
 		Report.SetBoolField(TEXT("deterministic"), bDeterministic);
 		if (Settings.Seed.IsSet())
 		{
-			// Only in this commandlet process. Never save or change compiled emitter random modes.
+			// The commandlet owns its process. Live callers supply a private duplicate.
 			FBoolProperty* Property = FindFProperty<FBoolProperty>(UNiagaraSystem::StaticClass(), TEXT("bDeterminism"));
 			if (!Property)
 			{
@@ -153,7 +173,7 @@ namespace UE::DreamFX::Capture
 			Property->SetPropertyValue_InContainer(System.Get(), true);
 		}
 		System->WaitForCompilationComplete(true, false);
-		FAssetCompilingManager::Get().FinishAllCompilation();
+		if (bCommandlet) { FAssetCompilingManager::Get().FinishAllCompilation(); }
 		if (!System->IsReadyToRun() || !System->IsValid())
 		{
 			return TEXT("Niagara system is invalid or compilation is incomplete.");
@@ -213,8 +233,8 @@ namespace UE::DreamFX::Capture
 		Component->SetRandomSeedOffset(Settings.Seed.Get(0));
 		Preview.AddComponent(Component, FTransform::Identity);
 		Component->Activate(true);
-		FAssetCompilingManager::Get().FinishAllCompilation();
-		if (GShaderCompilingManager)
+		if (bCommandlet) { FAssetCompilingManager::Get().FinishAllCompilation(); }
+		if (bCommandlet && GShaderCompilingManager)
 		{
 			GShaderCompilingManager->FinishAllCompilation();
 		}
@@ -228,27 +248,33 @@ namespace UE::DreamFX::Capture
 		{
 			// Tick only the preview world. TickEngine also ticks unrelated editor tools,
 			// which can try to access an absent Slate application during commandlets.
-			FApp::SetDeltaTime(Settings.Step);
-			++GFrameCounter;
-			ENQUEUE_RENDER_COMMAND(DreamFXBeginFrame)([](FRHICommandListImmediate& RHICmdList)
+			if (bCommandlet)
 			{
-				++GFrameNumberRenderThread;
-				FCoreDelegates::OnBeginFrameRT.Broadcast();
-			});
+				FApp::SetDeltaTime(Settings.Step);
+				++GFrameCounter;
+				ENQUEUE_RENDER_COMMAND(DreamFXBeginFrame)([](FRHICommandListImmediate& RHICmdList)
+				{
+					++GFrameNumberRenderThread;
+					FCoreDelegates::OnBeginFrameRT.Broadcast();
+				});
+			}
 			World->Tick(LEVELTICK_All, float(Settings.Step));
 			World->SendAllEndOfFrameUpdates();
 			// A mesh renderer may request its material usage permutation only when
 			// the first particles spawn. Do not record the temporary fallback.
-			if (GShaderCompilingManager && (Tick == 1 || GShaderCompilingManager->IsCompiling()))
+			if (bCommandlet && GShaderCompilingManager && (Tick == 1 || GShaderCompilingManager->IsCompiling()))
 			{
 				GShaderCompilingManager->FinishAllCompilation();
 			}
 			Render(*World, *Target, Settings, Tick);
-			ENQUEUE_RENDER_COMMAND(DreamFXEndFrame)([](FRHICommandListImmediate& RHICmdList)
+			if (bCommandlet)
 			{
-				FCoreDelegates::OnEndFrameRT.Broadcast();
-				RHICmdList.EndFrame();
-			});
+				ENQUEUE_RENDER_COMMAND(DreamFXEndFrame)([](FRHICommandListImmediate& RHICmdList)
+				{
+					FCoreDelegates::OnEndFrameRT.Broadcast();
+					RHICmdList.EndFrame();
+				});
+			}
 			if (Tick != Settings.TickForFrame(Frames.Num()))
 			{
 				continue;
@@ -262,20 +288,24 @@ namespace UE::DreamFX::Capture
 			const int32 Count = CountVisiblePixels(Pixels, Empty);
 			bAnyVisible |= Count > 0;
 			const FString File = FString::Printf(TEXT("frame_%04d.png"), Frames.Num());
-			TArray64<uint8> PNG;
-			FImageUtils::PNGCompressImageArray(Settings.Width, Settings.Height, Pixels, PNG);
-			if (PNG.IsEmpty() || !FFileHelper::SaveArrayToFile(PNG, *(Directory / File)))
+			if (!Directory.IsEmpty())
 			{
-				return TEXT("Cannot save ") + File;
+				TArray64<uint8> PNG;
+				FImageUtils::PNGCompressImageArray(Settings.Width, Settings.Height, Pixels, PNG);
+				if (PNG.IsEmpty() || !FFileHelper::SaveArrayToFile(PNG, *(Directory / File)))
+				{
+					return TEXT("Cannot save ") + File;
+				}
 			}
+			if (Samples) { Samples->Add(MoveTemp(Pixels)); }
 			TSharedRef<FJsonObject> Frame = MakeShared<FJsonObject>();
 			Frame->SetNumberField(TEXT("index"), Frames.Num());
 			Frame->SetNumberField(TEXT("time"), Tick * Settings.Step);
-			Frame->SetStringField(TEXT("file"), File);
+			if (!Directory.IsEmpty()) { Frame->SetStringField(TEXT("file"), File); }
 			Frame->SetNumberField(TEXT("changedPixels"), Count);
 			Frame->SetBoolField(TEXT("blank"), Count == 0);
 			Frames.Add(MakeShared<FJsonValueObject>(Frame));
-			UE_LOG(LogDreamFXCapture, Display, TEXT("%s at %.6fs: %d visible pixels"), *File, Tick * Settings.Step, Count);
+			if (!Directory.IsEmpty()) { UE_LOG(LogDreamFXCapture, Display, TEXT("%s at %.6fs: %d visible pixels"), *File, Tick * Settings.Step, Count); }
 		}
 		return bAnyVisible ? FString() : TEXT("Every frame is blank. Check framing, simulation time and renderer support.");
 	}
