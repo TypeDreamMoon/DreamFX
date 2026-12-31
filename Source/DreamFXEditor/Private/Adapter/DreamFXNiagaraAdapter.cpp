@@ -5833,7 +5833,8 @@ namespace UE::DreamFX::Editor
 	}
 
 	bool FNiagaraAdapter::BeginSimulationStageEdit(const FStackAddress& EmitterAddress,
-		const UE::DreamFX::FSimulationStageSpec& Spec, int32 DeclarationIndex, TArray<FString>& OutErrors)
+		const UE::DreamFX::FSimulationStageSpec& Spec, int32 DeclarationIndex, TArray<FString>& OutErrors,
+		FGuid* OutRestoreId)
 	{
 		FOpTimer OpTimer(TEXT("BeginSimulationStageEdit"));
 		UNiagaraSystem* System = EmitterAddress.System;
@@ -5885,8 +5886,13 @@ namespace UE::DreamFX::Editor
 					*Existing->SimulationStageName.ToString(), *Spec.Name));
 				return false;
 			}
-			if (Existing->SimulationStageName == StageName && Stage == nullptr)
+			if (Existing->SimulationStageName == StageName)
 			{
+				if (Stage)
+				{
+					OutErrors.Add(TEXT("Ambiguous simulation stage name: ") + Spec.Name);
+					return false;
+				}
 				UNiagaraSimulationStageGeneric* AsGeneric = Cast<UNiagaraSimulationStageGeneric>(Existing);
 				if (AsGeneric == nullptr)
 				{
@@ -5904,8 +5910,8 @@ namespace UE::DreamFX::Editor
 			}
 		}
 
-		FGuid PreviousId;
-		if (Stage == nullptr)
+		const bool bNew = Stage == nullptr;
+		if (bNew)
 		{
 			// The engine UI's own recipe (NiagaraStackEmitterPropertiesGroup.cpp, AddSimulationStage):
 			// stage object on the emitter, script owned BY the stage, source shared with the emitter.
@@ -5920,31 +5926,31 @@ namespace UE::DreamFX::Editor
 			Stage->Script->SetUsage(ENiagaraScriptUsage::ParticleSimulationStageScript);
 			Stage->Script->SetLatestSource(Data->GraphSource);
 			Stage->SimulationStageName = StageName;
-			Emitter->AddSimulationStage(Stage, Instance.Version);
-		}
-		else
-		{
-			PreviousId = Stage->Script->GetUsageId();
 		}
 
-		// Park on zero: script first, then the output node that carried the previous id (a fresh
-		// stage has neither yet -- EnsureUsageOutputNode builds it below).
-		Stage->Script->SetUsageId(FGuid());
-		if (PreviousId != FGuid())
+		// Prepare the output at its normal address before borrowing zero. No
+		// failing graph operation may strand an installed script in the edit slot.
+		const auto Usage = ENiagaraScriptUsage::ParticleSimulationStageScript;
+		const FGuid PreviousId = bNew ? DurableStageId(*Stage) : Stage->Script->GetUsageId();
+		const FGuid RestoreId = PreviousId.IsValid() ? PreviousId : DurableStageId(*Stage);
+		if (!RestoreId.IsValid() || (PreviousId.IsValid() && FindUsageOutputNode(*Graph, Usage, FGuid()))
+			|| ((bNew || !PreviousId.IsValid()) && FindUsageOutputNode(*Graph, Usage, RestoreId)))
 		{
-			if (UNiagaraNode* OldNode = FindUsageOutputNode(*Graph,
-				ENiagaraScriptUsage::ParticleSimulationStageScript, PreviousId))
-			{
-				SetOutputNodeUsageId(*OldNode, FGuid());
-			}
-		}
-
-		UNiagaraNode* OutputNode = EnsureUsageOutputNode(*Graph,
-			ENiagaraScriptUsage::ParticleSimulationStageScript, FGuid(), OutErrors);
-		if (OutputNode == nullptr)
-		{
+			OutErrors.Add(TEXT("Occupied or invalid stage edit address for ") + Spec.Name);
 			return false;
 		}
+		UNiagaraNode* OutputNode = EnsureUsageOutputNode(*Graph, Usage, PreviousId, OutErrors);
+		if (!OutputNode) { return false; }
+		DropSharedContext(System);
+		if (PreviousId.IsValid() && !SetOutputNodeUsageId(*OutputNode, FGuid()))
+		{
+			OutErrors.Add(TEXT("Cannot focus the output of stage ") + Spec.Name);
+			return false;
+		}
+		Stage->Script->Modify();
+		Stage->Script->SetUsageId(FGuid());
+		if (bNew) { Emitter->AddSimulationStage(Stage, Instance.Version); }
+		if (OutRestoreId) { *OutRestoreId = RestoreId; }
 
 		// Declaration order is stage order; the engine exports the move.
 		const int32 StageCount = Data->GetSimulationStages().Num();
@@ -5957,7 +5963,8 @@ namespace UE::DreamFX::Editor
 	}
 
 	bool FNiagaraAdapter::EndSimulationStageEdit(const FStackAddress& EmitterAddress,
-		const UE::DreamFX::FSimulationStageSpec& Spec, TArray<FString>& OutErrors)
+		const UE::DreamFX::FSimulationStageSpec& Spec, TArray<FString>& OutErrors,
+		FGuid RestoreId, bool bApplyConfiguration)
 	{
 		FOpTimer OpTimer(TEXT("EndSimulationStageEdit"));
 		UNiagaraSystem* System = EmitterAddress.System;
@@ -5999,6 +6006,26 @@ namespace UE::DreamFX::Editor
 		FEpochGuard Epoch(System);
 		System->Modify();
 		Instance.Emitter->Modify();
+
+		// Neither setting properties nor resolving bindings requires a zero-id
+		// stack. Release it before any configuration check that can fail.
+		const FGuid Durable = RestoreId.IsValid() ? RestoreId : DurableStageId(*Stage);
+		const auto Usage = ENiagaraScriptUsage::ParticleSimulationStageScript;
+		DropSharedContext(System);
+		UNiagaraNode* OutputNode = FindUsageOutputNode(*Graph, Usage, FGuid());
+		if (!Durable.IsValid() || !OutputNode || FindUsageOutputNode(*Graph, Usage, Durable)
+			|| !SetOutputNodeUsageId(*OutputNode, Durable))
+		{
+			OutErrors.Add(TEXT("Cannot restore the script and output address of stage ") + Spec.Name);
+			return false;
+		}
+		Stage->Script->Modify();
+		Stage->Script->SetUsageId(Durable);
+		ON_SCOPE_EXIT
+		{
+			OutputNode->MarkNodeRequiresSynchronization(TEXT("DreamFX simulation stage id"), true);
+		};
+		if (!bApplyConfiguration) { return true; }
 
 		// The configuration lands here, after the stack: the data interface binding names a graph
 		// parameter the stack writes are what create, so resolving its type any earlier reads a
@@ -6224,21 +6251,6 @@ namespace UE::DreamFX::Editor
 			return false;
 		}
 
-		// The end of the time slice: the stage moves to the engine's own id convention (its merge
-		// id -- the same id the stack UI assigns at creation), script and output node in lockstep.
-		const FGuid Durable = DurableStageId(*Stage);
-		UNiagaraNode* OutputNode = FindUsageOutputNode(*Graph,
-			ENiagaraScriptUsage::ParticleSimulationStageScript, FGuid());
-		if (OutputNode == nullptr || !SetOutputNodeUsageId(*OutputNode, Durable))
-		{
-			OutErrors.Add(FString::Printf(
-				TEXT("Stage '%s' has no zero-id output node to move to its durable id."), *Spec.Name));
-			return false;
-		}
-		Stage->Script->SetUsageId(Durable);
-
-		OutputNode->MarkNodeRequiresSynchronization(TEXT("DreamFX simulation stage id"),
-			/*bRaiseGraphNeedsRecompile=*/true);
 		return true;
 	}
 
@@ -6359,27 +6371,36 @@ namespace UE::DreamFX::Editor
 			// Park on zero to make the stack addressable, clear it (the module nodes hang off the
 			// output node and would otherwise stay behind as orphans), then take the stage, its
 			// output node and the parked id out together.
-			const FGuid OldId = Stage->Script != nullptr ? Stage->Script->GetUsageId() : FGuid();
-			if (Stage->Script != nullptr && OldId != FGuid())
+			const auto Usage = ENiagaraScriptUsage::ParticleSimulationStageScript;
+			const FGuid OldId = Stage->Script ? Stage->Script->GetUsageId() : FGuid();
+			const FGuid RestoreId = OldId.IsValid() ? OldId : DurableStageId(*Stage);
+			UNiagaraNode* Output = FindUsageOutputNode(*Graph, Usage, OldId);
+			DropSharedContext(System);
+			if (!Stage->Script || !Output || !RestoreId.IsValid()
+				|| (OldId.IsValid() && FindUsageOutputNode(*Graph, Usage, FGuid()))
+				|| (!OldId.IsValid() && FindUsageOutputNode(*Graph, Usage, RestoreId))
+				|| !SetOutputNodeUsageId(*Output, FGuid()))
 			{
-				Stage->Script->SetUsageId(FGuid());
-				if (UNiagaraNode* OldNode = FindUsageOutputNode(*Graph,
-					ENiagaraScriptUsage::ParticleSimulationStageScript, OldId))
-				{
-					SetOutputNodeUsageId(*OldNode, FGuid());
-				}
+				OutErrors.Add(TEXT("Cannot isolate the stage for removal: ") + Stage->SimulationStageName.ToString());
+				return false;
 			}
-
-			TArray<FString> ClearErrors;
-			ClearScriptStack(EmitterAddress.WithScript(TEXT("ParticleSimulationStageScript")), ClearErrors);
-
+			Stage->Script->Modify();
+			Stage->Script->SetUsageId(FGuid());
+			const bool bCleared = ClearScriptStack(EmitterAddress.WithScript(TEXT("ParticleSimulationStageScript")), OutErrors);
+			DropSharedContext(System);
+			// Restore even before successful removal so no callback can observe
+			// another stage occupying zero while the array is being modified.
+			Output = FindUsageOutputNode(*Graph, Usage, FGuid());
+			if (!Output || !SetOutputNodeUsageId(*Output, RestoreId))
+			{
+				OutErrors.Add(TEXT("Cannot restore the stage output after clearing: ") + Stage->SimulationStageName.ToString());
+				return false;
+			}
+			Stage->Script->SetUsageId(RestoreId);
+			if (!bCleared) { return false; }
 			Instance.Emitter->RemoveSimulationStage(Stage, Instance.Version);
-			if (UNiagaraNode* OutputNode = FindUsageOutputNode(*Graph,
-				ENiagaraScriptUsage::ParticleSimulationStageScript, FGuid()))
-			{
-				Graph->Modify();
-				Graph->RemoveNode(OutputNode);
-			}
+			Graph->Modify();
+			Graph->RemoveNode(Output);
 			++OutRemoved;
 		}
 		return true;

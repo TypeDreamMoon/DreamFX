@@ -4701,41 +4701,33 @@ namespace UE::DreamFX::Editor
 				{
 					const FPlannedSimulationStage& Stage = Emitter.SimulationStages[StageIndex];
 					Errors.Reset();
+					FGuid RestoreId;
 					if (!FNiagaraAdapter::BeginSimulationStageEdit(EmitterAddress, Stage.Spec,
-						StageIndex, Errors))
+						StageIndex, Errors, &RestoreId))
 					{
 						ReportAdapterErrors(Errors, TEXT("DFX5032"), Stage.Location, Diagnostics);
 						return false;
 					}
 
-					// Same reason as the event pass: regeneration reuses the output node, and the
-					// previous build's module nodes still hang off it.
+					// Always close the edit, including failed clears, module writes
+					// and deferred bindings. Only a complete stack may apply settings.
 					Errors.Reset();
-					if (!FNiagaraAdapter::ClearScriptStack(
-						EmitterAddress.WithScript(Stage.Stack.ScriptName), Errors))
-					{
-						ReportAdapterErrors(Errors, TEXT("DFX5032"), Stage.Location, Diagnostics);
-						return false;
-					}
-
+					bool bWritten = FNiagaraAdapter::ClearScriptStack(
+						EmitterAddress.WithScript(Stage.Stack.ScriptName), Errors);
+					if (!bWritten) { ReportAdapterErrors(Errors, TEXT("DFX5032"), Stage.Location, Diagnostics); }
 					TArray<FDeferredSelfReference> StageSelfRefs;
-					if (!ApplyStack(EmitterAddress, Stage.Stack, Diagnostics, OutModuleLocations,
+					bWritten = bWritten && ApplyStack(EmitterAddress, Stage.Stack, Diagnostics, OutModuleLocations,
 						&StageSelfRefs, &OutDeclared,
-						&OutNodeNames.Add(EmitterStackKey(Emitter.Name, MakeStageStackKey(StageIndex, Stage.Stack.ScriptName)))))
-					{
-						return false;
-					}
-					if (!ResolveSelfReferences(StageSelfRefs))
-					{
-						return false;
-					}
+						&OutNodeNames.Add(EmitterStackKey(Emitter.Name, MakeStageStackKey(StageIndex, Stage.Stack.ScriptName))))
+						&& ResolveSelfReferences(StageSelfRefs);
 
 					Errors.Reset();
-					if (!FNiagaraAdapter::EndSimulationStageEdit(EmitterAddress, Stage.Spec, Errors))
+					if (!FNiagaraAdapter::EndSimulationStageEdit(EmitterAddress, Stage.Spec, Errors, RestoreId, bWritten))
 					{
 						ReportAdapterErrors(Errors, TEXT("DFX5032"), Stage.Location, Diagnostics);
 						return false;
 					}
+					if (!bWritten) { return false; }
 				}
 
 				TArray<FName> DeclaredNames;

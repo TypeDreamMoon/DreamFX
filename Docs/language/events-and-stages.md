@@ -94,6 +94,11 @@ the existing stages. The check includes static switches, disabled modules, scrip
 input values. A missing or ambiguous live script or graph output disqualifies that shortcut.
 Native children return to the parent baseline before applying stage overrides.
 
+A failed stack write or invalid stage setting releases the temporary edit id on both the script
+and its output. Correct the source and rebuild the same system. `DreamFX.Reorder.StageRecovery`
+checks an aborted write and an invalid second stage followed by a successful retry. Releasing
+the id does not roll back earlier in-memory edits.
+
 | Header argument | Meaning |
 | --- | --- |
 | `DataInterface` | the grid the stage iterates over (one thread per cell rather than per particle); it already implies the iteration source |

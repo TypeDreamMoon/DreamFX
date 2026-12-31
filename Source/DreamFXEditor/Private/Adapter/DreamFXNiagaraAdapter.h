@@ -1171,15 +1171,17 @@ namespace UE::DreamFX::Editor
 		 */
 		static bool BeginSimulationStageEdit(const FStackAddress& EmitterAddress,
 			const UE::DreamFX::FSimulationStageSpec& Spec, int32 DeclarationIndex,
-			TArray<FString>& OutErrors);
+			TArray<FString>& OutErrors, FGuid* OutRestoreId = nullptr);
 
 		/**
 		 * Applies the spec's configuration and ends the time slice: script and output node move to
 		 * the durable id in lockstep. Configuration lands HERE, after the stack, because the data
 		 * interface binding names a graph parameter that only exists once the stack wrote it.
+		 * On a failed stack write, pass false to release the slot without applying the spec.
 		 */
 		static bool EndSimulationStageEdit(const FStackAddress& EmitterAddress,
-			const UE::DreamFX::FSimulationStageSpec& Spec, TArray<FString>& OutErrors);
+			const UE::DreamFX::FSimulationStageSpec& Spec, TArray<FString>& OutErrors,
+			FGuid RestoreId = FGuid(), bool bApplyConfiguration = true);
 
 		/** Move existing stages only after matching all named scripts and outputs one-to-one. */
 		static bool ReorderSimulationStages(const FStackAddress& EmitterAddress, const TArray<FName>& Order,

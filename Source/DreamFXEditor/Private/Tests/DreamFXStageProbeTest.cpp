@@ -3,6 +3,13 @@
 #if WITH_AUTOMATION_TESTS
 
 #include "Adapter/DreamFXNiagaraAdapter.h"
+#include "DreamFXParser.h"
+#include "Generation/DreamFXGenerator.h"
+#include "NiagaraEmitter.h"
+#include "NiagaraEmitterHandle.h"
+#include "NiagaraGraph.h"
+#include "NiagaraNodeOutput.h"
+#include "NiagaraScriptSource.h"
 #include "NiagaraSystem.h"
 #include "Schema/DreamFXModuleLibrary.h"
 #include "UObject/GCObjectScopeGuard.h"
@@ -279,6 +286,101 @@ bool FDreamFXSimStageZeroUsageIdProbe::RunTest(const FString& Parameters)
 	}
 
 	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXStageRecoveryTest,
+	"DreamFX.Reorder.StageRecovery", EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXStageRecoveryTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX;
+	using namespace UE::DreamFX::Editor;
+	const FString Name = TEXT("DreamFXAutomation/NS_StageRetry_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	FDiagnosticSink Diagnostics;
+	auto Build = [&](const FString& Mode)
+	{
+		const FString Text = FString::Printf(TEXT(R"(
+			System(Name="%s",Root="Game") {
+				Emitter Sim {
+					Settings={SimTarget=GPU; FixedBounds=box(-50,-50,-50,50,50,50);}
+					ParticleSpawn={V2/InitializeParticle();}
+					ParticleUpdate={SolveForcesAndVelocity();}
+					Stage First={ScaleColor();}
+					Stage Second(ExecuteBehavior=%s, NumIterations=3)={ScaleColor();}
+				}
+			})"), *Name, *Mode);
+		FDocument Document;
+		Diagnostics.Reset();
+		if (!FParser::ParseText(Text, TEXT("StageRetry.dfs"), Document, Diagnostics))
+		{
+			AddError(Diagnostics.FormatAll());
+			return FGenerateResult();
+		}
+		FGenerateOptions Options;
+		Options.bForce = true;
+		Options.bSave = false;
+		return FGenerator::Generate(Document, Options, Diagnostics);
+	};
+	const auto Initial = Build(TEXT("Always"));
+	if (!Initial.bSucceeded || !Initial.System) { AddError(Diagnostics.FormatAll()); return false; }
+	FGCObjectScopeGuard Guard(Initial.System);
+	const FStackAddress Emitter = FStackAddress(Initial.System).WithEmitter(TEXT("Sim"));
+	TArray<FNiagaraAdapter::FSimulationStageSummary> Stages;
+	TArray<FString> Errors;
+	if (!FNiagaraAdapter::GetEmitterSimulationStages(Emitter, Stages, Errors)
+		|| !TestEqual(TEXT("two stages initially"), Stages.Num(), 2)) { return false; }
+	const FGuid First = Stages[0].ScriptUsageId;
+	const FGuid Second = Stages[1].ScriptUsageId;
+	auto CheckIdentities = [&]()
+	{
+		Stages.Reset();
+		if (!FNiagaraAdapter::GetEmitterSimulationStages(Emitter, Stages, Errors)
+			|| !TestEqual(TEXT("two stages remain"), Stages.Num(), 2)
+			|| !TestEqual(TEXT("first id"), Stages[0].ScriptUsageId, First)
+			|| !TestEqual(TEXT("second id"), Stages[1].ScriptUsageId, Second)) { return false; }
+		const auto* Data = Initial.System->GetEmitterHandles()[0].GetEmitterData();
+		const auto* Source = Data ? Cast<UNiagaraScriptSource>(Data->GraphSource) : nullptr;
+		if (!Source || !Source->NodeGraph) { AddError(TEXT("Missing stage graph.")); return false; }
+		TSet<FGuid> Expected = { First, Second };
+		for (const UEdGraphNode* Node : Source->NodeGraph->Nodes)
+		{
+			const auto* Output = Cast<UNiagaraNodeOutput>(Node);
+			if (Output && Output->GetUsage() == ENiagaraScriptUsage::ParticleSimulationStageScript)
+			{
+				if (!TestTrue(TEXT("durable stage output"), Output->GetUsageId().IsValid() && Expected.Remove(Output->GetUsageId()) == 1))
+				{
+					return false;
+				}
+			}
+		}
+		return TestTrue(TEXT("both scripts still have outputs"), Expected.IsEmpty());
+	};
+
+	// An early write failure closes the slot without applying configuration.
+	FSimulationStageSpec Aborted;
+	Aborted.Name = TEXT("Second");
+	Aborted.NumIterations = 8;
+	FGuid RestoreId;
+	if (!TestTrue(TEXT("begin simulated aborted write"),
+			FNiagaraAdapter::BeginSimulationStageEdit(Emitter, Aborted, 1, Errors, &RestoreId))
+		|| !TestTrue(TEXT("release after aborted write"),
+			FNiagaraAdapter::EndSimulationStageEdit(Emitter, Aborted, Errors, RestoreId, false))
+		|| !CheckIdentities()) { return false; }
+	TestEqual(TEXT("skipped configuration after abort"), Stages[1].NumIterationsText, FString(TEXT("3")));
+
+	// Also fail the real generation path after the second stack's modules have been written.
+	const auto Failed = Build(TEXT("InvalidExecuteBehavior"));
+	if (!TestFalse(TEXT("invalid second stage refused"), Failed.bSucceeded)
+		|| !TestTrue(TEXT("failure reached stage configuration"), Diagnostics.FormatAll().Contains(TEXT("InvalidExecuteBehavior"))
+			&& Diagnostics.FormatAll().Contains(TEXT("DFX5032")))
+		|| !CheckIdentities()) { return false; }
+	const auto Recovered = Build(TEXT("Always"));
+	if (!Recovered.bSucceeded || Recovered.bSkipped || Recovered.System != Initial.System)
+	{
+		AddError(TEXT("Failed to rebuild both stages after fixing the source. ") + Diagnostics.FormatAll());
+		return false;
+	}
+	return CheckIdentities() && TestEqual(TEXT("corrected stage applied"), Stages[1].NumIterationsText, FString(TEXT("3")));
 }
 
 #endif // WITH_AUTOMATION_TESTS
