@@ -722,7 +722,7 @@ bool FDreamFXGraphScriptFields::RunTest(const FString& Parameters)
 		return Result->GetStringField(TEXT("revision"));
 	};
 
-	UClass* RuleClass = FindObject<UClass>(nullptr, TEXT("/Script/NiagaraEditor.NiagaraValidationRule_NoWarmupTime"));
+	UClass* RuleClass = FindObject<UClass>(nullptr, TEXT("/Script/NiagaraEditor.NiagaraValidationRule_NoEvents"));
 	if (!RuleClass || !RuleClass->IsChildOf(UNiagaraValidationRule::StaticClass()))
 	{
 		AddError(TEXT("Missing installed validation rule."));
@@ -734,10 +734,13 @@ bool FDreamFXGraphScriptFields::RunTest(const FString& Parameters)
 	const auto* Severity = FindFProperty<FEnumProperty>(RuleClass, TEXT("Severity"));
 	if (!Severity) { AddError(TEXT("Missing severity field.")); return false; }
 	Severity->GetUnderlyingProperty()->SetIntPropertyValue(Severity->ContainerPtrToValuePtr<void>(Rule),
-		static_cast<int64>(ENiagaraValidationSeverity::Warning));
+		static_cast<int64>(ENiagaraValidationSeverity::Error));
 	TestTrue(TEXT("rule contents affect revision"), Check(TEXT("ValidationRules")) != RuleRevision);
 	Original->ValidationRules.Reset();
 	const auto* Movie = FindFProperty<FStructProperty>(Original->GetClass(), TEXT("PreviewMoviePath"));
+#if UE_VERSION_OLDER_THAN(5, 7, 0)
+	TestNull(TEXT("5.6 scripts have no preview movie path"), Movie);
+#else
 	if (!Movie || Movie->Struct->GetFName() != TEXT("SoftObjectPath")) { AddError(TEXT("No preview movie path.")); return false; }
 	auto* Path = Movie->ContainerPtrToValuePtr<FSoftObjectPath>(Original);
 	*Path = FSoftObjectPath(TEXT("/Game/Movies/First.First"));
@@ -745,6 +748,7 @@ bool FDreamFXGraphScriptFields::RunTest(const FString& Parameters)
 	*Path = FSoftObjectPath(TEXT("/Game/Movies/Second.Second"));
 	TestTrue(TEXT("movie change affects revision"), Check(TEXT("PreviewMoviePath")) != First);
 	Path->Reset();
+#endif
 	if (!CompareMaterializedScript(*Original, *Existing, Error)) { AddError(Error); return false; }
 	return true;
 }

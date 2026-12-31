@@ -154,7 +154,8 @@ reuse of an old extraction. Only a digest of that unrepresented value enters
 the review document. For validation rules the digest includes the rule class
 and its editable settings. No rule instance, preview file or upgrade code is
 created from the digest. `DreamFX.Native.Graphs.NonDefaultScriptFields` covers
-an installed validation rule, a severity change, two movie paths and recovery.
+the installed No Events rule, a severity change and recovery. UE 5.7 and later
+also exercise two preview movie paths. UE 5.6 verifies that the movie field is absent.
 
 An inherited entry carries the immediate native `parentAsset` and `parentVersion`
 when addressable. `DreamFX.Native.Graphs.ParentScope` builds a real child instance
