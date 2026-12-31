@@ -6,6 +6,7 @@
 #include "AssetCompilingManager.h"
 #include "CanvasTypes.h"
 #include "Components/DirectionalLightComponent.h"
+#include "Components/SceneCaptureComponent2D.h"
 #include "DynamicRHI.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
@@ -252,8 +253,39 @@ namespace UE::DreamFX::Capture
 		{
 			return TEXT("Cannot allocate render target.");
 		}
+		// The editor has already started its own view family and render frame. A
+		// private CPU capture can submit independently without ending that frame.
+		USceneCaptureComponent2D* Camera = nullptr;
+		if (!bCommandlet)
+		{
+			Camera = NewObject<USceneCaptureComponent2D>(World, NAME_None, RF_Transient);
+			Camera->bCaptureEveryFrame = Camera->bCaptureOnMovement = false;
+			Camera->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR;
+			Camera->TextureTarget = Texture.Get();
+			Camera->FOVAngle = float(Settings.FOV);
+			Camera->ShowFlags.SetPostProcessing(false);
+			Camera->ShowFlags.SetEyeAdaptation(false);
+			Camera->ShowFlags.SetAntiAliasing(false);
+			Camera->ShowFlags.SetMotionBlur(false);
+			Camera->ShowFlags.SetFog(false);
+			Camera->ShowFlags.SetAtmosphere(false);
+			Camera->ShowFlags.SetParticles(true);
+			Camera->ShowFlags.SetNiagara(true);
+			const FRotator Rotation(Settings.Pitch, Settings.Yaw, 0);
+			Preview.AddComponent(Camera, FTransform(Rotation, Settings.Center - Rotation.Vector() * Settings.Distance));
+		}
+		Report.SetStringField(TEXT("view"), Camera ? TEXT("editorCapture") : TEXT("offscreen"));
+		auto Draw = [&](int32 Tick)
+		{
+			if (Camera)
+			{
+				Camera->CaptureScene();
+				FlushRenderingCommands();
+			}
+			else { Render(*World, *Target, Settings, Tick); }
+		};
 		TArray<FColor> Empty;
-		Render(*World, *Target, Settings, 0);
+		Draw(0);
 		if (!Target->ReadPixels(Empty) || Empty.Num() != Settings.Width * Settings.Height)
 		{
 			return TEXT("Cannot read the empty reference frame.");
@@ -329,7 +361,7 @@ namespace UE::DreamFX::Capture
 			{
 				GShaderCompilingManager->FinishAllCompilation();
 			}
-			Render(*World, *Target, Settings, Tick);
+			Draw(Tick);
 			if (bCommandlet)
 			{
 				ENQUEUE_RENDER_COMMAND(DreamFXEndFrame)([](FRHICommandListImmediate& RHICmdList)
