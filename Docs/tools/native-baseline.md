@@ -47,8 +47,10 @@ from the multiple-handler case. A synthetic source test does not establish that
 the [large S05 family](native-s05.md) works. Unbound cells remain `not_run`.
 Only bind a test after verifying that it exercises that input and assertion.
 Bump `sampleVersion` when changing the inputs, assertions or denominators.
-Version 3 adds four independent three-capture image checks to version 2. The
-Stateless reload's runtime cell remains unmeasured on Null RHI. S05 uses `kind: "outline"`
+Version 4 adds the compiled S07 simulation stage order test to version 3's
+four independent three-capture image checks. Null RHI runs cannot certify GPU
+stage permutations, visual checks or renderer-dependent particle readback.
+The Stateless test still covers reload on that host. S05 uses `kind: "outline"`
 with an evidence directory of complete [local job responses](native-s05.md).
 
 Save one UTF-8 JSON descriptor beside each raw run. Replace the example
@@ -58,7 +60,7 @@ Use a host-specific directory and preserve every failed attempt independently.
 
 ```json
 {
-  "sampleVersion": 3,
+  "sampleVersion": 4,
   "engine": "5.8.4",
   "build": "58902052",
   "distribution": "installed",

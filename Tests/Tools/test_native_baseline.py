@@ -64,6 +64,18 @@ class MatrixTests(unittest.TestCase):
         self.assertFalse(result["accepted"])
         self.assertEqual(result["matrix"][key]["status"], "inconclusive")
 
+    def test_stage_reorder_requires_real_shader_map_context(self):
+        key = "S07.stages/gpuShaderMap"
+        log = LOG.replace("DreamFX.Native.Settings.EffectTypeRoundTrip", "DreamFX.Reorder.StageShaderMap")
+        self.file.write_text(log, encoding="utf-8")
+        self.assertEqual(self.check([key])["matrix"][key]["status"], "not_run")
+        self.file.write_text(log.replace("-nullrhi", "-d3d12"), encoding="utf-8")
+        self.assertFalse(self.check([key], rhi="D3D12")["accepted"])
+        report = self.check([key, "S07.stages/edit"], rhi="D3D12", gpu="fixture GPU")
+        self.assertTrue(report["accepted"])
+        self.assertEqual(report["matrix"]["S07.stages/visual"]["status"], "not_run")
+        self.assertEqual(report["matrix"]["S07.stages/runtime"]["status"], "not_run")
+
     def test_gpu_needs_d3d12_terminal_line_and_zero_exit(self):
         keys = ["S03.smoke/gpuShaderMap", "S03.smoke/gpuRecovery"]
         self.file.write_text("S03: OK\n", encoding="utf-8")

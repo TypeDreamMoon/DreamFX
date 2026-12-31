@@ -12,6 +12,13 @@ from native_s05 import audit_jobs
 MANIFEST = Path(__file__).with_name("native_samples.json")
 # A later successful attempt must be recorded as a separate run.
 STATES = ("fail", "inconclusive", "unsupported", "skipped", "not_run", "pass")
+# The engine filters NonNullRHI tests. Also check what the run descriptor claims,
+# including the lightweight test whose reload assertions work on either host.
+GRAPHICS_CHECKS = frozenset((
+    "S02.sparks/visual", "S06.privateGraphs/runtime", "S07.multiple/runtime",
+    "S07.stages/edit", "S07.stages/gpuTranslation", "S07.stages/gpuShaderMap",
+    "S08.mixed/runtime", "S09.channel/runtime",
+))
 
 
 def load_manifest():
@@ -137,10 +144,10 @@ def summarize(descriptor, manifest, cells, require=()):
         if missing:
             states.append("unsupported")
             reasons.append("missing plugins: " + ", ".join(sorted(missing)))
-        # The mixed reload also checks runtime counts, but only on a rendering host.
-        if key == "S08.mixed/runtime" and run["rhi"].lower() in ("none", "nullrhi", "null"):
+        if key in GRAPHICS_CHECKS and (run["rhi"].lower() in ("none", "nullrhi", "null", "unknown")
+                                       or run["gpu"].lower() in ("none", "unknown")):
             states.append("not_run")
-            reasons.append("a rendering RHI is required for particle readback")
+            reasons.append("a rendering RHI and graphics device are required for this check")
         if binding in evidence["tests"]:
             test = evidence["tests"][binding]
             states.append(test["status"])
