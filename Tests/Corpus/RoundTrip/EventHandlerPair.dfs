@@ -4,6 +4,8 @@ System(Name="Corpus/NS_EventHandlerPair", Root="Plugin.DreamFX")
     Emitter Receiver
     {
         Settings = { Determinism = true; RandomSeed = 19; }
+        // The receiver is active but has no independent spawner.
+        EmitterUpdate = { EmitterState(LifeCycleMode = Self, LoopBehavior = Infinite); }
         ParticleSpawn = { V2/InitializeParticle(LifetimeMode = DirectSet, Lifetime = 0.3); }
 
         OnEvent(Id = Front, Source = Source, Event = "LocationEvent", Mode = SpawnedParticles, SpawnNumber = 1) = {
@@ -23,9 +25,12 @@ System(Name="Corpus/NS_EventHandlerPair", Root="Plugin.DreamFX")
         Settings = { RequiresPersistentIDs = true; Determinism = true; RandomSeed = 17; }
         EmitterUpdate = {
             EmitterState(LifeCycleMode = Self, LoopBehavior = Once, LoopDuration = 0.5);
-            SpawnBurst_Instantaneous(SpawnCount = 3);
+            SpawnBurst_Instantaneous(SpawnCount = 3, SpawnTime = 0.0);
         }
-        ParticleSpawn = { V2/InitializeParticle(LifetimeMode = DirectSet, Lifetime = 0.4); }
-        ParticleUpdate = { SolveForcesAndVelocity(); GenerateLocationEvent(); }
+        ParticleSpawn = {
+            V2/InitializeParticle(LifetimeMode = DirectSet, Lifetime = 0.4);
+            AddVelocityInCone(ConeAngle = 5.0, VelocityStrength = 600.0);
+        }
+        ParticleUpdate = { ParticleState(); SolveForcesAndVelocity(); GenerateLocationEvent(); }
     }
 }
