@@ -577,6 +577,9 @@ bool FDreamFXGraphConsumer::RunTest(const FString& Parameters)
 	Input->SetStringField(TEXT("source"), Source.Replace(TEXT("Emitter Motes"), TEXT("Settings={EffectType=\"/Game/Other.Other\";} Emitter Motes")));
 	TestFalse(TEXT("consumer source cannot load external setting paths"), RunGraphAction(Request, MakeShared<FJsonObject>(), Error));
 	TestTrue(TEXT("unsupported system field identified"), Error.Contains(TEXT("EffectType")));
+	Input->SetStringField(TEXT("source"), Source.Replace(TEXT("SpriteRenderer R {}"), TEXT("SpriteRenderer R { Material=\"/Game/Other.Other\"; }")));
+	TestFalse(TEXT("consumer cannot replace the stock sprite material"), RunGraphAction(Request, MakeShared<FJsonObject>(), Error));
+	TestTrue(TEXT("unsupported renderer field identified"), Error.Contains(TEXT("Material")));
 	TestNull(TEXT("no package from invalid source"), FindPackage(nullptr, *Target));
 	Input->SetStringField(TEXT("source"), Source);
 	const auto Result = MakeShared<FJsonObject>();

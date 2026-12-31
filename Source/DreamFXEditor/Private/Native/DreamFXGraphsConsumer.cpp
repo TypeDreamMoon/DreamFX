@@ -3,6 +3,7 @@
 #include "Decompiler/DreamFXDecompiler.h"
 #include "DreamFXParser.h"
 #include "Generation/DreamFXGenerator.h"
+#include "Materials/MaterialInterface.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraGraph.h"
@@ -176,10 +177,30 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 				}
 				for (const auto& Renderer : Emitter.Renderers)
 				{
-					if (Renderer.TypeName != TEXT("SpriteRenderer") || Renderer.Properties.Num() || Renderer.Bindings.Num()
+					if (Renderer.TypeName != TEXT("SpriteRenderer") || Renderer.Properties.Num() > 1 || Renderer.Bindings.Num()
 						|| Renderer.MaterialParameters.Num())
 					{
-						return Reject(Owner + TEXT(" requires a default SpriteRenderer."));
+						return Reject(FString::Printf(TEXT("%s requires a default SpriteRenderer, got '%s' (%d properties, %d bindings, %d material parameters)."),
+							*Owner, *Renderer.TypeName, Renderer.Properties.Num(), Renderer.Bindings.Num(), Renderer.MaterialParameters.Num()));
+					}
+					// An empty sprite declaration receives Niagara's stock material in ApplyPlan.
+					// Export may therefore include this explicit property. Never resolve user input
+					// to decide whether it matches the one supported default.
+					const FString Stock = TEXT("/Niagara/DefaultAssets/DefaultSpriteMaterial");
+					const FString Material = Stock + TEXT(".DefaultSpriteMaterial");
+					for (const FPropertyEntry& Field : Renderer.Properties)
+					{
+						if (Field.Name != TEXT("Material") || !Field.Value || Field.Value->Kind != EValueKind::String
+							|| (Field.Value->Text != Stock && Field.Value->Text != Material))
+						{
+							return Reject(Owner + TEXT(" unsupported SpriteRenderer field: ") + Field.Name);
+						}
+					}
+					if (Dependencies)
+					{
+						auto* Asset = LoadObject<UMaterialInterface>(nullptr, *Material, nullptr, LOAD_NoRedirects | LOAD_NoWarn);
+						if (!Asset || Asset->GetPathName() != Material) { return Reject(TEXT("Missing stock sprite material.")); }
+						if (!Dependencies->Capture(*Asset, Error)) { return false; }
 					}
 				}
 			}
