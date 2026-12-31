@@ -30,7 +30,12 @@ The only write is to the review tree. The exporter refuses dirty, unsaved, redir
 and Decompiled systems. Use [Write Back to Source](pull.md) for managed assets.
 
 The JSON includes sorted reflected asset facts, ordered emitter stacks, node and pin data,
-connections, and declared Scratch Pad graphs. The snapshot excludes compiled VM facts, layout and
+connections, and declared Scratch Pad graphs. The separate `parameters` groups retain the exact user
+and rapid-iteration parameter names, including module instance suffixes. Each rapid-iteration group
+identifies the owner, script usage and usage ID. An object default carries its asset path or an
+explicit null. A private or transient reference with no stable asset path produces a gap. Numeric
+inputs carry their stored bytes, with a readable number for finite scalar floats.
+The snapshot excludes compiled VM facts, layout and
 editor comments. A local path or transient reference detected in the rendered text blocks export.
 Inspect identified gaps in Niagara, including unresolved private references and lightweight emitters
 without a standard stack. A successful review records the observed state. It does not establish

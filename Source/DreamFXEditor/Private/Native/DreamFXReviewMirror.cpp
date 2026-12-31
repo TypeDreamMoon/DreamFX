@@ -6,9 +6,11 @@
 #include "Misc/Paths.h"
 #include "Native/DreamFXGraphs.h"
 #include "Native/DreamFXReviewMirrorStore.h"
+#include "NiagaraDataInterface.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraGraph.h"
+#include "NiagaraParameterStore.h"
 #include "NiagaraScript.h"
 #include "NiagaraScriptSource.h"
 #include "NiagaraSystem.h"
@@ -35,6 +37,93 @@ namespace UE::DreamFX::Editor::ReviewMirror
 		}
 
 		using FRows = TArray<TSharedPtr<FJsonValue>>;
+
+		// Asset comparison deliberately normalizes duplicate module suffixes and object values.
+		// A review of the same asset needs both, with the value attached to its exact stack.
+		void AppendParameters(const FNiagaraParameterStore& Store, const FString& Owner,
+			const UNiagaraScript* Script, FRows& Parameters, FRows& Gaps)
+		{
+			TArray<const FNiagaraVariableWithOffset*> Variables;
+			for (const FNiagaraVariableWithOffset& Variable : Store.ReadParameterVariables())
+			{
+				Variables.Add(&Variable);
+			}
+			if (Variables.IsEmpty()) { return; }
+			Variables.Sort([](const FNiagaraVariableWithOffset& A, const FNiagaraVariableWithOffset& B)
+			{
+				if (A.GetName() != B.GetName()) { return A.GetName().LexicalLess(B.GetName()); }
+				return A.GetType().GetName() < B.GetType().GetName();
+			});
+
+			const TSharedRef<FJsonObject> Group = MakeShared<FJsonObject>();
+			Group->SetStringField(TEXT("owner"), Owner);
+			Group->SetStringField(TEXT("store"), Script ? TEXT("rapidIteration") : TEXT("user"));
+			FString Scope = Owner;
+			if (Script)
+			{
+				const FString Usage = StaticEnum<ENiagaraScriptUsage>()->GetNameStringByValue(int64(Script->GetUsage()));
+				const FString Id = Script->GetUsageId().ToString(EGuidFormats::Digits);
+				Group->SetStringField(TEXT("usage"), Usage);
+				Group->SetStringField(TEXT("usageId"), Id);
+				Scope += TEXT("/") + Usage + TEXT("/") + Id;
+			}
+
+			FRows Values;
+			const TArray<uint8>& Data = Store.GetParameterDataArray();
+			for (const FNiagaraVariableWithOffset* Variable : Variables)
+			{
+				const TSharedRef<FJsonObject> Row = MakeShared<FJsonObject>();
+				const FString Name = Variable->GetName().ToString();
+				Row->SetStringField(TEXT("name"), Name);
+				Row->SetStringField(TEXT("type"), Variable->GetType().GetName());
+				auto Gap = [&](const TCHAR* Reason)
+				{
+					Row->SetStringField(TEXT("gap"), Reason);
+					Gaps.Add(MakeShared<FJsonValueString>(Scope + TEXT("/") + Name + TEXT(": ") + Reason));
+				};
+				const int32 Offset = Variable->Offset;
+				if (Variable->IsDataInterface() || Variable->IsUObject())
+				{
+					const bool bInterface = Variable->IsDataInterface();
+					if (bInterface ? !Store.GetDataInterfaces().IsValidIndex(Offset) : !Store.GetUObjects().IsValidIndex(Offset))
+					{
+						Gap(TEXT("Object slot missing."));
+					}
+					else
+					{
+						const UObject* Value = bInterface ? static_cast<UObject*>(Store.GetDataInterface(Offset))
+							: Store.GetUObject(Offset).Get();
+						if (!Value) { Row->SetField(TEXT("object"), MakeShared<FJsonValueNull>()); }
+						else if (Value->IsAsset() && !Value->HasAnyFlags(RF_Transient))
+						{
+							Row->SetStringField(TEXT("object"), Value->GetPathName());
+						}
+						else { Gap(TEXT("Private or transient object has no stable asset reference.")); }
+					}
+				}
+				else
+				{
+					const int32 Size = Variable->GetSizeInBytes();
+					if (Size <= 0 || Offset < 0 || Offset > Data.Num() - Size)
+					{
+						Gap(TEXT("Parameter bytes missing."));
+					}
+					else
+					{
+						Row->SetStringField(TEXT("bytes"), BytesToHex(Data.GetData() + Offset, Size));
+						if (Variable->GetType() == FNiagaraTypeDefinition::GetFloatDef() && Size == sizeof(float))
+						{
+							float Value;
+							FMemory::Memcpy(&Value, Data.GetData() + Offset, sizeof(Value));
+							if (FMath::IsFinite(Value)) { Row->SetNumberField(TEXT("value"), Value); }
+						}
+					}
+				}
+				Values.Add(MakeShared<FJsonValueObject>(Row));
+			}
+			Group->SetArrayField(TEXT("values"), Values);
+			Parameters.Add(MakeShared<FJsonValueObject>(Group));
+		}
 
 		void GatherGaps(const FJsonObject& Object, const FString& Owner, FRows& Gaps)
 		{
@@ -120,6 +209,10 @@ namespace UE::DreamFX::Editor::ReviewMirror
 
 		const UNiagaraScript* Spawn = System.GetSystemSpawnScript();
 		const UNiagaraScript* Update = System.GetSystemUpdateScript();
+		FRows Parameters;
+		AppendParameters(System.GetExposedParameters(), TEXT("system"), nullptr, Parameters, Gaps);
+		if (Spawn) { AppendParameters(Spawn->RapidIterationParameters, TEXT("system"), Spawn, Parameters, Gaps); }
+		if (Update) { AppendParameters(Update->RapidIterationParameters, TEXT("system"), Update, Parameters, Gaps); }
 		const UNiagaraScriptSourceBase* SpawnSource = Spawn ? Spawn->GetLatestSource() : nullptr;
 		const UNiagaraScriptSourceBase* UpdateSource = Update ? Update->GetLatestSource() : nullptr;
 		if (!AddStack(TEXT("system"), SpawnSource, true, true)) { return false; }
@@ -127,9 +220,20 @@ namespace UE::DreamFX::Editor::ReviewMirror
 		for (const FNiagaraEmitterHandle& Handle : System.GetEmitterHandles())
 		{
 			const FVersionedNiagaraEmitterData* Data = Handle.GetEmitterData();
-			if (!AddStack(TEXT("emitter:") + Handle.GetName().ToString(), Data ? Data->GraphSource.Get() : nullptr,
+			const FString Owner = TEXT("emitter:") + Handle.GetName().ToString();
+			if (Data)
+			{
+				TArray<UNiagaraScript*> Scripts;
+				Data->GetScripts(Scripts, /*bCompilableOnly=*/false, /*bEnabledOnly=*/false);
+				for (const UNiagaraScript* Script : Scripts)
+				{
+					if (Script) { AppendParameters(Script->RapidIterationParameters, Owner, Script, Parameters, Gaps); }
+				}
+			}
+			if (!AddStack(Owner, Data ? Data->GraphSource.Get() : nullptr,
 				Handle.GetIsEnabled(), Handle.GetEmitterMode() == ENiagaraEmitterMode::Standard)) { return false; }
 		}
+		Snapshot->SetArrayField(TEXT("parameters"), Parameters);
 		Snapshot->SetArrayField(TEXT("stacks"), Stacks);
 
 		const TSharedRef<FJsonObject> Scratch = MakeShared<FJsonObject>();
