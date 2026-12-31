@@ -95,42 +95,10 @@ namespace UE::DreamFX::Editor::Mcp
 		const TSharedPtr<FJsonObject>* Result = nullptr;
 		const TSharedPtr<FJsonObject>* Data = nullptr;
 		const TSharedPtr<FJsonObject>* Native = nullptr;
-		const TArray<TSharedPtr<FJsonValue>>* Scopes = nullptr;
-		int32 Offset = 0, Total = 0;
-		if (!Envelope->TryGetObjectField(TEXT("result"), Result) || !Result->IsValid()
-			|| !(*Result)->TryGetObjectField(TEXT("data"), Data) || !Data->IsValid()
-			|| !(*Data)->TryGetObjectField(TEXT("native"), Native) || !Native->IsValid()
-			|| !(*Native)->TryGetArrayField(TEXT("scopes"), Scopes) || Scopes->IsEmpty()
-			|| !(*Native)->TryGetNumberField(TEXT("offset"), Offset) || Offset < 0
-			|| !(*Native)->TryGetNumberField(TEXT("total"), Total) || Total <= Offset
-			|| Scopes->Num() > Total - Offset)
-		{
-			return false;
-		}
-		if (Fits(Envelope, Budget)) { return true; }
-		const auto Rows = *Scopes;
-		const auto Page = *Native;
-		auto SetCount = [&](int32 Count)
-		{
-			TArray<TSharedPtr<FJsonValue>> Kept;
-			Kept.Append(Rows.GetData(), Count);
-			Page->SetArrayField(TEXT("scopes"), MoveTemp(Kept));
-			Page->SetNumberField(TEXT("nextOffset"), Offset + Count);
-			if (Page->HasField(TEXT("truncated"))) { Page->SetBoolField(TEXT("truncated"), true); }
-		};
-		// All shorter prefixes require the same continuation fields. Trim whole
-		// rows only. Never advance past a row that did not reach the client.
-		int32 Best = 0, High = Rows.Num() - 1;
-		while (Best < High)
-		{
-			const int32 Count = Best + (High - Best + 1) / 2;
-			SetCount(Count);
-			if (Fits(Envelope, Budget)) { Best = Count; }
-			else { High = Count - 1; }
-		}
-		if (Best == 0) { return false; }
-		SetCount(Best);
-		return true;
+		return Envelope->TryGetObjectField(TEXT("result"), Result) && Result->IsValid()
+			&& (*Result)->TryGetObjectField(TEXT("data"), Data) && Data->IsValid()
+			&& (*Data)->TryGetObjectField(TEXT("native"), Native) && Native->IsValid()
+			&& FitOutlinePage(Native->ToSharedRef(), [&]() { return Fits(Envelope, Budget); });
 	}
 
 	static FObject ResultBody(bool bOk, const FString& Reason, FString Summary)

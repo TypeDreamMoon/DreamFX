@@ -154,6 +154,42 @@ namespace UE::DreamFX::Editor
 		return Stack.IsEmpty() && FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Out) && Out.IsValid();
 	}
 
+	bool FitOutlinePage(const TSharedRef<FJsonObject>& Page, TFunctionRef<bool()> Fits)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* Scopes = nullptr;
+		int32 Offset = 0, Total = 0;
+		if (!Page->TryGetArrayField(TEXT("scopes"), Scopes) || Scopes->IsEmpty()
+			|| !Page->TryGetNumberField(TEXT("offset"), Offset) || Offset < 0
+			|| !Page->TryGetNumberField(TEXT("total"), Total) || Total <= Offset
+			|| Scopes->Num() > Total - Offset)
+		{
+			return false;
+		}
+		if (Fits()) { return true; }
+		const auto Rows = *Scopes;
+		auto SetCount = [&](int32 Count)
+		{
+			TArray<TSharedPtr<FJsonValue>> Kept;
+			Kept.Append(Rows.GetData(), Count);
+			Page->SetArrayField(TEXT("scopes"), MoveTemp(Kept));
+			Page->SetNumberField(TEXT("nextOffset"), Offset + Count);
+			if (Page->HasField(TEXT("truncated"))) { Page->SetBoolField(TEXT("truncated"), true); }
+		};
+		// All shorter prefixes require the same continuation fields. Trim whole
+		// rows only. Never advance past a row that did not reach the client.
+		int32 Best = 0, High = Rows.Num() - 1;
+		while (Best < High)
+		{
+			const int32 Count = Best + (High - Best + 1) / 2;
+			SetCount(Count);
+			if (Fits()) { Best = Count; }
+			else { High = Count - 1; }
+		}
+		if (Best == 0) { return false; }
+		SetCount(Best);
+		return true;
+	}
+
 	bool IsNativeAction(const FString& Action)
 	{
 		return NativeDispatch::Find(Action) != nullptr;
