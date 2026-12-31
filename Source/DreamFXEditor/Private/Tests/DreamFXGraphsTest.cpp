@@ -369,7 +369,8 @@ namespace UE::DreamFX::Editor::ScratchTests
 		if (GUndo || GEditor->IsTransactionActive() || Count != GEditor->Trans->GetQueueLength()
 			|| Undo != GEditor->Trans->GetUndoContext(false).TransactionId)
 		{
-			Error = TEXT("Graph transfer changed the editor undo history.");
+			Error = FString::Printf(TEXT("Graph transfer changed the editor undo history (%d -> %d, latest '%s')."),
+				Count, GEditor->Trans->GetQueueLength(), *GEditor->Trans->GetUndoContext(false).Title.ToString());
 			return false;
 		}
 		return true;
@@ -667,7 +668,11 @@ bool FDreamFXGraphConsumer::RunTest(const FString& Parameters)
 	Inspect->SetStringField(TEXT("asset"), Asset);
 	Inspect->SetBoolField(TEXT("consumers"), true);
 	const auto Export = MakeShared<FJsonObject>();
+	const FGuid BeforeRead = GEditor->Trans->GetUndoContext(false).TransactionId;
+	const int32 BeforeCount = GEditor->Trans->GetQueueLength();
 	if (!RunGraphAction(Inspect, Export, Error)) { AddError(Error); return false; }
+	TestTrue(TEXT("consumer read preserved editor history"), BeforeCount == GEditor->Trans->GetQueueLength()
+		&& BeforeRead == GEditor->Trans->GetUndoContext(false).TransactionId);
 	TestEqual(TEXT("source dirty state unchanged"), System->GetOutermost()->IsDirty(), bDirty);
 	TestEqual(TEXT("two private bindings"), Export->GetArrayField(TEXT("privateCalls")).Num(), 2);
 	Request->SetBoolField(TEXT("save"), false);

@@ -3,6 +3,7 @@
 #include "Decompiler/DreamFXDecompiler.h"
 #include "DreamFXParser.h"
 #include "Generation/DreamFXGenerator.h"
+#include "Generation/DreamFXPreviewHistory.h"
 #include "Materials/MaterialInterface.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraEmitterHandle.h"
@@ -381,6 +382,10 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 	{
 		if (UsesGraphScripts()) { Error = TEXT("A graph transfer is already active."); return false; }
 		const bool bDirty = System.GetOutermost()->IsDirty();
+		// Resolving switch defaults can add and remove modules on a probe.
+		// They must not enter the user's undo queue during read-only export.
+		FPreviewHistory ProbeHistory;
+		if (!ProbeHistory.Begin()) { Error = TEXT("Finish the active editor operation before inspecting graph consumers."); return false; }
 		// FDecompiler needs a stack view model. Even when a live editor already owns
 		// one on the source asset, a fresh copy can own its own model independently.
 		const FName Name = MakeUniqueObjectName(GetTransientPackage(), UNiagaraSystem::StaticClass(), TEXT("GraphConsumer"));
@@ -393,6 +398,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		if (!Scope.bActive) { Error = TEXT("Could not isolate script lookup."); return false; }
 		FDiagnosticSink Diagnostics;
 		const auto Export = FDecompiler::Decompile(Copy.Get(), TEXT("Game"), Diagnostics);
+		if (!ProbeHistory.Finish()) { Error = TEXT("Graph inspection lost its isolated editor transaction."); return false; }
 		if (bDirty != System.GetOutermost()->IsDirty())
 		{
 			Error = TEXT("Source dirty state changed during consumer inspection.");
