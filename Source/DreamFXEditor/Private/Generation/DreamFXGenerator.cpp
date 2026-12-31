@@ -16,6 +16,7 @@
 #include "Generation/DreamFXModuleGenerator.h"
 #include "Generation/DreamFXPlanDigest.h"
 #include "Lint/DreamFXLint.h"
+#include "Native/DreamFXPackageRevision.h"
 #include "Schema/DreamFXModuleLibrary.h"
 #include "Schema/DreamFXSettings.h"
 #include "Schema/DreamFXSettingsRecords.h"
@@ -5111,6 +5112,9 @@ namespace UE::DreamFX::Editor
 		bool bHasGpuEmitter = false;
 		FGenerateOptions Options;
 		FCompileValidationReport BeforeCompile;
+		bool bSaved = false;
+		bool bNewTarget = false;
+		bool bGuardEditorPackage = false;
 
 		/** The asset's facts as they were read, before this build's first write to it. */
 		FBuildSafetySnapshot PreBuildFacts;
@@ -5146,6 +5150,15 @@ namespace UE::DreamFX::Editor
 				Package->GetName(), FPackageName::GetAssetPackageExtension());
 			if (!FPaths::FileExists(PackageFile))
 			{
+				return;
+			}
+
+			FString Reason;
+			if (!HasCurrentSavedPackage(Package, Reason))
+			{
+				FProvenance::InvalidateBuild(System);
+				Diagnostics.Warning(TEXT("DFX5030"), Pending.HeaderLocation,
+					TEXT("Disk revision changed. Preserve both versions and review before saving: ") + Reason);
 				return;
 			}
 
@@ -5291,7 +5304,6 @@ namespace UE::DreamFX::Editor
 						Pending.Options, Review, System->GetOutermost()->GetName(), Pending.SourceFilePath,
 						Pending.SourceHash, Pending.HeaderLocation, Diagnostics))
 				{
-					DiscardRefusedBuild(Pending, Diagnostics);
 					return false;
 				}
 				if (Pending.Options.bSafetyPreflight) { return !Diagnostics.HasErrors(); }
@@ -5314,12 +5326,23 @@ namespace UE::DreamFX::Editor
 				{
 					Diagnostics.Error(TEXT("DFX8018"), Pending.HeaderLocation,
 						TEXT("The package changed during backup. Nothing saved. Review again."));
-					DiscardRefusedBuild(Pending, Diagnostics);
 					return false;
 				}
 			}
 
 			if (Diagnostics.HasErrors()) { return false; }
+			FString Conflict;
+			if (Pending.bGuardEditorPackage && !HasCurrentSavedPackage(System->GetOutermost(), Conflict))
+			{
+				Diagnostics.Error(TEXT("DFX5030"), Pending.HeaderLocation, Conflict);
+				return false;
+			}
+			if (Pending.bNewTarget && Pending.Options.bSave && FPackageName::DoesPackageExist(System->GetOutermost()->GetName()))
+			{
+				Diagnostics.Error(TEXT("DFX5030"), Pending.HeaderLocation,
+					TEXT("A package appeared at the new target during generation. Nothing was overwritten."));
+				return false;
+			}
 			FProvenanceStamp Previous;
 			const bool bPreviouslyManaged = Pending.Options.bSave && FProvenance::Read(System, Previous);
 			FProvenance::Write(System, Stamp);
@@ -5339,6 +5362,7 @@ namespace UE::DreamFX::Editor
 					ReportAdapterErrors(Errors, TEXT("DFX5030"), Pending.HeaderLocation, Diagnostics);
 					return false;
 				}
+				Pending.bSaved = true;
 				if (!Review.LossId.IsEmpty() && !Review.RecordSave())
 				{
 					Diagnostics.Error(TEXT("DFX8018"), Pending.HeaderLocation, FString::Printf(
@@ -5729,6 +5753,36 @@ namespace UE::DreamFX::Editor
 		// it does not refuse ordinary authoring.
 		FDeclaredFacts Declared;
 
+		FPendingBuild Pending;
+		Pending.System = TStrongObjectPtr<UNiagaraSystem>(System);
+		Pending.bNewTarget = bCreated;
+		Pending.bGuardEditorPackage = !bCreated && (Options.bSave || Options.bSafetyPreflight)
+			&& GIsEditor && !IsRunningCommandlet();
+		if (Pending.bGuardEditorPackage)
+		{
+			// Only a clean, known disk revision can be restored after a failed live build.
+			// Commandlet pipelines have no interactive edits. Do not transfer a live rollback
+			// obligation across a deferred compile.
+			Result.System = nullptr;
+			UPackage* Existing = System->GetOutermost();
+			FString Conflict;
+			if (Options.bDeferCompile || Existing->IsDirty() || !HasCurrentSavedPackage(Existing, Conflict))
+			{
+				Diagnostics.Error(TEXT("DFX5030"), Document.HeaderLocation, FString::Printf(
+					TEXT("Refusing to change '%s'. %s"), *Existing->GetName(),
+					Options.bDeferCompile ? TEXT("An editor build must finish synchronously.")
+					: Existing->IsDirty() ? TEXT("Preserve the unsaved edits and review again.") : *Conflict));
+				return Result;
+			}
+			Pending.HeaderLocation = Document.HeaderLocation;
+			Pending.Plan.FullAssetPath = Plan.FullAssetPath;
+		}
+		ON_SCOPE_EXIT
+		{
+			// Runs after the compile-suppression scope and any in-progress stack edits have ended.
+			if (Pending.bGuardEditorPackage && !Pending.bSaved) { DiscardRefusedBuild(Pending, Diagnostics); }
+		};
+
 		TMap<FName, FSourceLocation> ModuleLocations;
 		FNodeNameTable NodeNames;
 		{
@@ -5824,8 +5878,6 @@ namespace UE::DreamFX::Editor
 			bHasGpuEmitter |= Data && Data->SimTarget == ENiagaraSimTarget::GPUComputeSim;
 		}
 
-		FPendingBuild Pending;
-		Pending.System = TStrongObjectPtr<UNiagaraSystem>(System);
 		Pending.Plan = MoveTemp(Plan);
 		Pending.ModuleLocations = MoveTemp(ModuleLocations);
 		Pending.HeaderLocation = Document.HeaderLocation;
@@ -5887,6 +5939,7 @@ namespace UE::DreamFX::Editor
 		}
 
 		Result.bSucceeded = FinalizeBuild(Pending, Diagnostics);
+		if (Pending.bSaved) { Result.System = System; }
 		return Result;
 	}
 

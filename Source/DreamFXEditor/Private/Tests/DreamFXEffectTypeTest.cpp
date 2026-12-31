@@ -6,6 +6,8 @@
 #include "Diff/DreamFXAssetFacts.h"
 #include "DreamFXParser.h"
 #include "Generation/DreamFXGenerator.h"
+#include "Generation/DreamFXProvenance.h"
+#include "UObject/MetaData.h"
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
@@ -209,6 +211,72 @@ bool FDreamFXEffectTypeOmission::RunTest(const FString& Parameters)
 	if (!Cleared.bSucceeded || !Cleared.System) { AddError(Sink.FormatAll()); return false; }
 	TestNull(TEXT("explicitly approved None clears in place"), Cleared.System->GetEffectType());
 	TestTrue(TEXT("explicit change saved"), FFileHelper::LoadFileToArray(After, *File) && Before != After);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXExistingPackageFailure,
+	"DreamFX.Native.Settings.LiveBuildRollback",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXExistingPackageFailure::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX;
+	using namespace UE::DreamFX::Editor;
+	using namespace UE::DreamFX::Editor::EffectTypeTest;
+	FCase Fixture;
+	const FString Stem = TEXT("NS_LiveRollback");
+	UNiagaraSystem* System = Fixture.Build(*this, FCase::Text(TEXT("")), Stem, true);
+	if (!System) { return false; }
+	const FString ObjectPath = System->GetPathName();
+	const FString File = Fixture.Filename(Stem);
+	const int32 Seed = System->GetRandomSeed();
+	FProvenanceStamp Baseline;
+	TArray<uint8> Before, After;
+	if (!TestTrue(TEXT("original stamp"), FProvenance::Read(System, Baseline))
+		|| !TestTrue(TEXT("original bytes"), FFileHelper::LoadFileToArray(Before, *File))) { return false; }
+
+	FDocument Doc;
+	FDiagnosticSink Sink;
+	if (!FParser::ParseText(FCase::Text(TEXT("Settings = { RandomSeed = 77813; }")), TEXT("EffectTypeTest.dfs"), Doc, Sink))
+	{
+		AddError(Sink.FormatAll());
+		return false;
+	}
+	Doc.Name = Fixture.Name(Stem);
+	FGenerateOptions Options;
+	Options.bSave = Options.bForce = true;
+	UPackage* Package = System->GetOutermost();
+	Package->GetMetaData().SetValue(System, TEXT("Artist.Note"), TEXT("unsaved"));
+	Package->SetDirtyFlag(true);
+	TestFalse(TEXT("a force build cannot discard a dirty package"), FGenerator::Generate(Doc, Options, Sink).bSucceeded);
+	if (!TestTrue(TEXT("same package and live edit preserved"), FindObject<UNiagaraSystem>(nullptr, *ObjectPath) == System
+		&& Package->IsDirty() && FString(Package->GetMetaData().GetValue(System, TEXT("Artist.Note"))) == TEXT("unsaved")))
+	{
+		return false;
+	}
+	TestTrue(TEXT("dirty target refusal"), Sink.FormatAll().Contains(TEXT("DFX5030")));
+	TestEqual(TEXT("no mutation before rejection"), System->GetRandomSeed(), Seed);
+	Package->GetMetaData().RemoveValue(System, TEXT("Artist.Note"));
+	Package->SetDirtyFlag(false);
+
+	// An explicit GPU build on a CPU-only system fails after applying the plan.
+	Sink.Reset();
+	Options.bStrictGpu = true;
+	const FGenerateResult Refused = FGenerator::Generate(Doc, Options, Sink);
+	TestFalse(TEXT("strict compile failed"), Refused.bSucceeded);
+	TestNull(TEXT("no stale pointer to discarded object"), Refused.System);
+	TestTrue(TEXT("failed after compile"), Sink.FormatAll().Contains(TEXT("DFX6005")));
+	System = FindObject<UNiagaraSystem>(nullptr, *ObjectPath);
+	if (!TestNotNull(TEXT("original reloaded"), System)) { return false; }
+	TestFalse(TEXT("save all cannot persist the rejected plan"), System->GetOutermost()->IsDirty());
+	TestEqual(TEXT("original seed"), System->GetRandomSeed(), Seed);
+	TestTrue(TEXT("original stamp restored"), FProvenance::IsUpToDate(System, Baseline.SourceHash));
+	TestTrue(TEXT("disk unchanged"), FFileHelper::LoadFileToArray(After, *File) && Before == After);
+	Sink.Reset();
+	Options.bStrictGpu = false;
+	const FGenerateResult Recovered = FGenerator::Generate(Doc, Options, Sink);
+	if (!Recovered.bSucceeded || !Recovered.System) { AddError(Sink.FormatAll()); return false; }
+	TestEqual(TEXT("corrected request saved"), Recovered.System->GetRandomSeed(), 77813);
 	return true;
 }
 
