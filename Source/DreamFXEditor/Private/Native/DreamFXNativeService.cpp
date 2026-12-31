@@ -1,0 +1,167 @@
+#include "Native/DreamFXNativeService.h"
+
+#include "Dom/JsonObject.h"
+#include "Native/DreamFXCapabilities.h"
+#include "Native/DreamFXChannel.h"
+#include "Native/DreamFXGraphs.h"
+#include "Native/DreamFXNativeScopes.h"
+#include "Native/DreamFXReviewMirror.h"
+#include "Native/DreamFXScopes.h"
+#include "Native/DreamFXStandalone.h"
+#include "Native/DreamFXStateless.h"
+#include "Native/DreamFXSupport.h"
+#include "Schema/DreamFXSettings.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "UObject/UObjectGlobals.h"
+
+namespace UE::DreamFX::Editor
+{
+	namespace NativeDispatch
+	{
+		using FHandler = bool (*)(const TSharedRef<FJsonObject>&, const TSharedRef<FJsonObject>&, FString&);
+		enum class EMode { Read, Write, Stateless };
+		struct FEntry { const TCHAR* Name; FHandler Handler; EMode Mode = EMode::Read; };
+
+		bool Scope(const TSharedRef<FJsonObject>& Request, const TSharedRef<FJsonObject>& Result, FString& Error)
+		{
+			const bool bSource = Request->HasField(TEXT("source"));
+			if (bSource == Request->HasField(TEXT("asset")))
+			{
+				Error = TEXT("Specify exactly one target: source or asset.");
+				return false;
+			}
+			FString Path;
+			if (!Request->TryGetStringField(bSource ? TEXT("source") : TEXT("asset"), Path) || Path.TrimStartAndEnd().IsEmpty())
+			{
+				Error = TEXT("The target must be a non-empty path.");
+				return false;
+			}
+			if (!bSource && (Request->HasField(TEXT("buffer")) || Request->HasField(TEXT("bufferRevision"))))
+			{
+				Error = TEXT("A buffer belongs to a source, not an asset.");
+				return false;
+			}
+			return bSource ? RunSourceScope(Request, Result, Error) : RunNativeScope(Request, Result, Error);
+		}
+
+		const FEntry* Find(const FString& Action)
+		{
+			static const FEntry Routes[] = {
+				{ TEXT("capabilities"), &RunCapabilityAction },
+				{ TEXT("settingsSchema"), &RunSettingsAction },
+				{ TEXT("outline"), &Scope },
+				{ TEXT("readScope"), &Scope },
+				{ TEXT("previewEdit"), &Scope },
+				{ TEXT("applyEdit"), &Scope, EMode::Write },
+				{ TEXT("undoEdit"), &Scope, EMode::Write },
+				{ TEXT("redoEdit"), &Scope, EMode::Write },
+				{ TEXT("saveSelected"), &Scope, EMode::Write },
+				{ TEXT("reviewMirror"), &RunMirrorAction, EMode::Write },
+				{ TEXT("graphOutline"), &RunGraphAction },
+				{ TEXT("readGraph"), &RunGraphAction },
+				{ TEXT("restoreGraphs"), &RunGraphAction, EMode::Write },
+				{ TEXT("stateless"), &RunStatelessAction, EMode::Stateless },
+				{ TEXT("readSupport"), &RunSupportAction },
+				{ TEXT("previewSupport"), &RunSupportAction },
+				{ TEXT("createSupport"), &RunSupportAction, EMode::Write },
+				{ TEXT("standaloneRead"), &RunStandaloneAction },
+				{ TEXT("standaloneCreate"), &RunStandaloneAction, EMode::Write },
+				{ TEXT("channelSchema"), &RunChannelAction },
+				{ TEXT("channelRead"), &RunChannelAction },
+				{ TEXT("channelPreview"), &RunChannelAction },
+				{ TEXT("channelCreate"), &RunChannelAction, EMode::Write },
+				{ TEXT("channelProbe"), &RunChannelAction }
+			};
+			for (const auto& Route : Routes)
+			{
+				if (Action.Equals(Route.Name, ESearchCase::CaseSensitive)) { return &Route; }
+			}
+			return nullptr;
+		}
+	}
+
+	bool ParseRequestObject(const FString& Text, TSharedPtr<FJsonObject>& Out)
+	{
+		Out.Reset();
+		struct FScope
+		{
+			bool bObject = false;
+			TSet<FString> Keys;
+		};
+		const auto Reader = TJsonReaderFactory<>::Create(Text);
+		TArray<FScope> Stack;
+		EJsonNotation Token;
+		while (Reader->ReadNext(Token))
+		{
+			if (Token == EJsonNotation::Error) { return false; }
+			if (Token == EJsonNotation::ObjectEnd || Token == EJsonNotation::ArrayEnd)
+			{
+				if (Stack.IsEmpty()) { return false; }
+				Stack.Pop();
+				continue;
+			}
+			if (!Stack.IsEmpty() && Stack.Last().bObject)
+			{
+				const FString& Key = Reader->GetIdentifier();
+				if (Stack.Last().Keys.Contains(Key)) { return false; }
+				Stack.Last().Keys.Add(Key);
+			}
+			if (Token == EJsonNotation::ObjectStart || Token == EJsonNotation::ArrayStart)
+			{
+				if (Stack.Num() >= 128) { return false; }
+				Stack.AddDefaulted_GetRef().bObject = (Token == EJsonNotation::ObjectStart);
+			}
+		}
+		return Stack.IsEmpty() && FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Out) && Out.IsValid();
+	}
+
+	bool IsNativeAction(const FString& Action)
+	{
+		return NativeDispatch::Find(Action) != nullptr;
+	}
+
+	bool IsNativeWrite(const TSharedRef<FJsonObject>& Request)
+	{
+		FString Action;
+		if (!Request->TryGetStringField(TEXT("action"), Action)) { return true; }
+		const NativeDispatch::FEntry* Entry = NativeDispatch::Find(Action);
+		if (!Entry) { return true; }
+		if (Entry->Mode == NativeDispatch::EMode::Stateless)
+		{
+			FString Op;
+			if (!Request->TryGetStringField(TEXT("operation"), Op)) { return true; }
+			return Op != TEXT("inspect") && Op != TEXT("validate") && Op != TEXT("schema");
+		}
+		return Entry->Mode == NativeDispatch::EMode::Write;
+	}
+
+	bool RunNativeAction(const TSharedRef<FJsonObject>& Request, const TSharedRef<FJsonObject>& Result, FString& Error)
+	{
+		Error.Reset();
+		if (!IsInGameThread() || IsGarbageCollecting() || GIsSavingPackage)
+		{
+			Error = TEXT("Native actions require an idle game thread outside package saves and GC.");
+			return false;
+		}
+		FString Name;
+		Request->TryGetStringField(TEXT("action"), Name);
+		const NativeDispatch::FEntry* Route = NativeDispatch::Find(Name);
+		if (!Route)
+		{
+			Error = TEXT("Unknown native action. Use the exact action name.");
+			return false;
+		}
+		static bool bRunning = false;
+		if (bRunning) { Error = TEXT("Another native action is in progress."); return false; }
+		TGuardValue<bool> Guard(bRunning, true);
+		// Transport permission is checked by the driver/Bridge. Do not pass an authorization
+		// flag from one transport through to an asset schema or nested action.
+		TSharedRef<FJsonObject> Payload = MakeShared<FJsonObject>();
+		Payload->Values = Request->Values;
+		Payload->RemoveField(TEXT("nativeApply"));
+		const bool bOk = Route->Handler(Payload, Result, Error);
+		if (!bOk && Error.IsEmpty()) { Error = Name + TEXT(" failed."); }
+		return bOk;
+	}
+}
