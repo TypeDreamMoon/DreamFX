@@ -19,7 +19,7 @@ class MatrixTests(unittest.TestCase):
         self.file.write_text(LOG, encoding="utf-8")
 
     def check(self, require=(), **changes):
-        run = dict(sampleVersion=1, engine="5.8.4", build="123", distribution="installed",
+        run = dict(sampleVersion=self.manifest["sampleVersion"], engine="5.8.4", build="123", distribution="installed",
                    pluginCommit="ab1cd23", host="Host", hostRevision="template1", backend="reflection",
                    plugins=["DreamFX", "Niagara"], rhi="NullRHI", gpu="none", platform="Win64",
                    exitCode=0, evidence="editor.log")
@@ -54,7 +54,7 @@ class MatrixTests(unittest.TestCase):
 
     def test_manifest_version_host_conflicts_and_truncated_log(self):
         key = "S01.reference/reload"
-        for bad in (dict(sampleVersion=2), dict(backend=""), dict(rhi="D3D12"), dict(build="0"),
+        for bad in (dict(sampleVersion=0), dict(backend=""), dict(rhi="D3D12"), dict(build="0"),
                     dict(engine="5.9.0"), dict(pluginCommit="main"), dict(exitCode=False)):
             with self.assertRaises(ValueError):
                 self.check(**bad)

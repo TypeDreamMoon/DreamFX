@@ -45,6 +45,9 @@ from the multiple-handler case. A synthetic source test does not establish that
 the [large S05 family](native-s05.md) works. Unbound cells remain `not_run`.
 Only bind a test after verifying that it exercises that input and assertion.
 Bump `sampleVersion` when changing the inputs, assertions or denominators.
+Version 2 binds the actual ownership, recovery, consumer and graphics tests. The
+Stateless reload's runtime cell remains unmeasured on Null RHI. S05 uses `kind: "outline"`
+with an evidence directory of complete [local job responses](native-s05.md).
 
 Save one UTF-8 JSON descriptor beside each raw run. Replace the example
 metadata with the tested checkout, host template revision or content fingerprint,
@@ -53,7 +56,7 @@ Use a host-specific directory and preserve every failed attempt independently.
 
 ```json
 {
-  "sampleVersion": 1,
+  "sampleVersion": 2,
   "engine": "5.8.4",
   "build": "58902052",
   "distribution": "installed",

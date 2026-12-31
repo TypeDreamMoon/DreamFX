@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 
 from native_automation import audit, read_json
+from native_s05 import audit_jobs
 
 MANIFEST = Path(__file__).with_name("native_samples.json")
 # A later successful attempt must be recorded as a separate run.
@@ -63,8 +64,13 @@ def evidence_for(run, path):
     kind = run.get("kind", "automation")
     if kind == "automation":
         evidence = audit(path)
-        if "Test-GpuValidation.ps1" in evidence["tests"]:
-            raise ValueError("a UE test cannot stand in for S03 script output")
+        if {"Test-GpuValidation.ps1", "native_s05.jobs"} & evidence["tests"].keys():
+            raise ValueError("a UE test cannot stand in for external validation")
+    elif kind == "outline":
+        pages = audit_jobs(path)
+        ok = run["exitCode"] == 0 and pages["withinBudget"]
+        test = dict(status="pass" if ok else "fail", reasons=[] if ok else ["S05 page budget exceeded"])
+        evidence = dict(allPassed=ok, faults=[], tests={"native_s05.jobs": test}, pages=pages)
     elif kind == "gpu":
         lines = path.read_text(encoding="utf-8-sig").strip().splitlines()
         if run["rhi"].lower() != "d3d12" or run["gpu"].lower() == "none":
@@ -102,6 +108,10 @@ def summarize(descriptor, manifest, cells, require=()):
         if missing:
             states.append("unsupported")
             reasons.append("missing plugins: " + ", ".join(sorted(missing)))
+        # The mixed reload also checks runtime counts, but only on a rendering host.
+        if key == "S08.mixed/runtime" and run["rhi"].lower() in ("none", "nullrhi", "null"):
+            states.append("not_run")
+            reasons.append("a rendering RHI is required for particle readback")
         if binding in evidence["tests"]:
             test = evidence["tests"][binding]
             states.append(test["status"])

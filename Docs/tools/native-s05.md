@@ -48,3 +48,21 @@ parent default, the shared emitter and an editor reconnect. Record the rejection
 old edit, confirm no second writer changed the files, then reread and preview again.
 Keep the original responses as evidence. The byte counter cannot establish conflict
 handling, compilation, rendered output or package safety.
+
+## Check the entire DreamMCP response
+
+Keep the original UTF-8 bodies from a single read-only session. Save the root
+`read-scope` request and completed job as `full.request.json` and
+`full.response.json`. Save each root `outline` request and completed job as
+`outline0.request.json`, `outline0.response.json`, then `outline1.*` and so on.
+Use the response to the final job poll. Do not include headers or credentials.
+Keep the response bodies byte-for-byte. Do not pretty-print or unwrap them.
+
+```powershell
+python -B Tests/Tools/native_s05.py jobs <directory>
+```
+
+This check rejects broken continuations, duplicate rows, incomplete roots, mismatched
+request IDs or revisions and pages above 16,384 bytes. The full read is allowed to
+exceed that budget. An outline reduces response size per call. Paging still makes
+the editor resolve and fingerprint its input for every page.
