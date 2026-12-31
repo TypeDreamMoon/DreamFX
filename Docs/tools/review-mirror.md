@@ -41,6 +41,12 @@ Inspect identified gaps in Niagara, including unresolved private references and 
 without a standard stack. A successful review records the observed state. It does not establish
 rebuild coverage, compile success or visual equivalence.
 
+Standard stack rows include native emitter links and generated assignments. The reader checks
+the system, handle and script usage of each link. A generated setter belongs to its assignment
+node. Its ordered variables, defaults and pins travel with the node, and its internal script is
+identified by the local node address. Invalid owners and unsupported nodes still produce gaps.
+These rows stay review-only, with `canRestore` set to false for the stack.
+
 ## Export when artists save
 
 Automatic export defaults to off. Add only the package directories you want to the project's

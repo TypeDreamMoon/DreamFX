@@ -72,6 +72,18 @@ bool FDreamFXNativeTransactionTest::RunTest(const FString& Parameters)
 	}
 	const FMD5Hash Original = FMD5Hash::HashFile(*File);
 	if (!TestTrue(TEXT("fixture on disk"), Original.IsValid())) { return false; }
+	{
+		const FObject Review = MakeShared<FJsonObject>();
+		FString Json, Why;
+		if (!ReviewMirror::BuildSnapshot(*System.Get(), Review, Json, Why)) { AddError(Why); return false; }
+		const auto& Gaps = Review->GetArrayField(TEXT("gaps"));
+		for (const auto& Gap : Gaps) { AddInfo(Gap->AsString()); }
+		TestEqual(TEXT("stock sparks stack has no unexplained gaps"), Gaps.Num(), 0);
+		TestTrue(TEXT("system emitter link and generated setter are reviewable"),
+			Json.Contains(TEXT("emitterLink")) && Json.Contains(TEXT("generated:assignment/"))
+			&& Json.Contains(TEXT("Particles.Color")) && !Json.Contains(TEXT("unresolved:NiagaraScript")));
+		TestTrue(TEXT("stack review leaves the saved package alone"), !Package->IsDirty() && FMD5Hash::HashFile(*File) == Original);
+	}
 	const FObject Request = MakeShared<FJsonObject>();
 	Request->SetStringField(TEXT("asset"), System->GetPathName());
 	Request->SetStringField(TEXT("scope"), TEXT("Gravity"));

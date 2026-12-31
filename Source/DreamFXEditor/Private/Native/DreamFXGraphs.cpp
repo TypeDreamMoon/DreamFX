@@ -9,6 +9,8 @@
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraGraph.h"
 #include "NiagaraNodeOutput.h"
+#include "NiagaraNodeAssignment.h"
+#include "UObject/EnumProperty.h"
 #include "NiagaraParameterDefinitionsBase.h"
 #include "NiagaraNodeFunctionCall.h"
 #include "NiagaraScript.h"
@@ -141,8 +143,69 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		}
 	}
 
+	// Emitter links and generated setters are part of an ordinary Niagara stack,
+	// never additional private script declarations or restorable graph classes.
+	static bool ReadStackNode(const UEdGraphNode& Node, const FString& Class, const FString& Id,
+		const FObject& Row, FReadContext& Context)
+	{
+		if (Class == TEXT("/Script/NiagaraEditor.NiagaraNodeAssignment"))
+		{
+			const auto& Setter = CastChecked<UNiagaraNodeAssignment>(Node);
+			const UNiagaraScript* Generated = Setter.FunctionScript.Get();
+			if (!Generated || Generated->GetOuter() != &Node || Generated->IsAsset()
+				|| Setter.GetAssignmentTargets().IsEmpty()
+				|| Setter.GetAssignmentTargets().Num() != Setter.GetAssignmentDefaults().Num()
+				|| Setter.GetAssignmentTargets().ContainsByPredicate([](const FNiagaraVariable& Target)
+				{
+					return Target.GetName().IsNone() || !Target.GetType().IsValid();
+				}))
+			{
+				Context.Gap(TEXT("invalid assignment targets, defaults or generated script owner, inspect in Niagara"));
+				return true;
+			}
+			Row->SetStringField(TEXT("stackRole"), TEXT("assignment"));
+			Context.Scripts.Add(Generated, TEXT("generated:assignment/") + Id);
+			return true;
+		}
+		if (Class != TEXT("/Script/NiagaraEditor.NiagaraNodeEmitter")) { return false; }
+
+		// The node header is private in stock engines. Verify the reflected layout
+		// and bind to exactly one native handle on the actual owning system.
+		const auto* Owner = FindFProperty<FObjectProperty>(Node.GetClass(), TEXT("OwnerSystem"));
+		const auto* HandleId = FindFProperty<FStructProperty>(Node.GetClass(), TEXT("EmitterHandleId"));
+		const auto* Usage = FindFProperty<FEnumProperty>(Node.GetClass(), TEXT("ScriptType"));
+		const auto* System = Node.GetTypedOuter<UNiagaraSystem>();
+		if (!System || !Owner || Owner->GetObjectPropertyValue_InContainer(&Node) != System
+			|| !HandleId || HandleId->Struct != TBaseStructure<FGuid>::Get()
+			|| !Usage || Usage->GetEnum() != StaticEnum<ENiagaraScriptUsage>() || !Usage->GetUnderlyingProperty())
+		{
+			Context.Gap(TEXT("unverified system emitter node ownership or reflected fields"));
+			return true;
+		}
+		const FGuid Ref = *HandleId->ContainerPtrToValuePtr<FGuid>(&Node);
+		const int64 ScriptType = Usage->GetUnderlyingProperty()->GetSignedIntPropertyValue(Usage->ContainerPtrToValuePtr<void>(&Node));
+		const FNiagaraEmitterHandle* Match = nullptr;
+		for (const auto& Handle : System->GetEmitterHandles())
+		{
+			if (Handle.GetId() == Ref)
+			{
+				if (Match) { Context.Gap(TEXT("ambiguous system emitter node handle")); return true; }
+				Match = &Handle;
+			}
+		}
+		if (!Ref.IsValid() || !Match || (ScriptType != int64(ENiagaraScriptUsage::EmitterSpawnScript)
+			&& ScriptType != int64(ENiagaraScriptUsage::EmitterUpdateScript)))
+		{
+			Context.Gap(TEXT("missing system emitter handle or unsupported usage, repair in Niagara"));
+			return true;
+		}
+		Row->SetStringField(TEXT("stackRole"), TEXT("emitterLink"));
+		Row->SetStringField(TEXT("emitter"), Match->GetName().ToString());
+		return true;
+	}
+
 	static void Describe(const UNiagaraGraph& Graph, FReadContext& Context, const FObject& Semantic,
-		const FObject& Result, bool bLayout)
+		const FObject& Result, bool bLayout, bool bReviewStack = false)
 	{
 		const FString Scope = Context.Location;
 		const auto Nodes = Order(Graph, Context);
@@ -222,7 +285,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			const FString Id = FString::Printf(TEXT("n%d"), I);
 			const FString NodeScope = Scope + TEXT("/") + Id + TEXT("/") + Class;
 			Context.Location = NodeScope;
-			if (!Supported(Class))
+			if (!Supported(Class) && !(bReviewStack && ReadStackNode(Node, Class, Id, Row, Context)))
 			{
 				Context.Gap(TEXT("unsupported node, inspect pins below and retain the original"));
 			}
@@ -238,6 +301,13 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			Row->SetNumberField(TEXT("enabled"), int32(Node.GetDesiredEnabledState()));
 			Row->SetBoolField(TEXT("explicit"), Node.HasUserSetTheEnabledState());
 			Row->SetObjectField(TEXT("properties"), Context.Fields(*Node.GetClass(), &Node));
+			if (bReviewStack && Row->HasField(TEXT("stackRole")))
+			{
+				if (const auto* Setter = Cast<UNiagaraNodeAssignment>(&Node))
+				{
+					Context.Scripts.Remove(Setter->FunctionScript.Get());
+				}
+			}
 			FArray Pins;
 			for (const UEdGraphPin* Pin : Node.Pins)
 			{
@@ -411,7 +481,7 @@ namespace UE::DreamFX::Editor
 		FReadContext Context;
 		Context.Location = TEXT("stack");
 		const FObject Semantic = MakeShared<FJsonObject>();
-		Describe(Graph, Context, Semantic, Result, false);
+		Describe(Graph, Context, Semantic, Result, false, /*bReviewStack=*/true);
 		Finish(Result, Semantic, Context, false);
 		Result->SetBoolField(TEXT("canRestore"), false);
 		return true;
