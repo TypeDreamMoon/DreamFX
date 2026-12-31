@@ -82,16 +82,20 @@ namespace UE::DreamFX::Editor::StackLookup
 
 		TArray<UNiagaraStackScriptItemGroup*> Groups;
 		CollectDescendants<UNiagaraStackScriptItemGroup>(Root, Groups, /*bStopAtT=*/true);
+		const bool bAuxiliary = Usage == ENiagaraScriptUsage::ParticleEventScript
+			|| Usage == ENiagaraScriptUsage::ParticleSimulationStageScript;
+		UNiagaraStackScriptItemGroup* Focused = nullptr;
 		for (UNiagaraStackScriptItemGroup* Group : Groups)
 		{
-			// A usage alone names several event/stage groups. Only the focused
-			// script can be addressed by this API, including on the Compat path.
-			if (Group->GetScriptUsage() == Usage && !Group->GetScriptUsageId().IsValid())
-			{
-				return Group;
-			}
+			if (Group->GetScriptUsage() != Usage) { continue; }
+			if (!bAuxiliary) { return Group; }
+			// Exactly one event or stage may own the edit slot. Never pick a
+			// sibling by display order, including on the Compat path.
+			if (Group->GetScriptUsageId().IsValid()) { continue; }
+			if (Focused) { return nullptr; }
+			Focused = Group;
 		}
-		return nullptr;
+		return Focused;
 	}
 
 	UNiagaraStackModuleItem* FindModuleItem(UNiagaraStackScriptItemGroup& Group, FName ModuleName)
