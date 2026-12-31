@@ -1,4 +1,5 @@
 #include "DreamFXCommandlet.h"
+#include "DreamFXSafeBuildCommandlet.h"
 
 #include "DreamFXDiagnostics.h"
 #include "DreamFXModule.h"
@@ -1198,8 +1199,44 @@ bool UDreamFXCommandlet::ParseLossConfirmation(const FString& Params, FString& O
 	return true;
 }
 
+UDreamFXStrictGpuBuildCommandlet::UDreamFXStrictGpuBuildCommandlet()
+{
+	IsClient = true;
+}
+
 int32 UDreamFXCommandlet::Main(const FString& Params)
 {
+	const bool bRequireGpu = IsA<UDreamFXStrictGpuBuildCommandlet>();
+	if (bRequireGpu || FParse::Param(*Params, TEXT("StrictGpu")))
+	{
+		const TCHAR* Cursor = *Params;
+		FString Token, File, Parsed;
+		int32 Requests = 0, Files = 0;
+		bool bOtherAction = false;
+		while (*Cursor)
+		{
+			FParse::Token(Cursor, Token, false);
+			if (!Token.RemoveFromStart(TEXT("-")) && !Token.RemoveFromStart(TEXT("/"))) { continue; }
+			if (Token.Equals(TEXT("StrictGpu"), ESearchCase::IgnoreCase)) { ++Requests; }
+			if (Token.RemoveFromStart(TEXT("File="))) { ++Files; File = Token.TrimQuotes(); }
+		}
+		for (const TCHAR* Option : { TEXT("Verify"), TEXT("Lint"), TEXT("All"), TEXT("Incremental"),
+			TEXT("Index"), TEXT("ListModules"), TEXT("ListDynamicInputs"), TEXT("DecompileAll"), TEXT("Coverage"),
+			TEXT("AssetDiff"), TEXT("MirrorDiff"), TEXT("Graph"), TEXT("DreamFXSaveFailedBuilds") })
+		{
+			bOtherAction |= FParse::Param(*Params, Option);
+		}
+		for (const TCHAR* Option : { TEXT("Schema="), TEXT("Decompile="), TEXT("Rename="), TEXT("Pull="), TEXT("AllowLossyRebuild=") })
+		{
+			bOtherAction |= FParse::Value(*Params, Option, Parsed);
+		}
+		if (!bRequireGpu || bOtherAction || Requests != 1 || Files != 1 || !File.EndsWith(TEXT(".dfs"))
+			|| !FParse::Value(*Params, TEXT("File="), Parsed) || !Parsed.Equals(File, ESearchCase::CaseSensitive))
+		{
+			UE_LOG(LogDreamFX, Error, TEXT("Use -run=DreamFXStrictGpuBuild -StrictGpu -File=<one.dfs> for an isolated GPU build."));
+			return 1;
+		}
+	}
 	FString ConfirmedLossId;
 	if (!ParseLossConfirmation(Params, ConfirmedLossId))
 	{
@@ -1321,6 +1358,7 @@ int32 UDreamFXCommandlet::Main(const FString& Params)
 	Options.bVerifyOnly = FParse::Param(*Params, TEXT("Verify"));
 	Options.bStrictVersions = FParse::Param(*Params, TEXT("StrictVersions"));
 	Options.bForce = FParse::Param(*Params, TEXT("Force"));
+	Options.bStrictGpu = bRequireGpu;
 	Options.ConfirmedLossId = ConfirmedLossId;
 	Options.bSafetyPreflight = FParse::Param(*Params, TEXT("NoSave")) && !Options.bVerifyOnly;
 	TSet<FName> ClaimedPackages;

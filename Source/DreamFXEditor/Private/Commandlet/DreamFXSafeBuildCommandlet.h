@@ -15,3 +15,12 @@ class UDreamFXSafeBuildCommandlet : public UDreamFXCommandlet
 {
 	GENERATED_BODY()
 };
+
+/** Older binaries cannot accidentally run a normal save for a strict request. */
+UCLASS()
+class UDreamFXStrictGpuBuildCommandlet : public UDreamFXCommandlet
+{
+	GENERATED_BODY()
+public:
+	UDreamFXStrictGpuBuildCommandlet();
+};
