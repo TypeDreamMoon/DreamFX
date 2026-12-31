@@ -15,6 +15,13 @@ class UNiagaraSystem;
 namespace UE::DreamFX::Editor::Stateless
 {
 	void CreationSchema(const TSharedRef<FJsonObject>& Result);
-	bool Create(const TSharedRef<FJsonObject>& Request, const TSharedRef<FJsonObject>& Result, bool bSave, FString& Error);
+	bool Create(const TSharedRef<FJsonObject>& Request, const TSharedRef<FJsonObject>& Result, bool bSave,
+		TFunctionRef<bool()> SourceUnchanged, FString& Error);
+	UNiagaraSystem* ResolveSystem(const TSharedRef<FJsonObject>& Request, FString& Error);
+	bool CopySample(const TSharedRef<FJsonObject>& Request, const TSharedRef<FJsonObject>& Result, bool bSave, FString& Error);
+#if DREAMFX_STATELESS_CREATE
+	bool StampSample(UNiagaraSystem& System, const TSharedRef<FJsonObject>& Spec, FString& Error);
+	bool TargetAvailable(const FString& Target, FString& Error);
+#endif
 	void DescribeSystem(UNiagaraSystem& System, const TSharedRef<FJsonObject>& Result);
 }

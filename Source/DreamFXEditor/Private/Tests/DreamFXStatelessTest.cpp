@@ -114,6 +114,11 @@ bool FDreamFXStatelessValidationTest::RunTest(const FString& Parameters)
 #else
 	TestFalse(TEXT("unsupported backend"), Schema->GetBoolField(TEXT("create")));
 	Refused(TEXT("creation disabled on an unverified engine"));
+	TestFalse(TEXT("copy capability disabled"), Schema->GetBoolField(TEXT("copy")));
+	Request->SetStringField(TEXT("operation"), TEXT("previewCopy"));
+	Refused(TEXT("copy preview disabled on an unverified engine"));
+	Request->SetStringField(TEXT("operation"), TEXT("copy"));
+	Refused(TEXT("copy disabled on an unverified engine"));
 #endif
 	return true;
 }

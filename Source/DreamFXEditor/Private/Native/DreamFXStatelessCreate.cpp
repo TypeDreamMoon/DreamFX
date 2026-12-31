@@ -430,7 +430,7 @@ namespace UE::DreamFX::Editor::Stateless
 		return System.Get();
 	}
 
-	static bool TargetAvailable(const FString& Target, FString& Error)
+	bool TargetAvailable(const FString& Target, FString& Error)
 	{
 		const FString Prefix = TEXT("/Game/DreamFXStateless/NS_");
 		if (!Target.StartsWith(Prefix, ESearchCase::CaseSensitive) || Target.Len() <= Prefix.Len()
@@ -478,7 +478,8 @@ namespace UE::DreamFX::Editor::Stateless
 #endif
 	}
 
-	bool Create(const FSpecObject& Request, const FSpecObject& Result, bool bSave, FString& Error)
+	bool Create(const FSpecObject& Request, const FSpecObject& Result, bool bSave,
+		TFunctionRef<bool()> SourceUnchanged, FString& Error)
 	{
 		Result->SetBoolField(TEXT("saved"), false);
 #if DREAMFX_STATELESS_CREATE
@@ -494,7 +495,7 @@ namespace UE::DreamFX::Editor::Stateless
 		Request->TryGetStringField(TEXT("target"), Target);
 		if (bSave && !TargetAvailable(Target, Error)) { return false; }
 		TStrongObjectPtr<UNiagaraSystem> Preview(BuildTransient(Spec, Error));
-		if (!Preview) { return false; }
+		if (!Preview || !SourceUnchanged()) { return false; }
 		if (!bSave)
 		{
 			DescribeSystem(*Preview.Get(), Result);
@@ -515,11 +516,13 @@ namespace UE::DreamFX::Editor::Stateless
 		TArray<FString> Errors;
 		FNiagaraAdapter::RequestCompileAsync(Copy.Get(), true);
 		if (!FNiagaraAdapter::WaitAndCollect(Copy.Get(), false, State, Errors)
+			|| !StampSample(*Copy.Get(), Object->ToSharedRef(), Error) || !SourceUnchanged()
 			|| FPackageName::DoesPackageExist(Target) || !FNiagaraAdapter::SaveSystem(Copy.Get(), Errors))
 		{
 			Copy->ClearFlags(RF_Public | RF_Standalone);
 			Copy->SetFlags(RF_Transient);
 			Package->SetDirtyFlag(false);
+			if (!Error.IsEmpty()) { return false; }
 			Error = TEXT("New package compilation, collision check or save failed: ") + State.StatusName
 				+ TEXT(" ") + FString::Join(Errors, TEXT(" | "));
 			return false;

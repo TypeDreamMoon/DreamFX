@@ -113,3 +113,37 @@ create two new packages from the same spec and use the existing control replay w
 ```powershell
 & $dfx preview /Game/DreamFXStateless/NS_Candidate -ReferenceAsset /Game/DreamFXStateless/NS_Original -Seed 42 -Frames 48 -Step 0.025
 ```
+
+## Review and copy a complete emitter
+
+New mixed samples created with this version store the spark recipe and a baseline of their
+native state in editor package metadata. This is independent of DreamFXLang source ownership.
+Start with a saved, clean sample and a new destination.
+
+```json
+{
+  "action": "stateless",
+  "operation": "previewCopy",
+  "asset": "/Game/DreamFXStateless/NS_S08.NS_S08",
+  "target": "/Game/DreamFXStateless/NS_S08_Copy"
+}
+```
+
+Omitting `spec` requests an unchanged copy. The response contains the full spark `spec`,
+a `changes` list with old and new values, a `sourceRevision`, a `review` identifier and the
+transient candidate's emitter rows. Preview compiles a private sample and never creates
+the target package. The rows describe fresh handles. Their IDs will change on creation.
+
+To change a value or swap the emitter order, attach a complete `spec` to the same preview
+request. For example, change `burst` to `{"mode":"UniformRange","values":[9,15]}` and
+`statelessFirst` to `true`. Review the two changes. Repeat the request with
+`operation` set to `copy` and add `review` from that preview. The action verifies the source
+package segments, observed native state, target and complete proposed recipe again before
+saving. It rebuilds the sample from the recipe in a new package. Only Sparks and the order
+of the two handles are configurable. A tint binding also declares its system parameter.
+
+A stale review, changed native or graph state, missing metadata, unknown distribution or
+target collision blocks the copy. Earlier samples and third-party systems remain inspectable.
+The editor never replaces the original, adopts source, or treats a lightweight module as
+an ordinary stack entry. Run `DreamFX.Native.Stateless.ReviewedCopy` to check unchanged
+and modified copies after unload, stale proposals, dirty sources and undeclared changes.

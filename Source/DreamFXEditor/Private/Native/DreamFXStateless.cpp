@@ -6,7 +6,6 @@
 #include "Misc/EngineVersion.h"
 #include "Misc/EngineVersionComparison.h"
 #include "Misc/PackageName.h"
-#include "NiagaraEmitterBase.h"
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraSystem.h"
 #include "UObject/Package.h"
@@ -76,6 +75,7 @@ namespace UE::DreamFX::Editor::Stateless
 		Result->SetObjectField(TEXT("types"), Classes);
 		Result->SetBoolField(TEXT("inspect"), EmitterClass() != nullptr);
 		CreationSchema(Result);
+		Result->SetBoolField(TEXT("copy"), Result->GetBoolField(TEXT("create")));
 	}
 
 	// The engine's object model lives in Niagara/Internal. Inspect the persistent fields through
@@ -97,7 +97,7 @@ namespace UE::DreamFX::Editor::Stateless
 			else { Gaps.Add(Name); }
 		}
 		for (const TCHAR* Name : { TEXT("EmitterTemplate"), TEXT("FixedBounds"), TEXT("RandomSeed"),
-			TEXT("bDeterministic"), TEXT("AllowedFeatureMask") })
+			TEXT("bDeterministic"), TEXT("AllowedFeatureMask"), TEXT("bForceOutputAllAttributes"), TEXT("bForceOutputUniqueID") })
 		{
 			if (const FProperty* Field = Class->FindPropertyByName(Name))
 			{
@@ -149,6 +149,9 @@ namespace UE::DreamFX::Editor::Stateless
 	void DescribeSystem(UNiagaraSystem& System, const FObject& Result)
 	{
 		FValues Rows;
+		const UScriptStruct* HandleType = FindObject<UScriptStruct>(nullptr, TEXT("/Script/Niagara.NiagaraEmitterHandle"));
+		const FEnumProperty* Mode = HandleType ? FindFProperty<FEnumProperty>(HandleType, TEXT("EmitterMode")) : nullptr;
+		const FObjectProperty* Slot = HandleType ? FindFProperty<FObjectProperty>(HandleType, TEXT("StatelessEmitter")) : nullptr;
 		for (const FNiagaraEmitterHandle& Handle : System.GetEmitterHandles())
 		{
 			FObject Row = MakeShared<FJsonObject>();
@@ -156,13 +159,16 @@ namespace UE::DreamFX::Editor::Stateless
 			Row->SetStringField(TEXT("id"), Handle.GetId().ToString(EGuidFormats::DigitsWithHyphens));
 			Row->SetBoolField(TEXT("enabled"), Handle.GetIsEnabled());
 			TArray<FString> Gaps;
-			if (Handle.GetEmitterMode() == ENiagaraEmitterMode::Stateless)
+			const FString Kind = Mode && Mode->GetEnum()
+				? Mode->GetEnum()->GetNameStringByValue(Mode->GetUnderlyingProperty()->GetSignedIntPropertyValue(
+					Mode->ContainerPtrToValuePtr<void>(&Handle))) : FString();
+			if (Kind == TEXT("Stateless"))
 			{
 				Row->SetStringField(TEXT("mode"), TEXT("Stateless"));
-				DescribeEmitter(Handle.GetEmitterBase(), Row, Gaps);
+				DescribeEmitter(Slot ? Slot->GetObjectPropertyValue_InContainer(&Handle) : nullptr, Row, Gaps);
 				Row->SetStringField(TEXT("sourceDiagnostic"), TEXT("DFX8017"));
 			}
-			else if (Handle.GetEmitterMode() == ENiagaraEmitterMode::Standard)
+			else if (Kind == TEXT("Standard"))
 			{
 				Row->SetStringField(TEXT("mode"), TEXT("Standard"));
 			}
@@ -179,25 +185,32 @@ namespace UE::DreamFX::Editor::Stateless
 		Result->SetArrayField(TEXT("emitters"), Rows);
 	}
 
-	static bool Inspect(const FObject& Request, const FObject& Result, FString& Error)
+	UNiagaraSystem* ResolveSystem(const FObject& Request, FString& Error)
 	{
 		FString Path;
 		if (!Request->TryGetStringField(TEXT("asset"), Path) || !FPackageName::IsValidObjectPath(Path)
 			|| !Path.Contains(TEXT(".")) || Path.Contains(TEXT(":")))
 		{
-			Error = TEXT("inspect requires a full Niagara system object path.");
-			return false;
+			Error = TEXT("Supply a full Niagara system object path.");
+			return nullptr;
 		}
 		UNiagaraSystem* System = FindObject<UNiagaraSystem>(nullptr, *Path);
 		if (!System && FPackageName::DoesPackageExist(FPackageName::ObjectPathToPackageName(Path)))
 		{
 			System = LoadObject<UNiagaraSystem>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_NoRedirects);
 		}
-		if (!System || System->GetPathName() != Path)
+		if (!System || !System->GetPathName().Equals(Path, ESearchCase::CaseSensitive))
 		{
 			Error = TEXT("No Niagara system at the exact asset path.");
-			return false;
+			return nullptr;
 		}
+		return System;
+	}
+
+	static bool Inspect(const FObject& Request, const FObject& Result, FString& Error)
+	{
+		UNiagaraSystem* System = ResolveSystem(Request, Error);
+		if (!System) { return false; }
 		const bool bDirty = System->GetOutermost()->IsDirty();
 		DescribeSystem(*System, Result);
 		Result->SetBoolField(TEXT("dirty"), bDirty);
@@ -223,7 +236,11 @@ bool UE::DreamFX::Editor::RunStatelessAction(const TSharedRef<FJsonObject>& Requ
 	if (Operation == TEXT("inspect")) { return Stateless::Inspect(Request, Result, Error); }
 	if (Operation == TEXT("create") || Operation == TEXT("validate"))
 	{
-		return Stateless::Create(Request, Result, Operation == TEXT("create"), Error);
+		return Stateless::Create(Request, Result, Operation == TEXT("create"), [] { return true; }, Error);
+	}
+	if (Operation == TEXT("previewCopy") || Operation == TEXT("copy"))
+	{
+		return Stateless::CopySample(Request, Result, Operation == TEXT("copy"), Error);
 	}
 	Error = TEXT("Unknown stateless operation.");
 	return false;
