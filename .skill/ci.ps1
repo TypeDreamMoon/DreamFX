@@ -22,10 +22,8 @@
 
     Exit code 0 means all selected checks passed. Anything else is the first failing step's code.
 
-    RUN THIS WITH THE EDITOR CLOSED. Steps 2 and 4 write .uasset files, and an editor open on the
-    same project writes them too -- whichever saves second wins, and neither says so. The build warns
-    when it sees an editor running, but it cannot tell which project that editor has open, so the
-    warning is advice rather than a gate.
+    Use a closed, dedicated host. Both system generation and automation can save packages.
+    Offline writers reject a busy project and serialize access by resolved host directory.
 
 .EXAMPLE
     ./ci.ps1

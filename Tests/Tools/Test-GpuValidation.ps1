@@ -61,6 +61,7 @@ function Invoke-GpuCase {
     $expectSuccess = $Ordinary -or $ExpectedMap -eq 'Passed'
     if (!$expectSuccess) { $before = Get-PackageSignature }
     Write-Host "S03 $Name  $log"
+    Assert-DreamFXOffline -ProjectFile $Project
     $null = & $editor @arguments 2>&1
     $processExit = $LASTEXITCODE
     if (!$expectSuccess -and (Get-PackageSignature) -ne $before) {
@@ -127,27 +128,33 @@ function Invoke-GpuCase {
     return $report
 }
 
-$null = Invoke-GpuCase 'Good' $good 'Passed'
-$null = Invoke-GpuCase 'Unchanged' $good 'Passed' -NoForce
-$first = Invoke-GpuCase 'Bad1' $badA 'Failed' 'DfxMissingAlpha'
-$second = Invoke-GpuCase 'Bad2' $badA 'Failed' 'DfxMissingAlpha'
-$changed = Invoke-GpuCase 'Changed' $badB 'Failed' 'DfxMissingBravo'
-if ($first.gpuScripts[0].errors.Count -ne $second.gpuScripts[0].errors.Count -or
-    $second.gpuScripts[0].errors.Count -ne $changed.gpuScripts[0].errors.Count -or
-    ($changed.gpuScripts[0].errors -match 'DfxMissingAlpha')) {
-    throw "S03 could not establish equal counts with a replaced diagnostic. See $dir"
+. (Join-Path $PSScriptRoot '../../.skill/dfx-lib.ps1')
+$writer = Enter-DreamFXWriter -ProjectFile $Project
+try {
+    $null = Invoke-GpuCase 'Good' $good 'Passed'
+    $null = Invoke-GpuCase 'Unchanged' $good 'Passed' -NoForce
+    $first = Invoke-GpuCase 'Bad1' $badA 'Failed' 'DfxMissingAlpha'
+    $second = Invoke-GpuCase 'Bad2' $badA 'Failed' 'DfxMissingAlpha'
+    $changed = Invoke-GpuCase 'Changed' $badB 'Failed' 'DfxMissingBravo'
+    if ($first.gpuScripts[0].errors.Count -ne $second.gpuScripts[0].errors.Count -or
+        $second.gpuScripts[0].errors.Count -ne $changed.gpuScripts[0].errors.Count -or
+        ($changed.gpuScripts[0].errors -match 'DfxMissingAlpha')) {
+        throw "S03 could not establish equal counts with a replaced diagnostic. See $dir"
+    }
+    # Revisit a warmed translation after a different failure at the same script path.
+    # A replay of the last error by package or script would name Bravo here.
+    $warm = Invoke-GpuCase 'WarmOriginal' $badA 'Failed' 'DfxMissingAlpha'
+    if ($warm.gpuScripts[0].script -ne $first.gpuScripts[0].script -or
+        $warm.gpuScripts[0].hlslChars -ne $first.gpuScripts[0].hlslChars -or
+        $warm.gpuScripts[0].errors.Count -ne $first.gpuScripts[0].errors.Count) {
+        throw "S03 warm failure no longer matches the original compute script. See $dir"
+    }
+    $null = Invoke-GpuCase 'Recovered' $good 'Passed'
+    $null = Invoke-GpuCase 'StrictNull' $good 'Unavailable' -NullRhi
+    $null = Invoke-GpuCase 'Cpu' $cpu 'NotApplicable'
+    $null = Invoke-GpuCase 'Disabled' $disabled 'NotApplicable'
+    $null = Invoke-GpuCase 'OrdinaryNull' $good 'Unavailable' -NullRhi -Ordinary
+    Write-Host 'S03: OK'
+} finally {
+    Exit-DreamFXWriter $writer
 }
-# Revisit a warmed translation after a different failure at the same script path.
-# A replay of the last error by package or script would name Bravo here.
-$warm = Invoke-GpuCase 'WarmOriginal' $badA 'Failed' 'DfxMissingAlpha'
-if ($warm.gpuScripts[0].script -ne $first.gpuScripts[0].script -or
-    $warm.gpuScripts[0].hlslChars -ne $first.gpuScripts[0].hlslChars -or
-    $warm.gpuScripts[0].errors.Count -ne $first.gpuScripts[0].errors.Count) {
-    throw "S03 warm failure no longer matches the original compute script. See $dir"
-}
-$null = Invoke-GpuCase 'Recovered' $good 'Passed'
-$null = Invoke-GpuCase 'StrictNull' $good 'Unavailable' -NullRhi
-$null = Invoke-GpuCase 'Cpu' $cpu 'NotApplicable'
-$null = Invoke-GpuCase 'Disabled' $disabled 'NotApplicable'
-$null = Invoke-GpuCase 'OrdinaryNull' $good 'Unavailable' -NullRhi -Ordinary
-Write-Host 'S03: OK'
