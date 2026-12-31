@@ -22,6 +22,8 @@
 #include "NiagaraEmitter.h"
 #include "NiagaraGpuComputeDispatchInterface.h"
 #include "NiagaraSystem.h"
+#include "NiagaraEmitterInstance.h"
+#include "NiagaraSystemInstanceController.h"
 #include "PreviewScene.h"
 #include "RendererInterface.h"
 #include "RenderingThread.h"
@@ -258,7 +260,21 @@ namespace UE::DreamFX::Capture
 					FCoreDelegates::OnBeginFrameRT.Broadcast();
 				});
 			}
-			World->Tick(LEVELTICK_All, float(Settings.Step));
+			if (bCommandlet)
+			{
+				World->Tick(LEVELTICK_All, float(Settings.Step));
+			}
+			else if (Component->IsActive())
+			{
+				// The live endpoint runs inside one engine frame. Only drive the solo
+				// component. Repeated world ticks can otherwise share a frame and stall.
+				Component->AdvanceSimulation(1, float(Settings.Step));
+				const auto Controller = Component->GetSystemInstanceController();
+				if (Controller && Controller->IsValid() && Controller->IsSolo())
+				{
+					Controller->WaitForConcurrentTickAndFinalize();
+				}
+			}
 			World->SendAllEndOfFrameUpdates();
 			// A mesh renderer may request its material usage permutation only when
 			// the first particles spawn. Do not record the temporary fallback.
@@ -303,6 +319,26 @@ namespace UE::DreamFX::Capture
 			Frame->SetNumberField(TEXT("time"), Tick * Settings.Step);
 			if (!Directory.IsEmpty()) { Frame->SetStringField(TEXT("file"), File); }
 			Frame->SetNumberField(TEXT("changedPixels"), Count);
+			if (Samples && !bHasGPU)
+			{
+				const auto Controller = Component->GetSystemInstanceController();
+				if (Controller && Controller->IsValid() && Controller->IsSolo())
+				{
+					Controller->WaitForConcurrentTickAndFinalize();
+					if (Controller->IsValid() && Controller->IsSolo())
+					{
+						if (const auto* Instance = Controller->GetSoloSystemInstance())
+						{
+							int32 Alive = 0;
+							for (const auto& Emitter : Instance->GetEmitters()) { Alive += Emitter->GetNumParticles(); }
+							Frame->SetNumberField(TEXT("age"), Instance->GetAge());
+							Frame->SetNumberField(TEXT("particles"), Alive);
+							UE_LOG(LogDreamFXCapture, Display, TEXT("Sample %d age %.3f particles %d visible %d"),
+								Frames.Num(), Instance->GetAge(), Alive, Count);
+						}
+					}
+				}
+			}
 			Frame->SetBoolField(TEXT("blank"), Count == 0);
 			Frames.Add(MakeShared<FJsonValueObject>(Frame));
 			if (!Directory.IsEmpty()) { UE_LOG(LogDreamFXCapture, Display, TEXT("%s at %.6fs: %d visible pixels"), *File, Tick * Settings.Step, Count); }
