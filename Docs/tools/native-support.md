@@ -56,6 +56,30 @@ The supported types are `bool`, signed 32-bit `int`, `float`, `vec2`, `vec3`, `v
 
 Run `DreamFX.Native.Support.Collection` for namespace conflicts, invalid tuples, all eight native types, cold reload and a Niagara world collection consumer.
 
+## Parameter collection instances
+
+Point to the saved collection with its exact package name.
+
+```json
+{
+  "action": "previewSupport",
+  "asset": "/Game/FX/NPCI_Weather",
+  "declaration": {
+    "kind": "instance",
+    "parent": "/Game/FX/NPC_Weather",
+    "overrides": [
+      {"name": "Power", "type": "float", "value": 2.5}
+    ]
+  }
+}
+```
+
+The explicit 2.5 above is deliberately equal to its parent default. A later change in the parent still leaves this instance at 2.5, while Wind inherits future parent defaults. Inspect `effective` for each value and its `overridden` flag. To reset a value, omit its row from the declaration for a **new** instance. An empty `overrides` array inherits every parameter. Existing instances always remain untouched.
+
+The preview includes `parentFacts`, with the complete parent declaration and saved file fingerprint. Resolve missing, dirty, incompatible or stale parents first. A parent edit invalidates a previous review even if the new defaults do not change an explicit override. Stop if any creation fails. After saving each package, read it again in a fresh process before proceeding to consumers. This API does not run a multi-asset transaction.
+
+Run `DreamFX.Native.Support.Instance` for missing, cyclic, incompatible, dirty and stale dependencies, same-value overrides, reset and inheritance across two reloads. The test changes an isolated fixture's parent, exercises a component override and checks the values received by a bound Niagara parameter store.
+
 ## Safety and verification
 
 UE 5.8 or later is required. Creation targets are new packages under `/Game/` in project content. Use one writer per host. The review fingerprint binds the project, target and normalized declaration across commandlet processes. Creation checks the constructed object against the review before saving. Only a successful save of a nonempty package reports `saved: true`. A failure with `allocated: true` may leave a new in-memory object or a partial file. Stop dependent work and inspect that exact package in the editor. Preserve any user edits. Choose a fresh path for a retry. No source, provenance stamp, prior package or backup is replaced.

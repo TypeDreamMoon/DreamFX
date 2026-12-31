@@ -62,6 +62,10 @@ namespace UE::DreamFX::Editor::Support
 		{
 			return Collection::InspectCollection(CastChecked<UNiagaraParameterCollection>(Asset), Snapshot, Error);
 		}
+		if (Asset->GetClass() == UNiagaraParameterCollectionInstance::StaticClass())
+		{
+			return Collection::InspectInstance(CastChecked<UNiagaraParameterCollectionInstance>(Asset), Snapshot, Error);
+		}
 		return Fail(Error, TEXT("Unsupported asset class: ") + Asset->GetClass()->GetName());
 	}
 
@@ -167,6 +171,10 @@ namespace UE::DreamFX::Editor
 		else if (Kind == TEXT("collection"))
 		{
 			if (!Collection::PlanCollection(Path, Declaration, Plan, Error)) { return false; }
+		}
+		else if (Kind == TEXT("instance"))
+		{
+			if (!Collection::PlanInstance(Path, Declaration, Plan, Error)) { return false; }
 		}
 		else { return Fail(Error, TEXT("Unknown support declaration kind: ") + Kind); }
 

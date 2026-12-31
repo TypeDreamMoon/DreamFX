@@ -9,6 +9,8 @@ namespace UE::DreamFX::Editor::Support::Collection
 {
 	using FVariables = TArray<FNiagaraVariable>;
 
+	bool PlanInstance(const FString& Path, const FObject& Declaration, FPlan& Plan, FString& Error);
+	bool InspectInstance(UNiagaraParameterCollectionInstance* Asset, const FObject& Snapshot, FString& Error);
 	bool PlanCollection(const FString& Path, const FObject& Declaration, FPlan& Plan, FString& Error);
 	bool InspectCollection(UNiagaraParameterCollection* Asset, const FObject& Snapshot, FString& Error);
 	bool ParseVariables(const FValues& Rows, FVariables& Variables, FString& Error);

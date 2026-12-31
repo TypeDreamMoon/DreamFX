@@ -18,6 +18,8 @@
 #include "PreviewScene.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/Package.h"
+#include "UObject/SavePackage.h"
+#include "UObject/UnrealType.h"
 
 namespace UE::DreamFX::Editor::SupportTests
 {
@@ -225,6 +227,94 @@ bool FDreamFXSupportCollectionTest::RunTest(const FString&)
 	TestTrue(TEXT("World tint"), WorldInstance->GetColorParameter(TEXT("Tint")).Equals(FLinearColor(1, 0.5f, 0, 1)));
 	TestTrue(TEXT("World rotation"), WorldInstance->GetQuatParameter(TEXT("Rotation")).Equals(FQuat::Identity));
 	TestFalse(TEXT("World reads do not dirty the asset"), Parent->GetOutermost()->IsDirty());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXSupportInstanceTest, "DreamFX.Native.Support.Instance",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXSupportInstanceTest::RunTest(const FString&)
+{
+	using namespace UE::DreamFX::Editor::SupportTests;
+	FFixture FX(*this);
+	const FString ParentPath = FX.Root + TEXT("NPC_Default");
+	const FString Path = FX.Root + TEXT("NPC_Override");
+	const FString ResetPath = FX.Root + TEXT("NPC_Reset");
+	const auto ParentRequest = FX.Request(ParentPath, TEXT(R"({"kind":"collection","parameters":[
+		{"name":"Power","type":"float","value":5},{"name":"Flow","type":"float","value":6}]})"));
+	ParentRequest->GetObjectField(TEXT("declaration"))->SetStringField(TEXT("namespace"), TEXT("Stream_") + FX.Id);
+	const auto Req = FX.Request(Path, TEXT(R"({"kind":"instance","overrides":[{"name":"Power","type":"float","value":5}]})"));
+	const auto Declaration = Req->GetObjectField(TEXT("declaration"));
+	Declaration->SetStringField(TEXT("parent"), Path);
+	FX.Run(Req, TEXT("previewSupport"), TEXT("cycle"));
+	Declaration->SetStringField(TEXT("parent"), ParentPath);
+	FX.Run(Req, TEXT("previewSupport"), TEXT("Missing"));
+	TestNull(TEXT("No empty package on failed dependency"), FindPackage(nullptr, *Path));
+	if (!FX.Create(ParentRequest)) { return false; }
+	const auto Bad = FX.Request(Path, TEXT(R"({"kind":"instance","overrides":[{"name":"Flow","type":"int","value":11}]})"));
+	Bad->GetObjectField(TEXT("declaration"))->SetStringField(TEXT("parent"), ParentPath);
+	FX.Run(Bad, TEXT("previewSupport"), TEXT("incompatible"));
+	const FString File = FFixture::FileFor(ParentPath);
+	const auto ParentHash = FMD5Hash::HashFile(*File);
+	if (!FX.Create(Req)) { return false; }
+	TestTrue(TEXT("Instance creation preserved parent file"), ParentHash.IsValid() && ParentHash == FMD5Hash::HashFile(*File));
+	if (!FX.Unload({Path, ParentPath}) || !FX.Run(Req, TEXT("readSupport"))) { return false; }
+	TestTrue(TEXT("Reloaded without gaps"), FX.Result->GetArrayField(TEXT("gaps")).IsEmpty());
+	auto* Parent = FindObject<UNiagaraParameterCollection>(nullptr, *FFixture::ObjectPath(ParentPath));
+	auto* Instance = FindObject<UNiagaraParameterCollectionInstance>(nullptr, *FFixture::ObjectPath(Path));
+	if (!TestNotNull(TEXT("Loaded parent"), Parent) || !TestNotNull(TEXT("Loaded instance"), Instance)) { return false; }
+	TestTrue(TEXT("Correct dependency"), Instance->GetParent() == Parent);
+	const FNiagaraVariable Power(FNiagaraTypeDefinition::GetFloatDef(), Parent->ParameterNameFromFriendlyString(TEXT("Power")));
+	const FNiagaraVariable Flow(FNiagaraTypeDefinition::GetFloatDef(), Parent->ParameterNameFromFriendlyString(TEXT("Flow")));
+	TestTrue(TEXT("Equal-value override retained"), Instance->OverridesParameter(Power));
+	TestFalse(TEXT("Flow inherits"), Instance->OverridesParameter(Flow));
+
+	const auto Reset = FX.Request(ResetPath, TEXT(R"({"kind":"instance","overrides":[]})"));
+	Reset->GetObjectField(TEXT("declaration"))->SetStringField(TEXT("parent"), ParentPath);
+	if (!FX.Preview(Reset)) { return false; }
+	// Simulate an author changing only the isolated fixture parent after review.
+	Parent->GetDefaultInstance()->SetFloatParameter(TEXT("Power"), 10.f);
+	Parent->GetDefaultInstance()->SetFloatParameter(TEXT("Flow"), 20.f);
+	Parent->GetOutermost()->SetDirtyFlag(true);
+	FX.Run(Reset, TEXT("createSupport"), TEXT("unsaved"));
+	TestTrue(TEXT("Kept author's unsaved edit"), Parent->GetOutermost()->IsDirty());
+	FSavePackageArgs Args;
+	Args.TopLevelFlags = RF_Public | RF_Standalone;
+	Args.Error = GWarn;
+	if (!TestTrue(TEXT("Author saves new defaults"), UPackage::SavePackage(Parent->GetOutermost(), Parent, *File, Args))) { return false; }
+	FX.Run(Reset, TEXT("createSupport"), TEXT("stale"));
+	TestNull(TEXT("Stale review allocates no package"), FindPackage(nullptr, *ResetPath));
+	if (!FX.Create(Reset) || !FX.Unload({Path, ResetPath, ParentPath})) { return false; }
+	if (!FX.Run(Req, TEXT("readSupport")) || !FX.Run(Reset, TEXT("readSupport"))) { return false; }
+	Instance = FindObject<UNiagaraParameterCollectionInstance>(nullptr, *FFixture::ObjectPath(Path));
+	auto* Inherited = FindObject<UNiagaraParameterCollectionInstance>(nullptr, *FFixture::ObjectPath(ResetPath));
+	if (!TestNotNull(TEXT("Override reloaded"), Instance) || !TestNotNull(TEXT("Reset reloaded"), Inherited)) { return false; }
+	TestTrue(TEXT("Shared reloaded parent"), Instance->GetParent() == Inherited->GetParent());
+	TestEqual(TEXT("Explicit value stayed fixed"), Instance->GetFloatParameter(TEXT("Power")), 5.f);
+	TestEqual(TEXT("Inherited value followed parent"), Instance->GetFloatParameter(TEXT("Flow")), 20.f);
+	TestEqual(TEXT("Reset followed the changed parent"), Inherited->GetFloatParameter(TEXT("Power")), 10.f);
+	TestFalse(TEXT("Reset has no override bit"), Inherited->OverridesParameter(Power));
+
+	auto* Component = NewObject<UNiagaraComponent>(GetTransientPackage());
+	Component->SetParameterCollectionOverride(Instance);
+	Component->SetParameterCollectionOverride(Inherited);
+	const auto* Array = FindFProperty<FArrayProperty>(Component->GetClass(), TEXT("ParameterCollectionOverrides"));
+	if (!TestNotNull(TEXT("Component override list"), Array)) { return false; }
+	const auto* Inner = CastField<FObjectPropertyBase>(Array->Inner);
+	FScriptArrayHelper Entries(Array, Array->ContainerPtrToValuePtr<void>(Component));
+	if (!TestNotNull(TEXT("Component object entry"), Inner) || !TestEqual(TEXT("One override per parent"), Entries.Num(), 1)) { return false; }
+	TestTrue(TEXT("Component consumed reset instance"), Inner->GetObjectPropertyValue(Entries.GetRawPtr(0)) == Inherited);
+	Component->ClearParameterCollectionOverrides();
+	TestEqual(TEXT("Component can clear overrides"), Entries.Num(), 0);
+
+	FNiagaraParameterStore Consumer;
+	Consumer.AddParameter(Power);
+	Consumer.AddParameter(Flow);
+	Instance->GetParameterStore().Bind(&Consumer);
+	Instance->GetParameterStore().Tick();
+	TestEqual(TEXT("Bound consumer gets explicit value"), Consumer.GetParameterValue<float>(Power), 5.f);
+	TestEqual(TEXT("Bound consumer gets inherited value"), Consumer.GetParameterValue<float>(Flow), 20.f);
+	Instance->GetParameterStore().Unbind(&Consumer);
 	return true;
 }
 #endif
