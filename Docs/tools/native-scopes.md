@@ -11,6 +11,8 @@ the asset, build it or save it.
 ```
 
 - Check `managed`, `dirty`, `source` and any `readOnlyReason`. Managed systems stay source-owned.
+- If `diskBlocked` names a [package revision conflict](package-revisions.md), preserve both
+  versions before reloading. An editable draft may still be available.
 - Each entry of `scopes` has a `scope`, `kind`, `name` and opaque `revision`. The optional
   `scope` request field restricts the outline to a subtree.
 - While `truncated` is true, send `nextOffset` as `offset` on the next call. Restart
