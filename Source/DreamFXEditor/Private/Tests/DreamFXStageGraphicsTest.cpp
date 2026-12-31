@@ -78,7 +78,11 @@ bool FDreamFXStageGraphicsTest::RunTest(const FString& Parameters)
 		}
 		const FString Order = FString::JoinBy(Stages, TEXT(", "), [](FName Name) { return Name.ToString(); });
 		AddInfo(FString::Printf(TEXT("S07 %s compiled [%s], %s permutations=%d"), Phase, *Order, *Row.Platform, Row.Permutations));
-		return TestTrue(TEXT("stage order in the compiled GPU script"), Stages == Expected)
+		// The translator emits one combined particle spawn/update dispatch
+		// before every enabled user stage, even when one user stage is disabled.
+		TArray<FName> Dispatches = {UNiagaraSimulationStageBase::ParticleSpawnUpdateName};
+		Dispatches.Append(Expected);
+		return TestTrue(TEXT("stage order in the compiled GPU script"), Stages == Dispatches)
 			&& TestTrue(TEXT("same stage scripts and usage IDs"), SettleId.IsValid() && SharpenId.IsValid() && SettleId != SharpenId
 				&& Settle->Script == SettleScript && Sharpen->Script == SharpenScript
 				&& SettleScript->GetUsageId() == SettleId && SharpenScript->GetUsageId() == SharpenId)
