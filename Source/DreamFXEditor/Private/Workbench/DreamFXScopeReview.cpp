@@ -2,6 +2,7 @@
 
 #include "Dom/JsonObject.h"
 #include "Generation/DreamFXProvenance.h"
+#include "Misc/Paths.h"
 #include "Native/DreamFXNativeService.h"
 #include "Native/DreamFXScopesInternal.h"
 #include "NiagaraSystem.h"
@@ -274,6 +275,63 @@ namespace UE::DreamFX::Editor
 			+ SVerticalBox::Slot().FillHeight(1)[ Rows ];
 	}
 
+	TSharedRef<SWidget> SDreamFXReview::ChangeSummary()
+	{
+		auto& T = Skin();
+		const auto& Proposal = Selection.Proposal;
+		const FString TargetName = Selection.bSource ? FPaths::GetCleanFilename(Selection.Location)
+			: Target.IsValid() ? Target->GetName() : Selection.Location;
+		const FText Destination = Selection.bSource ? WB("源码文件", "Source file")
+			: Selection.bNativeTransaction ? WB("内存中的原件", "Live asset") : WB("临时副本", "Temporary copy");
+		const auto Body = SNew(SVerticalBox).Tag("ChangeSummary");
+		auto Row = [&](const FText& Key, const FText& Value, const FSlateColor& Color)
+		{
+			Body->AddSlot().AutoHeight().Padding(0, 4)
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(.33f).VAlign(VAlign_Center)
+				[ Label(Key, T.Muted, 9) ]
+				+ SHorizontalBox::Slot().FillWidth(.67f).VAlign(VAlign_Center)
+				[ SNew(STextBlock).Text(Value).ToolTipText(Value).ColorAndOpacity(Color)
+					.Font(FTheme::Font(10, true)).OverflowPolicy(ETextOverflowPolicy::Ellipsis) ]
+			];
+		};
+		Body->AddSlot().AutoHeight().Padding(0,0,0,9)
+		[
+			SNew(SBorder).BorderImage(&T.SoftRound).BorderBackgroundColor(T.Raised).Padding(FMargin(11,10))
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[ Glyph("Check", 16.f, T.Accent) ]
+				+ SHorizontalBox::Slot().FillWidth(1).Padding(8,0,0,0).VAlign(VAlign_Center)
+				[ Label(WB("副本验证通过", "Validated on a copy"), T.Text, 10, true) ]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[ Label(WB("未写入", "Unsaved"), T.Muted, 9) ]
+			]
+		];
+		Row(WB("更改范围", "Destination"), Destination, T.Text);
+		Row(WB("目标", "Target"), FText::FromString(TargetName), T.Soft);
+		FString Type;
+		if (Proposal->TryGetStringField(TEXT("type"), Type) || Selection.Detail->TryGetStringField(TEXT("type"), Type))
+		{
+			Row(WB("参数类型", "Value type"), FText::FromString(Type), T.Text);
+		}
+		int32 Line = 0;
+		if (Selection.Detail->TryGetNumberField(TEXT("line"), Line))
+		{
+			Row(WB("所在行", "Source line"), FText::AsNumber(Line), T.Text);
+		}
+		const TArray<TSharedPtr<FJsonValue>>* Dependencies = nullptr;
+		if (Proposal->TryGetArrayField(TEXT("dependencies"), Dependencies))
+		{
+			Row(WB("依赖项", "Dependencies"), FText::AsNumber(Dependencies->Num()), T.Soft);
+		}
+		const FString Revision = Selection.Detail->GetStringField(TEXT("revision"));
+		Row(WB("读取版本", "Revision"), FText::FromString(Revision.Left(12)), T.Soft);
+		const auto View = SNew(SScrollBox);
+		View->AddSlot().Padding(1,0,6,0)[ Body ];
+		return View;
+	}
+
 	TSharedRef<SWidget> SDreamFXReview::ScopeDetails()
 	{
 		auto& T = Skin();
@@ -293,7 +351,9 @@ namespace UE::DreamFX::Editor
 		const bool bFields = !Selection.Receipt && !Selection.Proposal && (Kind == TEXT("module") || Kind == TEXT("input")
 			|| Kind == TEXT("emitter") || Kind == TEXT("system") || Kind == TEXT("setting") || Kind == TEXT("settings")
 			|| Scope.ToString() == TEXT("/"));
-		const TSharedRef<SWidget> Contents = Selection.Schema ? FieldList() : StaticCastSharedRef<SWidget>(
+		const bool bCanSummarize = Selection.Proposal && !Selection.Receipt && Selection.Problem.IsEmpty();
+		const TSharedRef<SWidget> Contents = Selection.Schema ? FieldList()
+			: bCanSummarize && !Selection.bRawProposal ? ChangeSummary() : StaticCastSharedRef<SWidget>(
 			SNew(SMultiLineEditableTextBox).Tag("ScopeDetails").IsReadOnly(true).AutoWrapText(true)
 				.Font(FTheme::Font(9)).Text(FText::FromString(Evidence)));
 		return SNew(SVerticalBox)
@@ -309,6 +369,10 @@ namespace UE::DreamFX::Editor
 				[ SNew(SBox).Visibility(bFields ? EVisibility::Visible : EVisibility::Collapsed)
 					[ Press("InspectFields", NAME_None, Selection.Schema ? WB("详情", "Details") : WB("字段", "Fields"),
 						[this]{ InspectFields(); }, T.Subtle, !bBusy, 26) ] ]
+				+ SHorizontalBox::Slot().AutoWidth()
+				[ SNew(SBox).Visibility(bCanSummarize ? EVisibility::Visible : EVisibility::Collapsed)
+					[ Press("ProposalDetails", NAME_None, Selection.bRawProposal ? WB("摘要", "Summary") : WB("详情", "Details"),
+						[this]{ Selection.bRawProposal = !Selection.bRawProposal; Layout(); }, T.Subtle, !bBusy, 26) ] ]
 			]
 			+ SVerticalBox::Slot().FillHeight(1)[Contents]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0,8,0,0)
@@ -343,7 +407,7 @@ namespace UE::DreamFX::Editor
 			{
 				Selection.Problem = WB("缺少完整差异，请重读。", "Incomplete review. Read the scope again.").ToString();
 			}
-			else { Selection.Proposal = Result; }
+			else { Selection.Proposal = Result; Selection.bRawProposal = false; }
 		}
 		Layout();
 	}

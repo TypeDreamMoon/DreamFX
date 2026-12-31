@@ -43,6 +43,7 @@ namespace UE::DreamFX::Editor
 		TSharedRef<SWidget> ScopeDetails();
 		void InspectFields();
 		TSharedRef<SWidget> FieldList();
+		TSharedRef<SWidget> ChangeSummary();
 		TSharedRef<SWidget> EditValue();
 		void PreviewValue();
 		bool CanPublish() const;
@@ -68,6 +69,7 @@ namespace UE::DreamFX::Editor
 			FString Proposed;
 			bool bNativeTransaction = false;
 			TSharedPtr<FJsonObject> Proposal;
+			bool bRawProposal = false;
 			TSharedPtr<FJsonObject> Receipt;
 			bool bBuilt = false;
 		};

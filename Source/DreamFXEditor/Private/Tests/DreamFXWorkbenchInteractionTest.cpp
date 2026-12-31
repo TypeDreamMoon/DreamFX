@@ -450,7 +450,9 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 			}
 			Test.TestEqual(TEXT("localized panel preserves reviewed difference"), Diff->GetText().ToString(), FString(TEXT("7.0   →   9.25")));
 			Test.TestTrue(TEXT("review leaves source intact"), Session.Source.IsCurrent());
-			if (!Capture(TEXT("ReviewLiteral_") + RunId)) { return false; }
+			if (!Shown(TEXT("ChangeSummary")) || Shown(TEXT("ScopeDetails")) || !Capture(TEXT("ReviewLiteral_") + RunId)
+				|| !Click(TEXT("ProposalDetails")) || !Shown(TEXT("ScopeDetails")) || Shown(TEXT("ChangeSummary"))
+				|| !Click(TEXT("ProposalDetails")) || !Shown(TEXT("ChangeSummary")) || !Shown(TEXT("ReviewDiff"))) { return false; }
 			// SimulateClick calls the handler even if disabled. Guard both UI and dispatch.
 			if (!Click(TEXT("PublishValue")) || !Session.Source.IsCurrent() || !Shown(TEXT("ReviewDiff"))) { return false; }
 			return Click(TEXT("ReviseValue")) && !Shown(TEXT("ReviewDiff")) && Click(TEXT("DiscardValue"));
