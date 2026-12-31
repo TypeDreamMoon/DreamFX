@@ -8,6 +8,7 @@
 #include "Misc/Paths.h"
 #include "Misc/SecureHash.h"
 #include "Misc/ScopeExit.h"
+#include "Native/DreamFXPackageRevision.h"
 #include "NiagaraModule.h"
 #include "NiagaraScript.h"
 #include "Schema/DreamFXModuleLibraryCache.h"
@@ -39,7 +40,8 @@ namespace UE::DreamFX::Editor::Channel
 
 	static bool SourceUnchanged(const FPair& Pair, FString& Error)
 	{
-		if (!Pair.Decl.Matches(Pair.Channel, Error)) { return false; }
+		if (!Pair.Decl.Matches(Pair.Channel, Error)
+			|| !HasCurrentSavedPackage(Pair.Channel->GetOutermost(), Error)) { return false; }
 		if (Pair.Digest.IsEmpty() || ConsumerRevision(Pair) != Pair.Digest)
 		{
 			Error = TEXT("Channel dependency changed. Re-read and review the pair again.");
@@ -87,6 +89,7 @@ namespace UE::DreamFX::Editor::Channel
 			if (!bVerify) { return TargetAvailable(Target, Filename, Error); }
 			if (!TargetName(Target, Filename, Error)) { return false; }
 			const auto* Loaded = FindPackage(nullptr, *Target);
+			if (Loaded && !HasCurrentSavedPackage(Loaded, Error)) { return false; }
 			if ((Loaded && Loaded->IsDirty()) || !IFileManager::Get().FileExists(*Filename))
 			{
 				Error = TEXT("Expected a saved, clean consumer at ") + Target;
@@ -162,6 +165,8 @@ namespace UE::DreamFX::Editor::Channel
 				}
 			}
 			Record->SetStringField(TEXT("stagedFile"), Staged);
+			FIoHash StagedHash;
+			if (!ReadStagedPackageHash(Staged, Target, StagedHash, Error)) { return false; }
 			if (!SourceUnchanged(Pair, Error)) { return false; }
 			if (FPackageName::DoesPackageExist(Target) || !IFileManager::Get().Move(*Filename, *Staged, false, false, false, true))
 			{
@@ -172,9 +177,10 @@ namespace UE::DreamFX::Editor::Channel
 			Record->RemoveField(TEXT("stagedFile"));
 			Record->SetBoolField(TEXT("saved"), true);
 			Package->SetLoadedPath(FPackagePath::FromLocalPath(Filename));
+			Package->SetSavedHash(StagedHash);
 			FAssetRegistryModule::AssetCreated(Module.Get());
 			FModuleLibraryCache::Invalidate(TEXT("a channel consumer was generated"));
-			return Reload(Pair, Error);
+			return HasCurrentSavedPackage(Package, Error) && Reload(Pair, Error);
 		}
 	};
 
@@ -221,6 +227,7 @@ namespace UE::DreamFX::Editor::Channel
 		Result.SetArrayField(TEXT("packages"), MoveTemp(Records));
 		Result.SetStringField(TEXT("asset"), Pair.Decl.Package);
 		if (!Writer.Preflight(bVerify, Error) || !Reader.Preflight(bVerify, Error) || !Pair.SetPayload(**Payload, Error)) { return false; }
+		if (!HasCurrentSavedPackage(Pair.Channel->GetOutermost(), Error)) { return false; }
 		if (!FPackageName::DoesPackageExist(Pair.Decl.Package, &Pair.ChannelFile) || (Pair.Digest = ConsumerRevision(Pair)).IsEmpty())
 		{
 			Error = TEXT("A consumer pair requires an existing, clean, versioned channel on disk.");

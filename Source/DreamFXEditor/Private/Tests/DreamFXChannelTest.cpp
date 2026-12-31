@@ -323,6 +323,15 @@ static bool RunChannelPairChecks(FAutomationTestBase& Test, bool bExecute)
 	if (!Fixture.CreateAsset(Error)) { Test.AddError(Error); return false; }
 	ON_SCOPE_EXIT { Test.TestTrue(TEXT("Channel stays unchanged"), Fixture.RemoveOwnFile(Test)); };
 
+	auto* SavedChannel = Fixture.Find();
+	if (!TestNotNull(TEXT("published channel remains loaded"), SavedChannel)) { return false; }
+	UPackage* ChannelPackage = SavedChannel->GetOutermost();
+	const FIoHash Saved = ChannelPackage->GetSavedHash();
+	TestFalse(TEXT("the staged save recorded its revision"), Saved.IsZero());
+	ChannelPackage->SetSavedHash(FIoHash::Zero);
+	Reject(TEXT("cannot preview a pair against a stale loaded channel"));
+	TestTrue(TEXT("channel conflict identifies the dependency"), Error.Contains(Fixture.Package));
+	ChannelPackage->SetSavedHash(Saved);
 	Request->SetStringField(TEXT("readerTarget"), Writer);
 	Reject(TEXT("Identical targets rejected"));
 	Request->SetStringField(TEXT("readerTarget"), Fixture.Package);

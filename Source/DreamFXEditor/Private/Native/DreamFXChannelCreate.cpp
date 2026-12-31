@@ -8,6 +8,7 @@
 #include "Misc/PackagePath.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
+#include "Native/DreamFXPackageRevision.h"
 #include "UObject/Linker.h"
 #include "UObject/LinkerInstancingContext.h"
 #include "UObject/Package.h"
@@ -121,6 +122,12 @@ namespace UE::DreamFX::Editor::Channel
 				return false;
 			}
 		}
+		FIoHash StagedHash;
+		if (!ReadStagedPackageHash(Staged, Decl.Package, StagedHash, Error))
+		{
+			Result.SetStringField(TEXT("stagedFile"), Staged);
+			return false;
+		}
 		if (FPackageName::DoesPackageExist(Decl.Package) || !IFileManager::Get().Move(*Filename, *Staged,
 			/*Replace=*/false, /*EvenIfReadOnly=*/false, /*Attributes=*/false, /*bDoNotRetryOrError=*/true))
 		{
@@ -130,9 +137,10 @@ namespace UE::DreamFX::Editor::Channel
 		}
 		bPublished = true;
 		Package->SetLoadedPath(FPackagePath::FromLocalPath(Filename));
+		Package->SetSavedHash(StagedHash);
 		Result.SetBoolField(TEXT("saved"), true);
 		FAssetRegistryModule::AssetCreated(Asset);
-		if (!CheckDisk(Decl, *Asset, Error))
+		if (!HasCurrentSavedPackage(Package, Error) || !CheckDisk(Decl, *Asset, Error))
 		{
 			Error += TEXT(" Saved package retained for inspection: ") + Decl.Package;
 			return false;
