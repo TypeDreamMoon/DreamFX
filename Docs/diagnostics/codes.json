@@ -1222,8 +1222,8 @@
       "severity": "error",
       "stage": "Generation and asset writing",
       "title": "A template preview requires a standalone system and a synchronous, unsaved build.",
-      "meaning": "Only `.dfs` and `.dfm` produce assets. A `.dfe` is merged into its host by copy (R3) and has nothing of its own to generate.",
-      "fix": "Reference the `.dfe` from a `.dfs` with `from`.",
+      "meaning": "Direct generation needs a system or module. A transient preview also needs a synchronous, unsaved system and an isolated editor transaction.",
+      "fix": "Reference a shared `.dfe` from a `.dfs` with `from`. For a preview, finish any active editor operation and wait for package loading. If the transaction changed during preview, discard the result and inspect the editor history before retrying.",
       "doc": "https://fx.toolchain.64hz.cn/en/docs/diagnostics/dfx5xxx/#dfx5097"
     },
     {
