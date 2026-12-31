@@ -3,6 +3,7 @@
 
 #if WITH_AUTOMATION_TESTS && !UE_VERSION_OLDER_THAN(5, 8, 0)
 
+#include "Adapter/DreamFXNiagaraAdapter.h"
 #include "Decompiler/DreamFXDecompiler.h"
 #include "DreamFXParser.h"
 #include "Generation/DreamFXGenerator.h"
@@ -11,6 +12,7 @@
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraSystem.h"
 #include "Schema/DreamFXSettings.h"
+#include "Schema/DreamFXSettingsRecords.h"
 #include "UObject/GCObjectScopeGuard.h"
 #include "UObject/UnrealType.h"
 
@@ -123,6 +125,30 @@ System(Name="Unused", Root="Game") {
 		}
 	}
 	TestEqual(TEXT("one full record per owner"), Count, 2);
+
+	// Warm the cached selection, refuse an ambiguous scope, then change only the mask.
+	// The selected quality is machine-dependent, so compare with a fresh equivalent set.
+	const bool bPrevious = Platforms.IsActive();
+	TArray<FString> Errors;
+	const FString Mask = TEXT("{\"Platforms\":{\"QualityLevelMask\":0}}");
+	TestFalse(TEXT("emitter scope requires a name"), SettingsRecords::Apply(FStackAddress(Mirror), false, Mask, Errors));
+	TestTrue(TEXT("misdirected write diagnosed"), !Errors.IsEmpty());
+	TestEqual(TEXT("misdirected write has no effect"), Platforms.QualityLevelMask, 31);
+	Errors.Reset();
+	if (!TestTrue(TEXT("valid leaf write recovers"), SettingsRecords::Apply(FStackAddress(Mirror), true, Mask, Errors)))
+	{
+		AddError(FString::Join(Errors, TEXT(" | ")));
+		return false;
+	}
+	TestEqual(TEXT("post-write native mask"), Platforms.QualityLevelMask, 0);
+	TestEqual(TEXT("profile records survive a mask-only update"), Platforms.DeviceProfileStates.Num(), 2);
+	FNiagaraPlatformSet Control;
+	Control.QualityLevelMask = 0;
+	Control.DeviceProfileStates = Platforms.DeviceProfileStates;
+	TestEqual(TEXT("selection reads the new mask"), Platforms.IsActive(), Control.IsActive());
+	if (!TestTrue(TEXT("restore mask"), SettingsRecords::Apply(FStackAddress(Mirror), true,
+		TEXT("{\"Platforms\":{\"QualityLevelMask\":31}}"), Errors))) { return false; }
+	TestEqual(TEXT("prior selection recovers"), Platforms.IsActive(), bPrevious);
 #else
 	if (!PlatformSettings::Reject(*this, TEXT("PlatformSet=platform(QualityLevelMask=7);"))) { return false; }
 	UNiagaraSystem* System = Build(*this, TEXT("System(Name=\"Unused\", Root=\"Game\"){ Emitter E {} }"));

@@ -140,3 +140,8 @@ machine profile or current quality is baked into the source.
 An incompatible record layout prevents a write. UE 5.9 and later expose the
 additional fields for inspection only. Non-default values produce export gaps.
 Use `settingsSchema` to inspect nested argument names before editing a record.
+
+After a UE 5.8 write, DreamFX reads the native records directly and compares
+them with the planned values. A mask-only edit also checks that existing
+filters stayed intact. Changed records invalidate cached Niagara platform
+selections. A mismatch fails the build before a package save.

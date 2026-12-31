@@ -4048,7 +4048,7 @@ namespace UE::DreamFX::Editor
 			if (!Plan.SystemPropertiesJson.IsEmpty() && (bFull || Scope->bSystemProperties))
 			{
 				Errors.Reset();
-				if (!FNiagaraAdapter::SetSystemProperties(System, Plan.SystemPropertiesJson, Errors))
+				if (!SettingsRecords::Apply(SystemAddress, /*bSystemScope=*/true, Plan.SystemPropertiesJson, Errors))
 				{
 					ReportAdapterErrors(Errors, TEXT("DFX5019"), FSourceLocation(), Diagnostics);
 					return false;
@@ -4251,7 +4251,7 @@ namespace UE::DreamFX::Editor
 				if (!Emitter.PropertiesJson.IsEmpty() && (bWhole || (Change != nullptr && Change->bProperties)))
 				{
 					Errors.Reset();
-					if (!FNiagaraAdapter::SetEmitterProperties(EmitterAddress, Emitter.PropertiesJson, Errors))
+					if (!SettingsRecords::Apply(EmitterAddress, /*bSystemScope=*/false, Emitter.PropertiesJson, Errors))
 					{
 						ReportAdapterErrors(Errors, TEXT("DFX5026"), Emitter.Location, Diagnostics);
 						return false;
