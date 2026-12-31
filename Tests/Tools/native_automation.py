@@ -58,13 +58,19 @@ CATEGORY = re.compile(r"LogAutomation(CommandLine|Controller):\s*(?:(Display|War
 SKIP = re.compile(r"\b(?:skipped|skipping)\b|^\s*(?:\[skip\]|skip:)", re.I)
 
 
-def parse_log(lines):
+def parse_log(lines, observed):
     tests, faults = {}, []
     paths, starts, queues = [], Counter(), []
     found = events = None
     for line in lines:
         match = CATEGORY.search(line.rstrip())
         if not match:
+            if hit := re.search(r"LogInit: Engine Version: (\d+\.\d+\.\d+)-(\d+)", line):
+                observed.update(engine=hit[1], build=hit[2])
+            elif hit := re.search(r"LogRHI: Using Forced RHI: (\w+)", line):
+                observed["rhi"] = hit[1]
+            elif re.search(r"LogInit: Command Line:.*\s-nullrhi\b", line, re.I):
+                observed["rhi"] = "NullRHI"
             continue
         category, severity, message = match.groups()
         if category == "CommandLine":
@@ -109,11 +115,12 @@ def parse_log(lines):
 
 
 def audit(evidence):
+    observed = {}
     with evidence.open(encoding="utf-8-sig") as stream:
         if evidence.suffix.lower() == ".json":
             found, tests, faults = parse_index(read_json(stream.read()))
         else:
-            found, tests, faults = parse_log(stream)
+            found, tests, faults = parse_log(stream, observed)
     if not tests:
         faults.append("no tests")
     for path, test in tests.items():
@@ -123,7 +130,7 @@ def audit(evidence):
             test["reasons"].append(f"UE state {test['state']}")
     counts = Counter(test["status"] for test in tests.values())
     completed = sum(test["state"] in ("Success", "Fail") for test in tests.values())
-    return dict(discovered=found, completed=completed, counts=dict(counts), faults=faults, tests=tests,
+    return dict(discovered=found, completed=completed, counts=dict(counts), faults=faults, tests=tests, observed=observed,
                 allPassed=not faults and counts["pass"] == found)
 
 

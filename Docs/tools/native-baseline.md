@@ -35,3 +35,84 @@ be detected here. Review those assertions before using them as evidence.
 The audit checks automation only. Keep the [full CI gate](ci.md), build,
 interactive editor checks and [visual regression](visual-regression.md)
 artifacts separate. Keep raw logs and reports outside version control.
+
+## Record asset evidence
+
+`Tests/Tools/native_samples.json` defines the nine families, input recipes,
+expected facts, individual asset names and exact test bindings. Each asset
+counts once per applicable check. Keep the two S07 control fixtures distinct
+from the multiple-handler case. A synthetic source test does not establish that
+the [large S05 family](native-s05.md) works. Unbound cells remain `not_run`.
+Only bind a test after verifying that it exercises that input and assertion.
+Bump `sampleVersion` when changing the inputs, assertions or denominators.
+
+Save one UTF-8 JSON descriptor beside each raw run. Replace the example
+metadata with the tested checkout, host template revision or content fingerprint,
+actual engine build, enabled plugins and observed [backend](../generation/engines.md).
+Use a host-specific directory and preserve every failed attempt independently.
+
+```json
+{
+  "sampleVersion": 1,
+  "engine": "5.8.4",
+  "build": "58902052",
+  "distribution": "installed",
+  "pluginCommit": "abcdef0",
+  "host": "DreamFXTestHost",
+  "hostRevision": "template-1",
+  "backend": "reflection",
+  "plugins": ["DreamFX", "Niagara", "SQLiteCore"],
+  "platform": "Win64",
+  "rhi": "NullRHI",
+  "gpu": "none",
+  "exitCode": 0,
+  "evidence": "Editor.log"
+}
+```
+
+Use `source` for a source build, including build `"0"` when the engine reports
+that value. Engine version, build and forced RHI are checked against the raw
+log when present. Other metadata is declared by the operator. Keep records
+for each engine, backend, RHI and commit separate. Report the device for a
+rendering RHI. If the optional S03 script is available, use `"kind": "gpu"`
+with its complete D3D12 transcript and exit code. The last line must read
+`S03: OK`. This evidence applies only to the two strict GPU checks.
+
+Optional arrays preserve local observations. For example, add these fields to
+a descriptor when investigating an incomplete capture. The tool accepts
+negative observations only. A manual note cannot turn a cell green.
+
+```json
+{
+  "gaps": [
+    {"cell": "S04.combo/visual", "status": "inconclusive", "reason": "Reference replays differ"}
+  ],
+  "measurements": [
+    {"operation": "S05.child outline", "mode": "cold", "textBytes": 8200,
+     "ueCalls": 1, "elapsedMs": 5.5, "packages": [], "sourceRanges": []}
+  ]
+}
+```
+
+Log separate `cold` and `warm` observations for full and incremental builds,
+reads and edits. Record touched packages and exact changed file ranges.
+Use `fail`, `inconclusive`, `unsupported`, `skipped` or `not_run` for gaps,
+in decreasing order of precedence. Keep all reasons for the same asset.
+Missing required plugins yield `unsupported`. Retain the raw failure sample,
+logs and any associated frames next to the descriptor.
+
+```powershell
+python -B Tests/Tools/native_baseline.py installed/run.json source/run.json
+python -B Tests/Tools/native_baseline.py installed/run.json --require S01.reference/reload --require S01.reference/reExport
+python -B -m unittest discover -s Tests/Tools -p "test_native_*.py"
+```
+
+The JSON output includes the manifest, then each run with its own evidence,
+asset matrix and denominators by capability. Inspect `runs[].evidence.faults`
+before interpreting results. A broken discovery list or nonzero process exit
+invalidates positive evidence. The default command returns 1 while any cell is
+pending or failed. A targeted gate returns 0 only when all nominated cells pass
+on every supplied run and the underlying runs pass. Invalid inputs return 2.
+Do not count a targeted pass as a full compatibility claim. Header availability,
+packaging, live edits, cold rebuilds, runtime behavior and rendered frames each
+need their own evidence.
