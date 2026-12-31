@@ -20,6 +20,7 @@
 #include "NiagaraSystem.h"
 #include "SourceFiles/DreamFXPaths.h"
 #include "UObject/Package.h"
+#include "UObject/ReferenceChainSearch.h"
 #include "UObject/SavePackage.h"
 #include "UObject/UnrealType.h"
 #include "Workspace/DreamFXSourceWatcher.h"
@@ -262,6 +263,19 @@ bool FDreamFXSourceScopeEditTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("manual work preserved"), FFileHelper::LoadFileToString(External, *File) && External == After.Text + TEXT("// edit"));
 	TestTrue(TEXT("no asset save"), OriginalAsset == FMD5Hash::HashFile(*PackageFile));
 	TestFalse(TEXT("no asset mutation"), Target->IsDirty());
-	return Owned.Unload({Package, EffectPackage});
+	// Destroy the consumer before the type. An older editor can restore the
+	// standalone flag on the type while its consumer is finishing destruction.
+	if (!Owned.Unload({Package})) { return false; }
+	TWeakObjectPtr<UNiagaraEffectType> Pending(FindObject<UNiagaraEffectType>(nullptr,
+		*(EffectPackage + TEXT(".") + FPackageName::GetShortName(EffectPackage))));
+	if (Pending.IsValid() && !Owned.Unload({EffectPackage}))
+	{
+		if (Pending.IsValid())
+		{
+			FReferenceChainSearch Held(Pending.Get(), EReferenceChainSearchMode::Shortest | EReferenceChainSearchMode::PrintResults);
+		}
+		return false;
+	}
+	return Owned.Unchanged(EffectPackage);
 }
 #endif
