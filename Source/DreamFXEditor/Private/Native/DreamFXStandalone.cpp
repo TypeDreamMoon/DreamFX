@@ -20,7 +20,7 @@ namespace UE::DreamFX::Editor::Standalone
 			for (const TCHAR* Key : Keys) { bKnown |= Pair.Key == Key; }
 			if (!bKnown)
 			{
-				Error = TEXT("Unsupported standalone declaration field ") + Pair.Key;
+				Error = TEXT("Unsupported standalone declaration field ") + FString(Pair.Key);
 				return false;
 			}
 		}

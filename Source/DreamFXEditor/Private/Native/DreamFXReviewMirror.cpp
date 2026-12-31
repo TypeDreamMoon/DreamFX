@@ -210,7 +210,7 @@ namespace UE::DreamFX::Editor
 			if (Pair.Key != TEXT("action") && Pair.Key != TEXT("asset") && Pair.Key != TEXT("requestId")
 				&& Pair.Key != TEXT("protocol") && Pair.Key != TEXT("nativeApply"))
 			{
-				Error = TEXT("Unknown review field: ") + Pair.Key;
+				Error = TEXT("Unknown review field: ") + FString(Pair.Key);
 				return false;
 			}
 		}
