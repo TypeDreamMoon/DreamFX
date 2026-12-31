@@ -10,7 +10,11 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Misc/SecureHash.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "NiagaraEffectType.h"
+#include "NiagaraEmitter.h"
+#include "NiagaraParameterCollection.h"
+#include "NiagaraScript.h"
 #include "NiagaraSystem.h"
 #include "SourceFiles/DreamFXPaths.h"
 #include "UObject/ObjectKey.h"
@@ -67,6 +71,110 @@ namespace UE::DreamFX::Editor::SourceScopes
 				FString Value;
 				It->ExportText_InContainer(I, Value, &Effect, nullptr, nullptr, PPF_Delimited);
 				Keys.Add(Digest(It->GetName() + TEXT("=") + Value));
+			}
+		}
+	}
+
+	static void TrackInstance(const UNiagaraParameterCollectionInstance& Instance,
+		TArray<FString>& Packages, TArray<FString>& Keys)
+	{
+		TrackObject(Instance, Packages, Keys);
+		const FNiagaraParameterStore& Store = Instance.GetParameterStore();
+		const TArray<uint8>& Data = Store.GetParameterDataArray();
+		if (!Data.IsEmpty()) { Keys.Add(FMD5::HashBytes(Data.GetData(), Data.Num())); }
+		for (const FNiagaraVariableWithOffset& Var : Store.ReadParameterVariables())
+		{
+			Keys.Add(Digest(Var.GetName().ToString() + TEXT(":") + Var.GetType().GetName()));
+		}
+		for (const FNiagaraVariable& Var : Instance.OverridenParameters)
+		{
+			Keys.Add(TEXT("override:") + Digest(Var.GetName().ToString()));
+		}
+		for (const TObjectPtr<UObject>& Object : Store.GetUObjects())
+		{
+			Keys.Add(Digest(GetPathNameSafe(Object.Get())));
+		}
+	}
+
+	static void TrackCollection(const UNiagaraParameterCollection& Collection,
+		TArray<FString>& Packages, TArray<FString>& Keys)
+	{
+		TrackObject(Collection, Packages, Keys);
+		Keys.Add(Digest(Collection.GetNamespace().ToString()));
+		if (const auto* Defaults = Collection.GetDefaultInstance()) { TrackInstance(*Defaults, Packages, Keys); }
+		if (const auto* Material = Collection.GetSourceCollection()) { TrackObject(*Material, Packages, Keys); }
+	}
+
+	// The live script getter may load an asset and remove paths from the compiled script. Inspect
+	// the existing array directly instead. The system override list likewise has no public enumerator.
+	static bool ObjectArray(const UObject& Owner, const TCHAR* Field, TFunctionRef<void(UObject*)> Visit)
+	{
+		const auto* Array = FindFProperty<FArrayProperty>(Owner.GetClass(), Field);
+		const auto* Object = Array ? CastField<FObjectPropertyBase>(Array->Inner) : nullptr;
+		if (!Object) { return false; }
+		FScriptArrayHelper Values(Array, Array->ContainerPtrToValuePtr<void>(&Owner));
+		for (int32 I = 0; I < Values.Num(); ++I) { Visit(Object->GetObjectPropertyValue(Values.GetRawPtr(I))); }
+		return true;
+	}
+
+	static void TrackParentAndCollectionReferences(UNiagaraSystem& Target, TArray<FString>& Packages,
+		TArray<FString>& Keys, FString& ReadOnly)
+	{
+		TSet<const UNiagaraParameterCollection*> Seen;
+		auto Collection = [&](const UNiagaraParameterCollection* Asset)
+		{
+			if (!Asset || Seen.Contains(Asset)) { return; }
+			Seen.Add(Asset);
+			TrackCollection(*Asset, Packages, Keys);
+		};
+		auto Instance = [&](UObject* Object)
+		{
+			if (const auto* Override = Cast<UNiagaraParameterCollectionInstance>(Object))
+			{
+				TrackInstance(*Override, Packages, Keys);
+				Collection(Override->GetParent());
+			}
+			else if (Object) { Collection(Cast<UNiagaraParameterCollection>(Object)); }
+		};
+		if (!ObjectArray(Target, TEXT("ParameterCollectionOverrides"), Instance))
+		{
+			ReadOnly = TEXT("Cannot verify parameter collection overrides on this engine.");
+		}
+		for (const TObjectPtr<UObject>& Object : Target.GetExposedParameters().GetUObjects()) { Instance(Object.Get()); }
+
+		TArray<UNiagaraScript*> Scripts = { Target.GetSystemSpawnScript(), Target.GetSystemUpdateScript() };
+		for (const FNiagaraEmitterHandle& Handle : Target.GetEmitterHandles())
+		{
+			const FVersionedNiagaraEmitterData* Data = Handle.GetEmitterData();
+			TSet<UNiagaraEmitter*> Chain;
+			while (Data)
+			{
+				Data->GetScripts(Scripts, false);
+				const FVersionedNiagaraEmitter Parent = Data->GetParent();
+				if (!Parent.Emitter) { break; }
+				if (Chain.Contains(Parent.Emitter.Get()) || !Parent.Emitter->FindVersionData(Parent.Version))
+				{
+					ReadOnly = TEXT("Cannot resolve native parent chain: ") + Parent.Emitter->GetPathName();
+					break;
+				}
+				Chain.Add(Parent.Emitter.Get());
+				TrackObject(*Parent.Emitter.Get(), Packages, Keys);
+				Keys.Add(Parent.Version.ToString() + Parent.Emitter->GetChangeId().ToString());
+				Data = Parent.GetEmitterData();
+				if (!Data) { ReadOnly = TEXT("Missing native parent data."); }
+			}
+		}
+		for (const UNiagaraScript* Script : Scripts)
+		{
+			if (!Script) { continue; }
+			if (!ObjectArray(*Script, TEXT("CachedParameterCollectionReferences"), Instance))
+			{
+				ReadOnly = TEXT("Cannot verify compiled collection references on this engine.");
+			}
+			for (const FString& Path : Script->GetVMExecutableData().ParameterCollectionPaths)
+			{
+				Packages.AddUnique(FPackageName::ObjectPathToPackageName(Path));
+				Collection(FindObject<UNiagaraParameterCollection>(nullptr, *Path));
 			}
 		}
 	}
@@ -250,6 +358,7 @@ namespace UE::DreamFX::Editor::SourceScopes
 			System = FindObject<UNiagaraSystem>(nullptr, *FDreamFXPaths::ToObjectPath(Package));
 			if (System.IsValid())
 			{
+				TrackParentAndCollectionReferences(*System.Get(), PackageDependencies, Keys, ReadOnly);
 				if (const UNiagaraEffectType* Effect = System->GetEffectType())
 				{
 					TrackEffectType(*Effect, PackageDependencies, Keys);

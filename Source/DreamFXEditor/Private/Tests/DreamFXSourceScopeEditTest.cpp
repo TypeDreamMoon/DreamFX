@@ -13,10 +13,12 @@
 #include "Misc/SecureHash.h"
 #include "Native/DreamFXScopes.h"
 #include "NiagaraEffectType.h"
+#include "NiagaraParameterCollection.h"
 #include "NiagaraSystem.h"
 #include "SourceFiles/DreamFXPaths.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
+#include "UObject/UnrealType.h"
 #include "Workspace/DreamFXSourceWatcher.h"
 #include "WriteBack/DreamFXReviewedSource.h"
 
@@ -148,6 +150,40 @@ bool FDreamFXSourceScopeEditTest::RunTest(const FString& Parameters)
 	if (!TestTrue(TEXT("alter dependency"), Write(Shared, Dependency + TEXT("// edit")))
 		|| !Run(TEXT("applyEdit"), false) || !TestTrue(TEXT("dependency conflict"), Reply->HasField(TEXT("conflict")))
 		|| !TestTrue(TEXT("restore dependency"), Write(Shared, Dependency))) { return false; }
+	{
+		// Use a disposable in-memory instance and its distinct parent. Neither is loaded from disk
+		// and a source read must not create either asset on disk.
+		const FString OwnerPath = Package + TEXT("_Collection");
+		const FString InstancePath = Package + TEXT("_Instance");
+		auto* Collection = NewObject<UNiagaraParameterCollection>(CreatePackage(*OwnerPath), TEXT("ScopeCollection"));
+		auto* Instance = NewObject<UNiagaraParameterCollectionInstance>(CreatePackage(*InstancePath), TEXT("ScopeInstance"));
+		Instance->SetParent(Collection);
+		const FNiagaraVariable TestValue(FNiagaraTypeDefinition::GetFloatDef(), TEXT("NPC.Scope.Scale"));
+		Instance->GetParameterStore().SetParameterValue(1.0f, TestValue, true);
+		const FArrayProperty* Overrides = FindFProperty<FArrayProperty>(Built.System->GetClass(), TEXT("ParameterCollectionOverrides"));
+		const auto* Inner = Overrides ? CastField<FObjectPropertyBase>(Overrides->Inner) : nullptr;
+		if (!TestNotNull(TEXT("collection overrides"), Inner)) { return false; }
+		FScriptArrayHelper Items(Overrides, Overrides->ContainerPtrToValuePtr<void>(Built.System));
+		const int32 Added = Items.AddValue();
+		ON_SCOPE_EXIT { Items.RemoveValues(Added); };
+		Inner->SetObjectPropertyValue(Items.GetRawPtr(Added), Instance);
+		if (!Run(TEXT("readScope"))) { return false; }
+		auto HasDependency = [&](const FString& Expected)
+		{
+			return Reply->GetArrayField(TEXT("dependencies")).ContainsByPredicate(
+				[&](const TSharedPtr<FJsonValue>& Value) { return Value->AsString() == Expected; });
+		};
+		TestTrue(TEXT("instance and parent tracked"), HasDependency(OwnerPath) && HasDependency(InstancePath));
+		const FString InstanceRevision = Reply->GetStringField(TEXT("revision"));
+		Instance->GetParameterStore().SetParameterValue(2.0f, TestValue);
+		if (!Run(TEXT("readScope"))) { return false; }
+		TestNotEqual(TEXT("instance override changes revision"), Reply->GetStringField(TEXT("revision")), InstanceRevision);
+		const FString ParentRevision = Reply->GetStringField(TEXT("revision"));
+		Collection->GetDefaultInstance()->GetParameterStore().SetParameterValue(3.0f, TestValue, true);
+		if (!Run(TEXT("readScope"))) { return false; }
+		TestNotEqual(TEXT("collection defaults change revision"), Reply->GetStringField(TEXT("revision")), ParentRevision);
+		TestFalse(TEXT("read did not save dependencies"), FPackageName::DoesPackageExist(OwnerPath) || FPackageName::DoesPackageExist(InstancePath));
+	}
 	const FString BrokenChild = FString::Printf(TEXT("System(Name=\"Child\", Parent=\"%s\") { Emitter E {"), *Name);
 	if (!TestTrue(TEXT("incomplete child"), Write(Broken, BrokenChild))
 		|| !Run(TEXT("applyEdit"), false) || !TestTrue(TEXT("incomplete child conflict"), Reply->HasField(TEXT("conflict")))
