@@ -46,7 +46,9 @@ and `preview-edit` for `previewEdit`. Request arguments go in `args`:
 
 For a source, supply a project-relative path with forward slashes, for example
 `Plugins/DreamFX/DreamSource/FX/CheatSheet/NS_CheatSheetSparks.dfs`. The file must
-be in a configured DreamFX source root. Plugin sources are read-only. The scope
+be in a configured DreamFX source root. The endpoint resolves the validated project
+path once, including when Unreal uses an engine-relative project directory. The
+response retains project-relative filenames. Plugin sources are read-only. The scope
 and revision returned by one editor must stay with that same editor.
 
 - `capabilities` reports engine capabilities. The HTTP hello response separately

@@ -178,7 +178,7 @@ namespace UE::DreamFX::Editor::Mcp
 		return Reply;
 	}
 
-	static FString Validate(const FAction& Action, const FObject& Args)
+	static FString Validate(const FAction& Action, const FObject& Args, FString& ResolvedSource)
 	{
 		TArray<FString> Fields, Required;
 		FString(Action.Fields).ParseIntoArrayWS(Fields);
@@ -263,6 +263,9 @@ namespace UE::DreamFX::Editor::Mcp
 			{
 				return TEXT("Use a project-relative .dfs under an enabled source root. Plugin sources are read-only.");
 			}
+			// ProjectDir may itself be relative to the engine binaries. Queue the
+			// exact absolute path checked here instead of applying that prefix again.
+			ResolvedSource = File;
 		}
 		return FString();
 	}
@@ -288,16 +291,14 @@ namespace UE::DreamFX::Editor::Mcp
 			Code = 404;
 			return Refuse(TEXT("unknown-action"), TEXT("Unknown or unavailable dream_fx action."));
 		}
-		const FString Error = Validate(*Action, Args->ToSharedRef());
+		FString ResolvedSource;
+		const FString Error = Validate(*Action, Args->ToSharedRef(), ResolvedSource);
 		if (!Error.IsEmpty()) { return Refuse(TEXT("bad-args"), Error); }
 		const auto Request = MakeShared<FJsonObject>();
 		Request->Values = (*Args)->Values;
 		Request->SetStringField(TEXT("action"), Action->Native);
 		Request->SetStringField(TEXT("requestId"), Body->GetStringField(TEXT("id")));
-		if (Request->HasField(TEXT("source")))
-		{
-			Request->SetStringField(TEXT("source"), FPaths::ConvertRelativePathToFull(FPaths::ProjectDir(), Request->GetStringField(TEXT("source"))));
-		}
+		if (!ResolvedSource.IsEmpty()) { Request->SetStringField(TEXT("source"), ResolvedSource); }
 		if (Action->bWrites != IsNativeWrite(Request) || (Action->bWrites && (!bAllowWrites || bHost)))
 		{
 			Code = 409;

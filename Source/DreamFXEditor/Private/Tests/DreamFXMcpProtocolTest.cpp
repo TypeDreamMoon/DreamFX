@@ -127,14 +127,40 @@ bool FDreamFXMcpSession::RunTest(const FString& Parameters)
 	TestFalse(TEXT("cannot undo completed job with cancel"), Session.Poll(Job, true, Code)->GetBoolField(TEXT("cancelled")));
 	// An online read resolves the project-relative filename only inside the editor.
 	// Neither declaration paths nor source paths should leak a machine directory.
-	const FString RelativeFile = TEXT("Plugins/DreamFX/DreamSource/FX/CheatSheet/NS_CheatSheetSparks.dfs");
+	FString Project = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
+	FPaths::NormalizeDirectoryName(Project);
+	Project += TEXT("/");
+	FString RelativeFile = FPaths::ConvertRelativePathToFull(Plugin->GetBaseDir() / TEXT("DreamSource/FX/CheatSheet/NS_CheatSheetSparks.dfs"));
+	if (!TestTrue(TEXT("mounted plugin has the Sparks source fixture"), FPaths::FileExists(RelativeFile))
+		|| !TestTrue(TEXT("source fixture must be under the project"), FPaths::IsUnderDirectory(RelativeFile, Project))
+		|| !TestTrue(TEXT("project-relative fixture address"), FPaths::MakePathRelativeTo(RelativeFile, *Project)))
+	{
+		return false;
+	}
 	const auto ReadArgs = MakeShared<FJsonObject>();
 	ReadArgs->SetStringField(TEXT("source"), RelativeFile);
 	ReadArgs->SetStringField(TEXT("scope"), TEXT("/"));
-	const FString ReadJob = Send(TEXT("read-scope"), ReadArgs, 202)->GetStringField(TEXT("job"));
+	const auto ReadReply = Send(TEXT("read-scope"), ReadArgs, 202);
+	if (Code != 202)
+	{
+		AddError(FString::Printf(TEXT("Source %s refused before dispatch: %s"), *RelativeFile, *ReadReply->GetStringField(TEXT("summary"))));
+		return false;
+	}
 	Session.RunPending();
-	const auto ReadStatus = Session.Poll(ReadJob, false, Code);
-	if (!TestEqual(TEXT("source read completed"), ReadStatus->GetStringField(TEXT("state")), FString(TEXT("done")))) { return false; }
+	const auto ReadStatus = Session.Poll(ReadReply->GetStringField(TEXT("job")), false, Code);
+	if (!TestEqual(TEXT("source read completed"), ReadStatus->GetStringField(TEXT("state")), FString(TEXT("done"))))
+	{
+		const TSharedPtr<FJsonObject>* Failure = nullptr;
+		FString Reason, Summary;
+		if (ReadStatus->TryGetObjectField(TEXT("result"), Failure) && Failure->IsValid())
+		{
+			(*Failure)->TryGetStringField(TEXT("reason"), Reason);
+			(*Failure)->TryGetStringField(TEXT("summary"), Summary);
+		}
+		AddError(FString::Printf(TEXT("read-scope source=%s scope=/ projectDirRelative=%d reason=%s summary=%s"),
+			*RelativeFile, FPaths::IsRelative(FPaths::ProjectDir()), *Reason, *Summary));
+		return false;
+	}
 	const auto Data = ReadStatus->GetObjectField(TEXT("result"))->GetObjectField(TEXT("data"))->GetObjectField(TEXT("native"));
 	TestEqual(TEXT("relative source preserved"), Data->GetStringField(TEXT("source")), RelativeFile);
 	TestEqual(TEXT("relative declaration preserved"), Data->GetStringField(TEXT("declaration")), RelativeFile);
