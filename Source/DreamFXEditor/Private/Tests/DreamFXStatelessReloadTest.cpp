@@ -4,28 +4,24 @@
 #if WITH_AUTOMATION_TESTS && DREAMFX_STATELESS_CREATE
 
 #include "Adapter/DreamFXNiagaraAdapter.h"
-#include "AssetRegistry/AssetRegistryModule.h"
+#include "Tests/DreamFXStatelessFixture.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "DynamicRHI.h"
 #include "Engine/World.h"
 #include "FXSystem.h"
-#include "HAL/FileManager.h"
 #include "Misc/App.h"
 #include "NiagaraComponent.h"
 #include "NiagaraEmitterInstance.h"
 #include "NiagaraSystemInstanceController.h"
 #include "PreviewScene.h"
 #include "Materials/MaterialInterface.h"
-#include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
-#include "Misc/ScopeExit.h"
 #include "Native/DreamFXStateless.h"
 #include "NiagaraEmitterBase.h"
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraSpriteRendererProperties.h"
 #include "NiagaraSystem.h"
-#include "PackageTools.h"
 #include "Stateless/NiagaraStatelessDistribution.h"
 #include "UObject/Package.h"
 #include "UObject/UnrealType.h"
@@ -222,44 +218,21 @@ bool FDreamFXStatelessReloadTest::RunTest(const FString& Parameters)
 		Color->RemoveField(TEXT("values"));
 		Color->SetStringField(TEXT("parameter"), TEXT("User.SparkTint"));
 	}
-	const FString Name = TEXT("NS_Automation_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
-	const FString Target = TEXT("/Game/DreamFXStateless/") + Name;
-	const FString Path = Target + TEXT(".") + Name;
-	const FString File = FPackageName::LongPackageNameToFilename(Target, FPackageName::GetAssetPackageExtension());
+	StatelessTests::FSampleFixture Fixture(*this, TEXT("NS_Automation_"));
+	const FString& Path = Fixture.Path;
+	const FString& Target = Fixture.Target;
 	Request->SetStringField(TEXT("operation"), TEXT("create"));
 	Request->SetStringField(TEXT("target"), Target);
 	Request->SetObjectField(TEXT("spec"), Spec);
 	const auto Result = MakeShared<FJsonObject>();
 	if (!RunStatelessAction(Request, Result, Error)) { AddError(Error); return false; }
 	if (!TestEqual(TEXT("exact target"), Result->GetStringField(TEXT("asset")), Path)) { return false; }
-	TArray<uint8> Initial;
-	if (!TestTrue(TEXT("read new file"), FFileHelper::LoadFileToArray(Initial, *File))) { return false; }
-	ON_SCOPE_EXIT
-	{
-		TArray<uint8> Current;
-		if (FFileHelper::LoadFileToArray(Current, *File) && Current == Initial)
-		{
-			if (UNiagaraSystem* Asset = FindObject<UNiagaraSystem>(nullptr, *Path))
-			{
-				FAssetRegistryModule::AssetDeleted(Asset);
-				Asset->ClearFlags(RF_Public | RF_Standalone);
-			}
-			TestTrue(TEXT("remove owned fixture"), IFileManager::Get().Delete(*File));
-		}
-		else { AddError(TEXT("Fixture changed unexpectedly. Preserved ") + File); }
-	};
+	if (!Fixture.Record()) { return false; }
 	UNiagaraSystem* Before = FindObject<UNiagaraSystem>(nullptr, *Path);
 	if (!TestNotNull(TEXT("created system"), Before) || !StatelessTests::Check(*this, *Before, Parameters)) { return false; }
 	TestFalse(TEXT("reject existing asset"), RunStatelessAction(Request, MakeShared<FJsonObject>(), Error));
 	TestTrue(TEXT("collision explained"), Error.Contains(TEXT("already exists")));
-	FText UnloadError;
-	UPackageTools::UnloadPackages({ Before->GetOutermost() }, UnloadError);
-	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
-	if (!TestNull(TEXT("original must actually unload"), FindObject<UNiagaraSystem>(nullptr, *Path)))
-	{
-		AddError(UnloadError.ToString());
-		return false;
-	}
+	if (!Fixture.Unload()) { return false; }
 	TestFalse(TEXT("reject package on disk"), RunStatelessAction(Request, MakeShared<FJsonObject>(), Error));
 	TestNull(TEXT("collision never loads target"), FindObject<UNiagaraSystem>(nullptr, *Path));
 	const auto Inspect = MakeShared<FJsonObject>();
@@ -268,7 +241,7 @@ bool FDreamFXStatelessReloadTest::RunTest(const FString& Parameters)
 	const auto Read = MakeShared<FJsonObject>();
 	if (!RunStatelessAction(Inspect, Read, Error)) { AddError(Error); return false; }
 	UNiagaraSystem* After = FindObject<UNiagaraSystem>(nullptr, *Path);
-	if (!TestNotNull(TEXT("cold reload"), After)) { return false; }
+	if (!TestNotNull(TEXT("cold reload"), After) || !Fixture.TrackReload(After)) { return false; }
 	TestFalse(TEXT("read leaves package clean"), After->GetOutermost()->IsDirty());
 	TArray<FString> Errors;
 	FCompileStateInfo State;

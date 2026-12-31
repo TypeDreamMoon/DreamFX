@@ -3,17 +3,14 @@
 
 #if WITH_AUTOMATION_TESTS && DREAMFX_STATELESS_CREATE
 
-#include "AssetRegistry/AssetRegistryModule.h"
+#include "Tests/DreamFXStatelessFixture.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
-#include "HAL/FileManager.h"
-#include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Native/DreamFXStateless.h"
 #include "NiagaraEmitterBase.h"
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraSystem.h"
-#include "PackageTools.h"
 #include "Stateless/NiagaraStatelessDistribution.h"
 #include "UObject/MetaData.h"
 #include "UObject/Package.h"
@@ -21,54 +18,6 @@
 
 namespace UE::DreamFX::Editor::StatelessTests
 {
-	struct FSampleFixture
-	{
-		FAutomationTestBase& Test;
-		const FString Name = TEXT("NS_CopyTest_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
-		const FString Target = TEXT("/Game/DreamFXStateless/") + Name;
-		const FString Path = Target + TEXT(".") + Name;
-		const FString File = FPackageName::LongPackageNameToFilename(Target, FPackageName::GetAssetPackageExtension());
-		TArray<uint8> Owned;
-
-		explicit FSampleFixture(FAutomationTestBase& InTest) : Test(InTest) {}
-
-		bool Record()
-		{
-			return Test.TestTrue(TEXT("saved fixture"), FFileHelper::LoadFileToArray(Owned, *File) && !Owned.IsEmpty());
-		}
-
-		UNiagaraSystem* Reload()
-		{
-			if (UNiagaraSystem* Loaded = FindObject<UNiagaraSystem>(nullptr, *Path))
-			{
-				FText Why;
-				UPackageTools::UnloadPackages({ Loaded->GetOutermost() }, Why);
-				CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
-				if (!Test.TestNull(TEXT("must truly unload"), FindObject<UNiagaraSystem>(nullptr, *Path)))
-				{
-					Test.AddError(Why.ToString());
-					return nullptr;
-				}
-			}
-			UNiagaraSystem* Result = LoadObject<UNiagaraSystem>(nullptr, *Path);
-			Test.TestNotNull(TEXT("reload sample"), Result);
-			return Result;
-		}
-
-		~FSampleFixture()
-		{
-			if (Owned.IsEmpty()) { return; }
-			TArray<uint8> Bytes;
-			if (!Test.TestTrue(TEXT("package unchanged since save"), FFileHelper::LoadFileToArray(Bytes, *File) && Bytes == Owned)) { return; }
-			if (UNiagaraSystem* System = FindObject<UNiagaraSystem>(nullptr, *Path))
-			{
-				FAssetRegistryModule::AssetDeleted(System);
-				System->ClearFlags(RF_Public | RF_Standalone);
-			}
-			Test.TestTrue(TEXT("remove only owned fixture"), IFileManager::Get().Delete(*File));
-		}
-	};
-
 	static bool CheckCopiedSystem(FAutomationTestBase& Test, UNiagaraSystem* System, bool bChanged)
 	{
 		if (!System || !Test.TestEqual(TEXT("two copied handles"), System->GetEmitterHandles().Num(), 2)) { return false; }
