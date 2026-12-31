@@ -1,0 +1,193 @@
+#include "Misc/AutomationTest.h"
+#include "Native/DreamFXStatelessCreate.h"
+
+#if WITH_AUTOMATION_TESTS && DREAMFX_STATELESS_CREATE
+
+#include "Adapter/DreamFXNiagaraAdapter.h"
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
+#include "HAL/FileManager.h"
+#include "Materials/MaterialInterface.h"
+#include "Misc/FileHelper.h"
+#include "Misc/PackageName.h"
+#include "Misc/ScopeExit.h"
+#include "Native/DreamFXStateless.h"
+#include "NiagaraEmitterBase.h"
+#include "NiagaraEmitterHandle.h"
+#include "NiagaraSpriteRendererProperties.h"
+#include "NiagaraSystem.h"
+#include "PackageTools.h"
+#include "Stateless/NiagaraStatelessDistribution.h"
+#include "UObject/Package.h"
+#include "UObject/UnrealType.h"
+
+namespace UE::DreamFX::Editor::StatelessTests
+{
+	template<typename T>
+	static const T* Read(const UStruct* Type, const void* Owner, const TCHAR* Field, const TCHAR* Expected)
+	{
+		const FStructProperty* Property = FindFProperty<FStructProperty>(Type, Field);
+		if (!Property || Property->Struct->GetName() != Expected || Property->Struct->GetStructureSize() != static_cast<int32>(sizeof(T)))
+		{
+			return nullptr;
+		}
+		return Property->ContainerPtrToValuePtr<T>(Owner);
+	}
+
+	// Read runtime Min/Max and the color values directly. Comparing only the editor channels or
+	// re-exported text would miss a failure to refresh Niagara's runtime distribution storage.
+	static bool Check(FAutomationTestBase& Test, UNiagaraSystem& System)
+	{
+		const auto& Handles = System.GetEmitterHandles();
+		if (!Test.TestEqual(TEXT("emitter count"), Handles.Num(), 2)) { return false; }
+		Test.TestTrue(TEXT("Sparks first"), Handles[0].GetName() == TEXT("Sparks") && Handles[0].GetEmitterMode() == ENiagaraEmitterMode::Stateless);
+		Test.TestTrue(TEXT("Core second"), Handles[1].GetName() == TEXT("Core") && Handles[1].GetEmitterMode() == ENiagaraEmitterMode::Standard);
+		const UObject* Emitter = Handles[0].GetEmitterBase();
+		if (!Test.TestTrue(TEXT("owned lightweight instance"), Emitter && Emitter->GetOuter() == &System)) { return false; }
+		const UClass* Class = Emitter->GetClass();
+		const FStructProperty* State = FindFProperty<FStructProperty>(Class, TEXT("EmitterState"));
+		const FStructProperty* Platforms = FindFProperty<FStructProperty>(Class, TEXT("Platforms"));
+		const FIntProperty* Mask = Platforms ? FindFProperty<FIntProperty>(Platforms->Struct, TEXT("QualityLevelMask")) : nullptr;
+		const FArrayProperty* Spawns = FindFProperty<FArrayProperty>(Class, TEXT("SpawnInfos"));
+		const FStructProperty* Element = Spawns ? CastField<FStructProperty>(Spawns->Inner) : nullptr;
+		if (!Test.TestTrue(TEXT("native state, platform, spawn fields"), State && Mask && Element)) { return false; }
+		Test.TestEqual(TEXT("quality mask"), Mask->GetPropertyValue_InContainer(Platforms->ContainerPtrToValuePtr<void>(Emitter)), 31);
+		const auto* Duration = Read<FNiagaraDistributionRangeFloat>(State->Struct, State->ContainerPtrToValuePtr<void>(Emitter),
+			TEXT("LoopDuration"), TEXT("NiagaraDistributionRangeFloat"));
+		Test.TestTrue(TEXT("fixed loop duration"), Duration && Duration->IsConstant() && Duration->Min == 1.5f && Duration->Max == 1.5f);
+		FScriptArrayHelper SpawnList(Spawns, Spawns->ContainerPtrToValuePtr<void>(Emitter));
+		if (!Test.TestEqual(TEXT("both spawn records"), SpawnList.Num(), 2)) { return false; }
+		const auto* Rate = Read<FNiagaraDistributionRangeFloat>(Element->Struct, SpawnList.GetRawPtr(0), TEXT("Rate"), TEXT("NiagaraDistributionRangeFloat"));
+		const auto* Burst = Read<FNiagaraDistributionRangeInt>(Element->Struct, SpawnList.GetRawPtr(1), TEXT("Amount"), TEXT("NiagaraDistributionRangeInt"));
+		const FBoolProperty* Enabled = FindFProperty<FBoolProperty>(Element->Struct, TEXT("bEnabled"));
+		const FFloatProperty* Time = FindFProperty<FFloatProperty>(Element->Struct, TEXT("SpawnTime"));
+		Test.TestTrue(TEXT("disabled rate keeps range"), Rate && Rate->IsRange() && Rate->Min == 12 && Rate->Max == 20
+			&& Enabled && !Enabled->GetPropertyValue_InContainer(SpawnList.GetRawPtr(0)));
+		Test.TestTrue(TEXT("burst amount and time"), Burst && Burst->IsConstant() && Burst->Min == 8 && Burst->Max == 8
+			&& Enabled && Enabled->GetPropertyValue_InContainer(SpawnList.GetRawPtr(1))
+			&& Time && Time->GetPropertyValue_InContainer(SpawnList.GetRawPtr(1)) == 0.125f);
+
+		auto Objects = [&](const TCHAR* Name)
+		{
+			TArray<UObject*> Found;
+			const FArrayProperty* Array = FindFProperty<FArrayProperty>(Class, Name);
+			const FObjectProperty* Inner = Array ? CastField<FObjectProperty>(Array->Inner) : nullptr;
+			if (Inner)
+			{
+				FScriptArrayHelper Items(Array, Array->ContainerPtrToValuePtr<void>(Emitter));
+				for (int32 I = 0; I < Items.Num(); ++I)
+				{
+					UObject* Item = Inner->GetObjectPropertyValue(Items.GetRawPtr(I));
+					if (Test.TestTrue(TEXT("owned subobject"), Item && Item->GetOuter() == Emitter)) { Found.Add(Item); }
+				}
+			}
+			return Found;
+		};
+		const TArray<UObject*> Modules = Objects(TEXT("Modules"));
+		const TArray<UObject*> Sprites = Objects(TEXT("RendererProperties"));
+		const auto* Sprite = Sprites.Num() == 1 ? Cast<UNiagaraSpriteRendererProperties>(Sprites[0]) : nullptr;
+		Test.TestTrue(TEXT("Niagara sprite material"), Sprite && Sprite->Material
+			&& Sprite->Material->GetPathName() == TEXT("/Niagara/DefaultAssets/DefaultSpriteMaterial.DefaultSpriteMaterial"));
+		int32 Initializer = INDEX_NONE, Velocity = INDEX_NONE;
+		for (int32 I = 0; I < Modules.Num(); ++I)
+		{
+			const FString Name = Modules[I]->GetClass()->GetName();
+			if (Name == TEXT("NiagaraStatelessModule_InitializeParticle")) { Initializer = I; }
+			if (Name == TEXT("NiagaraStatelessModule_AddVelocity")) { Velocity = I; }
+		}
+		if (!Test.TestTrue(TEXT("template order"), Initializer != INDEX_NONE && Velocity > Initializer)) { return false; }
+		const UObject* Init = Modules[Initializer];
+		const UObject* Add = Modules[Velocity];
+		const auto* Lifetime = Read<FNiagaraDistributionRangeFloat>(Init->GetClass(), Init, TEXT("LifetimeDistribution"), TEXT("NiagaraDistributionRangeFloat"));
+		const auto* Size = Read<FNiagaraDistributionRangeVector2>(Init->GetClass(), Init, TEXT("SpriteSizeDistribution"), TEXT("NiagaraDistributionRangeVector2"));
+		const auto* Color = Read<FNiagaraDistributionColor>(Init->GetClass(), Init, TEXT("ColorDistribution"), TEXT("NiagaraDistributionColor"));
+		const auto* Speed = Read<FNiagaraDistributionRangeVector3>(Add->GetClass(), Add, TEXT("LinearVelocityDistribution"), TEXT("NiagaraDistributionRangeVector3"));
+		const auto* Active = FindFProperty<FBoolProperty>(Add->GetClass(), TEXT("bModuleEnabled"));
+		Test.TestTrue(TEXT("lifetime range"), Lifetime && Lifetime->IsRange() && Lifetime->Min == 0.35f && Lifetime->Max == 0.7f);
+		Test.TestTrue(TEXT("uniform sprite size"), Size && Size->Mode == ENiagaraDistributionMode::UniformRange
+			&& Size->Min == FVector2f(2, 2) && Size->Max == FVector2f(5, 5));
+		Test.TestTrue(TEXT("color runtime values"), Color && Color->Mode == ENiagaraDistributionMode::NonUniformConstant
+			&& Color->Values.Num() == 2 && Color->Values[0] == FLinearColor(1, 0.5f, 0.125f, 1) && Color->Values[0] == Color->Values[1]);
+		Test.TestTrue(TEXT("velocity range and enabled state"), Speed && Speed->Mode == ENiagaraDistributionMode::NonUniformRange
+			&& Speed->Min == FVector3f(-65, -65, 40) && Speed->Max == FVector3f(65, 65, 120)
+			&& Active && Active->GetPropertyValue_InContainer(Add));
+		return true;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXStatelessReloadTest,
+	"DreamFX.Native.Stateless.MixedReload",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXStatelessReloadTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	const auto Request = MakeShared<FJsonObject>();
+	const auto Schema = MakeShared<FJsonObject>();
+	FString Error;
+	Request->SetStringField(TEXT("operation"), TEXT("schema"));
+	if (!RunStatelessAction(Request, Schema, Error)) { AddError(Error); return false; }
+	const auto Spec = Schema->GetObjectField(TEXT("example"));
+	Spec->SetBoolField(TEXT("rateEnabled"), false);
+	Spec->SetBoolField(TEXT("statelessFirst"), true);
+	Spec->SetNumberField(TEXT("qualityMask"), 31);
+	const FString Name = TEXT("NS_Automation_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	const FString Target = TEXT("/Game/DreamFXStateless/") + Name;
+	const FString Path = Target + TEXT(".") + Name;
+	const FString File = FPackageName::LongPackageNameToFilename(Target, FPackageName::GetAssetPackageExtension());
+	Request->SetStringField(TEXT("operation"), TEXT("create"));
+	Request->SetStringField(TEXT("target"), Target);
+	Request->SetObjectField(TEXT("spec"), Spec);
+	const auto Result = MakeShared<FJsonObject>();
+	if (!RunStatelessAction(Request, Result, Error)) { AddError(Error); return false; }
+	if (!TestEqual(TEXT("exact target"), Result->GetStringField(TEXT("asset")), Path)) { return false; }
+	TArray<uint8> Initial;
+	if (!TestTrue(TEXT("read new file"), FFileHelper::LoadFileToArray(Initial, *File))) { return false; }
+	ON_SCOPE_EXIT
+	{
+		TArray<uint8> Current;
+		if (FFileHelper::LoadFileToArray(Current, *File) && Current == Initial)
+		{
+			if (UNiagaraSystem* Asset = FindObject<UNiagaraSystem>(nullptr, *Path))
+			{
+				FAssetRegistryModule::AssetDeleted(Asset);
+				Asset->ClearFlags(RF_Public | RF_Standalone);
+			}
+			TestTrue(TEXT("remove owned fixture"), IFileManager::Get().Delete(*File));
+		}
+		else { AddError(TEXT("Fixture changed unexpectedly. Preserved ") + File); }
+	};
+	UNiagaraSystem* Before = FindObject<UNiagaraSystem>(nullptr, *Path);
+	if (!TestNotNull(TEXT("created system"), Before) || !StatelessTests::Check(*this, *Before)) { return false; }
+	TestFalse(TEXT("reject existing asset"), RunStatelessAction(Request, MakeShared<FJsonObject>(), Error));
+	TestTrue(TEXT("collision explained"), Error.Contains(TEXT("already exists")));
+	FText UnloadError;
+	UPackageTools::UnloadPackages({ Before->GetOutermost() }, UnloadError);
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	if (!TestNull(TEXT("original must actually unload"), FindObject<UNiagaraSystem>(nullptr, *Path)))
+	{
+		AddError(UnloadError.ToString());
+		return false;
+	}
+	TestFalse(TEXT("reject package on disk"), RunStatelessAction(Request, MakeShared<FJsonObject>(), Error));
+	TestNull(TEXT("collision never loads target"), FindObject<UNiagaraSystem>(nullptr, *Path));
+	const auto Inspect = MakeShared<FJsonObject>();
+	Inspect->SetStringField(TEXT("operation"), TEXT("inspect"));
+	Inspect->SetStringField(TEXT("asset"), Path);
+	const auto Read = MakeShared<FJsonObject>();
+	if (!RunStatelessAction(Inspect, Read, Error)) { AddError(Error); return false; }
+	UNiagaraSystem* After = FindObject<UNiagaraSystem>(nullptr, *Path);
+	if (!TestNotNull(TEXT("cold reload"), After)) { return false; }
+	TestFalse(TEXT("read leaves package clean"), After->GetOutermost()->IsDirty());
+	TArray<FString> Errors;
+	FCompileStateInfo State;
+	if (!FNiagaraAdapter::CompileAndWait(After, false, State, Errors))
+	{
+		AddError(State.StatusName + TEXT(" ") + FString::Join(Errors, TEXT(" | ")));
+		return false;
+	}
+	return StatelessTests::Check(*this, *After);
+}
+
+#endif

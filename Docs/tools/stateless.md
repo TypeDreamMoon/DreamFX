@@ -82,3 +82,9 @@ blocks the operation. Use a new name to try another complete spec. These package
 ownership stamp. No source changes or per-module edits are supported. Other templates, bindings,
 expressions, curves and unverified engine versions remain read-only. A missing engine capability
 refuses creation with `DFX8017`. Run `DreamFX.Native.Stateless.Validation` for rejection and recovery.
+
+`DreamFX.Native.Stateless.MixedReload` uses a unique test package, requests Sparks first,
+disables Rate and selects quality mask 31. It inspects the native runtime values on both
+sides of an unload, garbage collection and reload. It checks that neither an in-memory
+nor an on-disk collision permits a second write. The test removes its own unchanged file.
+Rendering, hardware execution and visual equivalence require separate graphics tests.
