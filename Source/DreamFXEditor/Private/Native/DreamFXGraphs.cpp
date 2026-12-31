@@ -150,12 +150,12 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 	{
 		if (Class == TEXT("/Script/NiagaraEditor.NiagaraNodeAssignment"))
 		{
-			const auto& Setter = CastChecked<UNiagaraNodeAssignment>(Node);
-			const UNiagaraScript* Generated = Setter.FunctionScript.Get();
+			const auto* Setter = Cast<UNiagaraNodeAssignment>(&Node);
+			const UNiagaraScript* Generated = Setter ? Setter->FunctionScript.Get() : nullptr;
 			if (!Generated || Generated->GetOuter() != &Node || Generated->IsAsset()
-				|| Setter.GetAssignmentTargets().IsEmpty()
-				|| Setter.GetAssignmentTargets().Num() != Setter.GetAssignmentDefaults().Num()
-				|| Setter.GetAssignmentTargets().ContainsByPredicate([](const FNiagaraVariable& Target)
+				|| Setter->GetAssignmentTargets().IsEmpty()
+				|| Setter->GetAssignmentTargets().Num() != Setter->GetAssignmentDefaults().Num()
+				|| Setter->GetAssignmentTargets().ContainsByPredicate([](const FNiagaraVariable& Target)
 				{
 					return Target.GetName().IsNone() || !Target.GetType().IsValid();
 				}))
