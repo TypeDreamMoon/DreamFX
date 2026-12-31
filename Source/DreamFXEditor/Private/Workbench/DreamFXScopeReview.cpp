@@ -13,6 +13,7 @@
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Input/SMultiLineEditableTextBox.h"
 #include "Workbench/DreamFXTuning.h"
+#include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Workbench/DreamFXWorkbenchTheme.h"
 
@@ -176,6 +177,103 @@ namespace UE::DreamFX::Editor
 			[ Label(WB("选择声明以读取完整内容", "Select a row to read its full scope"), T.Muted, 9) ];
 	}
 
+	void SDreamFXReview::InspectFields()
+	{
+		if (bBusy || !Selection.Detail || Selection.Proposal || Selection.Receipt) { return; }
+		if (Selection.Schema)
+		{
+			Selection.Schema.Reset();
+			Layout();
+			return;
+		}
+		const FString Path = Selection.Detail->GetStringField(TEXT("scope"));
+		const auto Query = MakeShared<FJsonObject>();
+		Query->SetStringField(TEXT("action"), TEXT("schema"));
+		Query->SetStringField(TEXT("scope"), Path);
+		const auto Reply = MakeShared<FJsonObject>();
+		{
+			TGuardValue<bool> Guard(bBusy, true);
+			if (SendScope(Query, Reply))
+			{
+				FString Revision;
+				if (!Reply->TryGetStringField(TEXT("revision"), Revision)
+					|| Revision != Selection.Detail->GetStringField(TEXT("revision")))
+				{
+					Selection.Problem = WB("所选内容已更改，请重新读取大纲。", "Selection changed. Read the outline again.").ToString();
+				}
+				else if (!Reply->HasField(TEXT("inputs")) && !Reply->HasField(TEXT("fields")))
+				{
+					Selection.Problem = WB("此声明没有可列出的属性。", "No fields for this declaration.").ToString();
+				}
+				else { Selection.Schema = Reply; }
+			}
+		}
+		Layout();
+	}
+
+	TSharedRef<SWidget> SDreamFXReview::FieldList()
+	{
+		auto& T = Skin();
+		const bool bInputs = Selection.Schema->HasField(TEXT("inputs"));
+		const auto& Fields = Selection.Schema->GetArrayField(bInputs ? TEXT("inputs") : TEXT("fields"));
+		TSharedRef<SScrollBox> Rows = SNew(SScrollBox).Tag("ScopeFieldList");
+		int32 Shown = 0;
+		for (const auto& Item : Fields)
+		{
+			const auto& Row = Item->AsObject();
+			const FString Name = Row->GetStringField(TEXT("name"));
+			const bool bVisible = !bInputs || Row->GetBoolField(TEXT("visible"));
+			const bool bStatic = bInputs && Row->GetBoolField(TEXT("staticSwitch"));
+			const bool bSelected = Row->HasField(TEXT("selected")) && Row->GetBoolField(TEXT("selected"));
+			FString Type;
+			Row->TryGetStringField(bInputs ? TEXT("type") : TEXT("kind"), Type);
+			FString Value;
+			if (bInputs)
+			{
+				Row->TryGetStringField(TEXT("value"), Value);
+				if (!bVisible) { Value = WB("当前隐藏", "Hidden").ToString(); }
+				else if (Row->GetBoolField(TEXT("dynamic"))) { Value = WB("动态输入", "Dynamic").ToString(); }
+				else if (bStatic) { Value = WB("静态开关", "Switch").ToString() + (Value.IsEmpty() ? FString() : TEXT("   ") + Value); }
+			}
+			else
+			{
+				const bool bExport = Row->GetBoolField(TEXT("canExport")), bGenerate = Row->GetBoolField(TEXT("canGenerate"));
+				Value = (bExport && bGenerate ? WB("读写", "Read / write") : bExport ? WB("只读", "Read only")
+					: bGenerate ? WB("仅生成", "Generate only") : WB("不可用", "Unavailable")).ToString();
+			}
+			const FString Summary = Type + (Value.IsEmpty() ? FString() : TEXT("    ·    ") + Value);
+			FString Hint;
+			Row->TryGetStringField(TEXT("reason"), Hint);
+			const TArray<TSharedPtr<FJsonValue>>* Choices = nullptr;
+			if (Row->TryGetArrayField(TEXT("choices"), Choices))
+			{
+				for (const auto& Choice : *Choices) { Hint += (Hint.IsEmpty() ? TEXT("") : TEXT("  ·  ")) + Choice->AsString(); }
+			}
+			if (Hint.IsEmpty()) { Row->TryGetStringField(TEXT("path"), Hint); }
+			const FString Tip = Name + TEXT("\n") + Summary + (Hint.IsEmpty() ? FString() : TEXT("\n") + Hint);
+			Rows->AddSlot().Padding(0,0,3,4)
+			[
+				SNew(SBorder).BorderImage(bSelected ? &T.ActiveCard : &T.Card).Padding(FMargin(9,6))
+				.ToolTipText(FText::FromString(Tip))
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()
+					[ SNew(STextBlock).Text(FText::FromString(Name)).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
+						.Font(FTheme::Font(10, true)).ColorAndOpacity(!bVisible ? T.Muted : bSelected || bStatic ? T.Accent : T.Text) ]
+					+ SVerticalBox::Slot().AutoHeight().Padding(0,2,0,0)
+					[ SNew(STextBlock).Text(FText::FromString(Summary)).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
+						.Font(FTheme::Font(9)).ColorAndOpacity(T.Soft) ]
+				]
+			];
+			Shown += bVisible;
+		}
+		const FText Count = FText::Format(bInputs ? WB("{0} / {1} 项输入可见", "{0} of {1} inputs visible")
+			: WB("共 {1} 项设置", "{1} settings"), FText::AsNumber(Shown), FText::AsNumber(Fields.Num()));
+		return SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight().Padding(0,0,0,8)[ Label(Count, T.Soft, 9, true) ]
+			+ SVerticalBox::Slot().FillHeight(1)[ Rows ];
+	}
+
 	TSharedRef<SWidget> SDreamFXReview::ScopeDetails()
 	{
 		auto& T = Skin();
@@ -190,6 +288,14 @@ namespace UE::DreamFX::Editor
 		}
 		if (!Selection.Problem.IsEmpty()) { Evidence = Selection.Problem + TEXT("\n\n") + Evidence; }
 		const FText Scope = FText::FromString(Detail->GetStringField(TEXT("scope")));
+		FString Kind;
+		Detail->TryGetStringField(TEXT("kind"), Kind);
+		const bool bFields = !Selection.Receipt && !Selection.Proposal && (Kind == TEXT("module") || Kind == TEXT("input")
+			|| Kind == TEXT("emitter") || Kind == TEXT("system") || Kind == TEXT("setting") || Kind == TEXT("settings")
+			|| Scope.ToString() == TEXT("/"));
+		const TSharedRef<SWidget> Contents = Selection.Schema ? FieldList() : StaticCastSharedRef<SWidget>(
+			SNew(SMultiLineEditableTextBox).Tag("ScopeDetails").IsReadOnly(true).AutoWrapText(true)
+				.Font(FTheme::Font(9)).Text(FText::FromString(Evidence)));
 		return SNew(SVerticalBox)
 			+ SVerticalBox::Slot().AutoHeight().Padding(0,0,0,6)
 			[
@@ -199,11 +305,14 @@ namespace UE::DreamFX::Editor
 				+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(6,0,0,0)
 				[ SNew(STextBlock).Text(Scope).ToolTipText(Scope).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
 					.ColorAndOpacity(T.Text).Font(FTheme::Font(10, true)) ]
+				+ SHorizontalBox::Slot().AutoWidth().Padding(4,0,0,0)
+				[ SNew(SBox).Visibility(bFields ? EVisibility::Visible : EVisibility::Collapsed)
+					[ Press("InspectFields", NAME_None, Selection.Schema ? WB("详情", "Details") : WB("字段", "Fields"),
+						[this]{ InspectFields(); }, T.Subtle, !bBusy, 26) ] ]
 			]
-			+ SVerticalBox::Slot().FillHeight(1)
-			[ SNew(SMultiLineEditableTextBox).Tag("ScopeDetails").IsReadOnly(true).AutoWrapText(true)
-				.Font(FTheme::Font(9)).Text(FText::FromString(Evidence)) ]
-			+ SVerticalBox::Slot().AutoHeight().Padding(0,8,0,0)[EditValue()];
+			+ SVerticalBox::Slot().FillHeight(1)[Contents]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0,8,0,0)
+			[ SNew(SBox).Visibility(Selection.Schema ? EVisibility::Collapsed : EVisibility::Visible)[EditValue()] ];
 	}
 
 	TSharedRef<FJsonObject> SDreamFXReview::ValueRequest(const TCHAR* Action) const

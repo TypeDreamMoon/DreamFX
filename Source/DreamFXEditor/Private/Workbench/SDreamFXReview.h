@@ -41,6 +41,8 @@ namespace UE::DreamFX::Editor
 		TSharedRef<SWidget> ScopeView();
 		TSharedRef<SWidget> ScopeList();
 		TSharedRef<SWidget> ScopeDetails();
+		void InspectFields();
+		TSharedRef<SWidget> FieldList();
 		TSharedRef<SWidget> EditValue();
 		void PreviewValue();
 		bool CanPublish() const;
@@ -60,6 +62,7 @@ namespace UE::DreamFX::Editor
 			int32 Offset = 0;
 			TSharedPtr<FJsonObject> Page;
 			TSharedPtr<FJsonObject> Detail;
+			TSharedPtr<FJsonObject> Schema;
 			FString Problem;
 			FString Original;
 			FString Proposed;

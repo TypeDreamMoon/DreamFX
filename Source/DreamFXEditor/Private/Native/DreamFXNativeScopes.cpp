@@ -150,6 +150,7 @@ namespace UE::DreamFX::Editor
 		if (bOutline) { return Outline(Request, Result, Snapshot, Entry->Path, Error); }
 		if (bRead)
 		{
+			Result->SetStringField(TEXT("kind"), Entry->Kind);
 			Result->SetObjectField(TEXT("detail"), Entry->Detail);
 			Result->SetArrayField(TEXT("dependencies"), Snapshot.Dependencies);
 			Result->SetBoolField(TEXT("editable"), Entry->Script && !Snapshot.bManaged && Snapshot.Blocker.IsEmpty());
