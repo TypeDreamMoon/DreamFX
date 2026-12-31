@@ -1,0 +1,165 @@
+#include "Misc/AutomationTest.h"
+
+#if WITH_AUTOMATION_TESTS
+#include "Adapter/DreamFXNiagaraAdapter.h"
+#include "Decompiler/DreamFXDecompiler.h"
+#include "Diff/DreamFXAssetFacts.h"
+#include "DreamFXParser.h"
+#include "Generation/DreamFXGenerator.h"
+#include "HAL/FileManager.h"
+#include "Misc/FileHelper.h"
+#include "Misc/PackageName.h"
+#include "NiagaraEffectType.h"
+#include "NiagaraSystem.h"
+#include "PackageTools.h"
+#include "UObject/SavePackage.h"
+#include "UObject/StrongObjectPtr.h"
+
+namespace UE::DreamFX::Editor::EffectTypeTest
+{
+	struct FCase
+	{
+		const FString Id = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+		TArray<FString> Files;
+
+		FString Name(const FString& Stem) const { return TEXT("DreamFXAutomation/") + Stem + TEXT("_") + Id; }
+		FString Package(const FString& Stem) const { return TEXT("/Game/") + Name(Stem); }
+		FString Filename(const FString& Stem) const
+		{
+			return FPackageName::LongPackageNameToFilename(Package(Stem), FPackageName::GetAssetPackageExtension());
+		}
+
+		~FCase()
+		{
+			for (const FString& File : Files)
+			{
+				if (File.Contains(Id)) { IFileManager::Get().Delete(*File, false, false, true); }
+			}
+		}
+
+		UNiagaraEffectType* Type()
+		{
+			const FString File = Filename(TEXT("NET_Test"));
+			if (IFileManager::Get().FileExists(*File)) { return nullptr; }
+			UPackage* Pkg = CreatePackage(*Package(TEXT("NET_Test")));
+			UNiagaraEffectType* TypeAsset = NewObject<UNiagaraEffectType>(Pkg, *FPackageName::GetShortName(Pkg),
+				RF_Public | RF_Standalone | RF_Transactional);
+			FSavePackageArgs Args;
+			Args.TopLevelFlags = RF_Public | RF_Standalone;
+			Files.Add(File);
+			return UPackage::SavePackage(Pkg, TypeAsset, *File, Args) ? TypeAsset : nullptr;
+		}
+
+		static FString Text(const FString& Settings)
+		{
+			return TEXT("System(Name=\"Example\", Root=\"Game\") { ") + Settings
+				+ TEXT(" Emitter Motes { ParticleSpawn = { float Particles.Lifetime = 2.0; } SpriteRenderer R {} } }");
+		}
+
+		UNiagaraSystem* Build(FAutomationTestBase& Test, const FString& Source, const FString& Stem, bool bSave = false)
+		{
+			FDiagnosticSink Sink;
+			FDocument Doc;
+			if (!FParser::ParseText(Source, TEXT("EffectTypeTest.dfs"), Doc, Sink))
+			{
+				Test.AddError(Sink.FormatAll());
+				return nullptr;
+			}
+			Doc.Name = Name(Stem);
+			Doc.Root = TEXT("Game");
+			FGenerateOptions Options;
+			Options.bSave = bSave;
+			Options.bForce = true;
+			if (bSave)
+			{
+				if (IFileManager::Get().FileExists(*Filename(Stem))) { Test.AddError(TEXT("Test package exists")); return nullptr; }
+				Files.Add(Filename(Stem));
+			}
+			const FGenerateResult Built = FGenerator::Generate(Doc, Options, Sink);
+			if (!Built.bSucceeded) { Test.AddError(Sink.FormatAll()); return nullptr; }
+			return Built.System;
+		}
+
+		FString Export(FAutomationTestBase& Test, UNiagaraSystem* System)
+		{
+			FDiagnosticSink Sink;
+			const FDecompileResult Result = FDecompiler::Decompile(System, TEXT("Game"), Sink);
+			if (!Result.bSucceeded) { Test.AddError(Sink.FormatAll()); }
+			Test.TestEqual(TEXT("No unexplained gaps"), Result.UnsupportedFeatures.Num(), 0);
+			return Result.Source;
+		}
+	};
+
+	FString EffectFact(UNiagaraSystem* System)
+	{
+		TArray<FString> Facts;
+		DescribeSystemFacts(System, Facts);
+		for (const FString& Fact : Facts)
+		{
+			if (Fact.Contains(TEXT("EffectType"))) { return Fact; }
+		}
+		return FString();
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXEffectTypeRoundTrip, "DreamFX.Native.Settings.EffectTypeRoundTrip",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXEffectTypeRoundTrip::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	using namespace UE::DreamFX::Editor::EffectTypeTest;
+	FCase Fixture;
+	TStrongObjectPtr<UNiagaraEffectType> Type(Fixture.Type());
+	if (!TestNotNull(TEXT("saved Effect Type"), Type.Get())) { return false; }
+	TStrongObjectPtr<UNiagaraSystem> Original(Fixture.Build(*this, FCase::Text(TEXT("")), TEXT("NS_Source")));
+	if (!TestNotNull(TEXT("source"), Original.Get())) { return false; }
+	TestFalse(TEXT("default omits EffectType"), Fixture.Export(*this, Original.Get()).Contains(TEXT("EffectType =")));
+	Original->SetEffectType(Type.Get());
+	const FString Path = Type->GetPathName();
+	const FString File = Fixture.Filename(TEXT("NS_Source"));
+	if (IFileManager::Get().FileExists(*File)) { return false; }
+	Fixture.Files.Add(File);
+	FSavePackageArgs Args;
+	Args.TopLevelFlags = RF_Public | RF_Standalone;
+	if (!TestTrue(TEXT("save original"), UPackage::SavePackage(Original->GetOutermost(), Original.Get(), *File, Args))) { return false; }
+	TArray<uint8> Before;
+	if (!FFileHelper::LoadFileToArray(Before, *File)) { return false; }
+	const bool bDirty = Original->GetOutermost()->IsDirty();
+	FString Json;
+	TArray<FString> Errors;
+	TestTrue(TEXT("native properties readable"), FNiagaraAdapter::GetSystemProperties(Original.Get(), Json, Errors));
+	const FString Source = Fixture.Export(*this, Original.Get());
+	const FString Fact = EffectFact(Original.Get());
+	AddInfo(FString::Printf(TEXT("S01 raw=%s external=%d exported=%d fact=%s bytes=%d dirty=%d"), *Path,
+		Json.Contains(Path), Source.Contains(Path), *Fact, FTCHARToUTF8(*Source).Length(), bDirty));
+	TestTrue(TEXT("export names the exact reference"), Source.Contains(TEXT("EffectType = \"") + Path + TEXT("\";")));
+	TestEqual(TEXT("second source export"), Fixture.Export(*this, Original.Get()), Source);
+
+	const FString Target = TEXT("NS_Cold");
+	UNiagaraSystem* Mirror = Fixture.Build(*this, Source, Target, true);
+	if (!TestNotNull(TEXT("cold target"), Mirror)) { return false; }
+	TestTrue(TEXT("new target resolves the reference"), Mirror->GetEffectType() == Type.Get());
+	const FString ObjectPath = Mirror->GetPathName();
+	TWeakObjectPtr<UNiagaraSystem> OldMirror(Mirror);
+	TArray<UPackage*> Packages{Mirror->GetOutermost()};
+	FText Error;
+	UPackageTools::UnloadPackages(Packages, Error);
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	if (!TestFalse(TEXT("old object was unloaded"), OldMirror.IsValid())) { AddError(Error.ToString()); return false; }
+	TStrongObjectPtr<UNiagaraSystem> Reloaded(LoadObject<UNiagaraSystem>(nullptr, *ObjectPath));
+	if (!TestNotNull(TEXT("reload from disk"), Reloaded.Get())) { return false; }
+	TestTrue(TEXT("reference survived reload"), Reloaded->GetEffectType() == Type.Get());
+	TestEqual(TEXT("native fact survives"), EffectFact(Reloaded.Get()), Fact);
+	const FString Again = Fixture.Export(*this, Reloaded.Get());
+	TestTrue(TEXT("re-export names the same reference"), Again.Contains(Path));
+	TestEqual(TEXT("repeatable mirror export"), Fixture.Export(*this, Reloaded.Get()), Again);
+	TStrongObjectPtr<UNiagaraSystem> Omitted(Fixture.Build(*this, FCase::Text(TEXT("")), TEXT("NS_Omitted")));
+	if (!TestNotNull(TEXT("missing-field control"), Omitted.Get())) { return false; }
+	TestTrue(TEXT("independent facts identify omitted effect type"), Fact.Contains(TEXT("NET_Test_")) && Fact != EffectFact(Omitted.Get()));
+	TArray<uint8> After;
+	TestTrue(TEXT("original bytes unchanged"), FFileHelper::LoadFileToArray(After, *File) && Before == After);
+	TestEqual(TEXT("original dirty state unchanged"), Original->GetOutermost()->IsDirty(), bDirty);
+	return true;
+}
+#endif
