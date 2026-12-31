@@ -76,6 +76,18 @@ well as the process exit. There is no implicit baseline update.
 | 3 | inconclusive | The reference fails its own replay, or different results need a replay |
 | nonzero without a valid verdict | failed | Check the engine log, manifest, settings and frame set |
 
+## Stationary frames and incompatible views
+
+When every RGB sample in a multi-frame reference or control is identical over time,
+the comparison is inconclusive. A frozen candidate against a moving, repeatable
+reference is a regression. The report names each stationary sequence, the first
+threshold failure and the frame with the largest channel difference. A standalone
+preview can still show a static pose. A single frame cannot establish motion.
+
+Live CPU checks use an editor scene capture. The offscreen commandlet uses a regular
+perspective view so it can service GPU simulation. The comparison rejects mixed view
+types. Older manifests without a `view` field came from the offscreen path.
+
 ## Metric definitions
 
 RGB values are measured in the saved 8-bit PNGs, using the empty scene's recorded color.

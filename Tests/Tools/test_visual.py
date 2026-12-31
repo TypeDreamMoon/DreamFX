@@ -71,6 +71,22 @@ class VisualTests(unittest.TestCase):
         data = self.run_case(0, self.make_run("B"), "--baseline", self.make_run("A"))
         self.assertEqual(data["verdict"], "exact")
 
+    def test_stationary_replay_is_inconclusive_even_when_pixels_match(self):
+        data = self.run_case(3, self.make_run("B", (1, 1, 1)), "--baseline", self.make_run("A", (1, 1, 1)),
+                             "--control", self.make_run("A2", (1, 1, 1)))
+        self.assertEqual(data["stationary"], ["baseline", "candidate", "control"])
+        self.assertEqual(data["verdict"], "inconclusive")
+
+    def test_stationary_candidate_is_a_regression(self):
+        data = self.run_case(1, self.make_run("B", (0, 0, 0)), "--baseline", self.make_run("A"),
+                             "--control", self.make_run("A2"))
+        self.assertEqual(data["stationary"], ["candidate"])
+        self.assertEqual(data["firstFlaggedFrame"], 1)
+        self.assertIn(data["maxDifferenceFrame"], (1, 2))
+
+    def test_distinct_render_views_do_not_mix(self):
+        self.run_case(2, self.make_run("editor", view="editorCapture"), "--baseline", self.make_run("A"))
+
     def test_tolerated(self):
         data = self.run_case(0, self.make_run("B", brightness=201), "--baseline", self.make_run("A"))
         self.assertEqual(data["verdict"], "within-tolerance")

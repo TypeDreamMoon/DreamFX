@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import json
 import math
@@ -45,13 +46,14 @@ def read_run(path):
                 f"Missing or out-of-order frame {i} in {path}")
         require(math.isclose(frame["time"], t, rel_tol=1e-5, abs_tol=0.00001), f"Frame {i} has inconsistent timing")
     require(any(f["blank"] is False for f in data["frames"]), f"All frames were blank: {path}")
+    data.setdefault("view", "offscreen")
     data["dir"] = path
     return data
 
 
 def check_pair(a, b):
     for key in ("width", "height", "step", "stride", "warmup", "seed", "center", "distance", "pitch",
-                "yaw", "fov", "background", "rhi", "gpu"):
+                "yaw", "fov", "background", "rhi", "gpu", "view"):
         require(a[key] == b[key], f"Incompatible capture settings: {key} ({a[key]} vs {b[key]})")
     require(len(a["frames"]) == len(b["frames"]), "Different frame counts")
 
@@ -189,14 +191,26 @@ def render_report(args):
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=False)
     rows = []
+    first_pixels, changing = {}, set()
+
+    def check_motion(role, pixels):
+        # Retain only a fingerprint for each first full-sized frame. Stop hashing on the
+        # first difference, even when the foreground silhouette itself hasn't changed.
+        if role not in changing:
+            signature = hashlib.sha256(pixels).digest()
+            if first_pixels.setdefault(role, signature) != signature:
+                changing.add(role)
+
     for i, record in enumerate(candidate["frames"]):
         rgb = pixel_data(candidate, i)
+        check_motion("candidate", rgb)
         mask, signal = foreground(candidate, rgb, args.noise)
         row = dict(index=i, time=record["time"], image=relative_url(frame_path(candidate, i), out),
                    contrastSum=signal,
                    **describe(rgb, mask))
         if base:
             ref = pixel_data(base, i)
+            check_motion("baseline", ref)
             ref_mask, _ = foreground(base, ref, args.noise)
             row["baseline"] = relative_url(frame_path(base, i), out)
             row["reference"] = describe(ref, ref_mask)
@@ -207,15 +221,21 @@ def render_report(args):
             Image.fromarray(heat.astype(np.uint8)).save(out / row["heatmap"])
             if control:
                 check = pixel_data(control, i)
+                check_motion("control", check)
                 replay_mask, _ = foreground(control, check, args.noise)
                 row["control"], _ = compare_frame(ref, check, ref_mask, replay_mask, args)
         rows.append(row)
     require(any(r["pixels"] for r in rows), "No visible candidate pixels above the selected noise floor")
+    frozen = sorted(set(first_pixels) - changing) if len(rows) > 1 else []
     verdict, reason = "preview", "Captured sequence"
     if base:
         require(any(r["reference"]["pixels"] for r in rows), "No visible reference pixels")
-        if control and any(r["control"]["failed"] for r in rows):
+        if "baseline" in frozen or "control" in frozen:
+            verdict, reason = "inconclusive", "All pixels were stationary in the baseline or replay. Check timing and simulation"
+        elif control and any(r["control"]["failed"] for r in rows):
             verdict, reason = "inconclusive", "The baseline differs from its own replay"
+        elif "candidate" in frozen:
+            verdict, reason = "regression", "The candidate is frozen across the sampled sequence"
         elif not any(r["delta"]["peakError"] for r in rows):
             verdict, reason = "exact", "Every RGB sample matches"
         elif not control and not (base["deterministic"] and candidate["deterministic"]):
@@ -235,6 +255,10 @@ def render_report(args):
               "settings": {k: v for k, v in candidate.items() if k not in {"dir", "frames", "error"}},
               "thresholds": {"noise": args.noise, "maxMAE": args.max_mae, "maxChanged": args.max_changed,
                              "minOverlap": args.min_overlap},
+              "stationary": frozen,
+              "firstFlaggedFrame": next((r["index"] for r in rows if r.get("delta", {}).get("failed")), None),
+              "maxDifferenceFrame": max(range(len(rows)), key=lambda i: rows[i]["delta"]["peakError"])
+                                    if base and any(r["delta"]["peakError"] for r in rows) else None,
               "keyframes": keys, "frames": rows}
     if args.video:
         report["video"] = write_video(candidate, out)

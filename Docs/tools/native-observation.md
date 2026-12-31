@@ -43,7 +43,10 @@ The default is memory only. `saveFrames: true` requires `-Apply` on the driver o
 `nativeApply: true` on the file Bridge and editor library. It creates a fresh directory
 under `Saved/DreamFX/Observations` and returns its path. Callers cannot redirect it.
 The [DreamMCP](dreammcp.md) actions accept only in-memory checks. A live editor
-owns the current RHI frame. Use the offscreen commandlet for GPU sequences.
+owns the current RHI frame. Use the offscreen commandlet for GPU sequences. Editor
+and commandlet results record distinct view types and must be compared separately.
+The editor query waits for material compilation before sampling, which can delay the
+first response. Do not submit a second job while the first is running.
 
 The reference is simulated twice in separate worlds, then the candidate is simulated
 once. A stable comparison requires exactly equal RGB samples in the control replay.
