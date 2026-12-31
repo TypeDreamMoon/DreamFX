@@ -26,6 +26,8 @@
 #include "UObject/Package.h"
 #include "Framework/Application/SlateApplication.h"
 #include "ImageUtils.h"
+#include "Input/Events.h"
+#include "InputCoreTypes.h"
 #include "Layout/Children.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
@@ -45,6 +47,21 @@
 
 namespace UE::DreamFX::Editor::WorkbenchCapture
 {
+	// Exercise the widget's normal value-change callback without replacing its
+	// binding or requiring the SetValue commit overload introduced in 5.7.
+	static bool StepUp(SSpinBox<double>& Box, double Step, int32 Count)
+	{
+		const double OldStep = Box.GetDelta();
+		ON_SCOPE_EXIT { Box.SetDelta(OldStep); };
+		Box.SetDelta(Step);
+		const FKeyEvent Up(EKeys::Up, FModifierKeysState(), 0u, false, 0, 0);
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			if (!Box.OnKeyDown(Box.GetCachedGeometry(), Up).IsEventHandled()) { return false; }
+		}
+		return true;
+	}
+
 	TSharedPtr<SWidget> Find(const TSharedRef<SWidget>& Parent, FName Tag, bool bVisibleOnly = false)
 	{
 		if (bVisibleOnly && !Parent->GetVisibility().IsVisible()) { return {}; }
@@ -206,10 +223,8 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 				{
 					const auto Spinner = StaticCastSharedPtr<SSpinBox<double>>(Find(Window, TEXT("User.Speed")));
 					if (!Spinner) { return Fail(TEXT("missing draft speed")); }
-					const TAttribute<double> Binding = Spinner->GetValueAttribute();
 					DraftSpeed = float(Spinner->GetValue()) + 6.f;
-					Spinner->SetValue(DraftSpeed, true);
-					Spinner->SetValue(Binding);
+					if (!StepUp(*Spinner, 1., 6)) { return Fail(TEXT("draft speed control ignored input")); }
 					Test.TestEqual(TEXT("preview speed override"), Stage->Component()->GetOverrideParameters().GetParameterValue<float>(Speed), DraftSpeed);
 					if (!Click(TEXT("ChangedOnly"))) { return Fail(TEXT("missing edited filter")); }
 				}
@@ -271,10 +286,8 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 				}
 				const auto Spinner = StaticCastSharedPtr<SSpinBox<double>>(Find(Window, TEXT("User.Size")));
 				if (!Spinner) { return Fail(TEXT("missing Size control")); }
-				const TAttribute<double> Binding = Spinner->GetValueAttribute();
 				const double NewSize = Spinner->GetValue() + 1.5;
-				Spinner->SetValue(NewSize, true);
-				Spinner->SetValue(Binding);
+				if (!StepUp(*Spinner, .5, 3)) { return Fail(TEXT("size control ignored input")); }
 				Test.TestEqual(TEXT("component received the override"),
 					Stage->Component()->GetOverrideParameters().GetParameterValue<float>(Size), float(NewSize));
 				Test.TestTrue(TEXT("system default unchanged"), Original->GetExposedParameters().GetParameterValue<float>(Size) != NewSize);
