@@ -9,5 +9,16 @@ the engine, RHI, Niagara editing backend and graph backend. Copy the read-only d
 field shapes, content mounts and reasons for missing features. A detected feature still needs
 a test on the target engine and RHI.
 
+## Check a private copy
+
+**Compile copy** forces a compile on a temporary copy of the selected in-memory system or template.
+The editor waits for completion. It leaves the source, original package, preview component and its
+overrides alone. The copy excludes unsaved slider adjustments. Each run replaces the previous report.
+
+Read the CPU VM, GPU translation, ShaderMap and material results separately. **Strict GPU** also
+requires an enabled GPU emitter and a current compute ShaderMap. A CPU-only effect can pass an
+ordinary compile and fail this strict check. Inspect the report for per-script diagnostics and the
+actual RHI. Frame validation stays unrun until you use a [rendered comparison](visual-regression.md).
+
 The opt-in [Workbench interaction test](workbench.md#verify-in-a-test-host) exercises these controls
 in a real Slate window.

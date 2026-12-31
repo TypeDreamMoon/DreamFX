@@ -4,6 +4,7 @@
 #include "Widgets/SCompoundWidget.h"
 
 class FJsonObject;
+class UNiagaraSystem;
 
 namespace UE::DreamFX::Editor
 {
@@ -17,16 +18,20 @@ namespace UE::DreamFX::Editor
 
 		void Construct(const FArguments& Args);
 		void Open();
+		void SetTarget(UNiagaraSystem* System);
 		void SetLanguage(bool bInChinese);
 
 	private:
 		FText Tr(const TCHAR* Chinese, const TCHAR* English) const;
 		void Layout();
 		void Capabilities();
+		void Compile(bool bStrictGpu);
+		FString CompileSummary() const;
 		TSharedRef<SWidget> ReportView();
 
 		FSimpleDelegate OnClose;
 		bool bChinese = false;
+		TWeakObjectPtr<UNiagaraSystem> Target;
 		TSharedPtr<FJsonObject> Report;
 		FString Error;
 	};

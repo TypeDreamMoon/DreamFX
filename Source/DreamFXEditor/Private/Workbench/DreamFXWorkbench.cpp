@@ -372,6 +372,7 @@ namespace UE::DreamFX::Editor
 		Original.Reset(System);
 		Tuning = Next;
 		bDraft = true;
+		Review->SetTarget(System);
 		const FString PriorName = Name->GetText().ToString();
 		const bool bAuto = PriorName.IsEmpty() || PriorName == AutoName;
 		AutoName = Workbench::SuggestedName(Index);
@@ -393,6 +394,7 @@ namespace UE::DreamFX::Editor
 		Preview->Load(System, EPreviewSource::ProjectAsset, PreviewSeconds);
 		Tuning = MakeShared<FWorkbenchTuning>();
 		Tuning->Read(System);
+		Review->SetTarget(System);
 		bChangedOnly = false;
 		Filter->SetText(FText::GetEmpty());
 		Query.Reset();

@@ -2,6 +2,10 @@
 
 #if WITH_DEV_AUTOMATION_TESTS && !UE_BUILD_SHIPPING
 #include "DreamFXParser.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "UObject/Package.h"
 #include "Framework/Application/SlateApplication.h"
 #include "ImageUtils.h"
 #include "Layout/Children.h"
@@ -240,6 +244,18 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 					Stage->Component()->GetOverrideParameters().GetParameterValue<float>(Size), float(NewSize));
 				Test.TestTrue(TEXT("system default unchanged"), Original->GetExposedParameters().GetParameterValue<float>(Size) != NewSize);
 				Test.TestTrue(TEXT("source unchanged while tuning"), Session.Source.IsCurrent());
+				if (Index == 0)
+				{
+					UNiagaraSystem* Snapshot = Stage->Component()->GetAsset();
+					const bool bDirty = Original->GetOutermost()->IsDirty();
+					if (!Click(TEXT("Review")) || !CheckCompilation(true) || !CheckCompilation(false) || !Click(TEXT("CloseReview")))
+					{
+						return Fail(TEXT("compile panel did not report strict failure and ordinary recovery"));
+					}
+					Test.TestTrue(TEXT("compile kept paused preview"), !Stage->Playing() && Stage->Component()->GetAsset() == Snapshot);
+					Test.TestEqual(TEXT("compile kept tuning"), Stage->Component()->GetOverrideParameters().GetParameterValue<float>(Size), float(NewSize));
+					Test.TestTrue(TEXT("compile left original intact"), Original->GetOutermost()->IsDirty() == bDirty && Session.Source.IsCurrent());
+				}
 				return Next(EPhase::AssetCapture, 24);
 			}
 
@@ -272,6 +288,23 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 		}
 
 	private:
+		bool CheckCompilation(bool bStrict)
+		{
+			if (!Click(bStrict ? TEXT("StrictGpu") : TEXT("CompileCopy"))) { return false; }
+			const auto Details = StaticCastSharedPtr<SMultiLineEditableTextBox>(Find(Window, TEXT("CheckDetails"), true));
+			TSharedPtr<FJsonObject> Report;
+			if (!Details || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Details->GetText().ToString()), Report) || !Report)
+			{
+				return false;
+			}
+			Test.AddInfo(Details->GetText().ToString());
+			return Report->GetBoolField(TEXT("strictGpu")) == bStrict && Report->GetBoolField(TEXT("succeeded")) == !bStrict
+				&& Report->GetStringField(TEXT("cpuVm")) == TEXT("Passed")
+				&& Report->GetStringField(TEXT("gpuTranslation")) == TEXT("NotApplicable")
+				&& Report->GetStringField(TEXT("shaderMap")) == TEXT("NotApplicable")
+				&& Report->GetStringField(TEXT("frame")) == TEXT("NotRun");
+		}
+
 		bool Next(EPhase InPhase, int32 Frames = 4)
 		{
 			Phase = InPhase;
