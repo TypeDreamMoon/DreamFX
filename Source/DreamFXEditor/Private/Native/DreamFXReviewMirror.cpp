@@ -1,6 +1,7 @@
 #include "Native/DreamFXReviewMirror.h"
 
 #include "Diff/DreamFXAssetFacts.h"
+#include "DreamFXModule.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Native/DreamFXGraphs.h"
@@ -170,7 +171,16 @@ namespace UE::DreamFX::Editor::ReviewMirror
 		FString Text;
 		if (!BuildSnapshot(System, Result, Text, Error)) { return false; }
 		const FStore Store{FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("DreamFXReview"))};
-		return Store.Publish(Package, Text, Result, Error);
+		const FString Previous = PreviousPackage(Package);
+		if (!Previous.IsEmpty())
+		{
+			Result->SetStringField(TEXT("previousPackage"), Previous);
+			UE_LOG(LogDreamFX, Display, TEXT("Review move %s -> %s. Inspect previous review for manual retirement."),
+				*Previous, *Package);
+		}
+		if (!Store.Publish(Package, Text, Result, Error, !Previous.IsEmpty())) { return false; }
+		AcknowledgeMove(Package);
+		return true;
 	}
 }
 
@@ -181,6 +191,13 @@ namespace UE::DreamFX::Editor
 		Error.Reset();
 		Result->SetStringField(TEXT("status"), TEXT("refused"));
 		if (!IsInGameThread()) { Error = TEXT("Review requires the game thread."); return false; }
+		FString Action;
+		if (Request->HasField(TEXT("action")) && (!Request->TryGetStringField(TEXT("action"), Action)
+			|| !Action.Equals(TEXT("reviewMirror"), ESearchCase::IgnoreCase)))
+		{
+			Error = TEXT("Expected the reviewMirror action.");
+			return false;
+		}
 		bool bApply = false;
 		if (Request->HasField(TEXT("nativeApply")) && (!Request->HasTypedField<EJson::Boolean>(TEXT("nativeApply"))
 			|| !Request->TryGetBoolField(TEXT("nativeApply"), bApply) || !bApply))

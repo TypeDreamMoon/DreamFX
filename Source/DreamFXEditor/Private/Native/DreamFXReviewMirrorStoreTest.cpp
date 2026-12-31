@@ -64,6 +64,13 @@ bool FDreamFXReviewMirrorStoreTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("new text"), Contents(File), Next);
 	TestTrue(TEXT("same leaf in another folder"), Save(TEXT("/Game/Else/NS_Review"), First));
 	TestEqual(TEXT("other file unaffected"), Contents(File), Next);
+	TestFalse(TEXT("move cannot replace another owned review"),
+		Store.Publish(Package, First, Result, Error, true));
+	TestEqual(TEXT("occupied destination retained"), Contents(File), Next);
+	TestTrue(TEXT("move to a fresh path"),
+		Store.Publish(TEXT("/Game/Fx/NS_Moved"), First, Result, Error, true));
+	TestEqual(TEXT("moved snapshot readable"), Contents(Result->GetStringField(TEXT("path"))), First);
+	TestEqual(TEXT("previous path never removed"), Contents(File), Next);
 	if (!TestTrue(TEXT("simulate external checkout"), FFileHelper::SaveStringToFile(First, *File))) { return false; }
 	TestFalse(TEXT("checkout protected"), Save(Package, Next));
 	TestEqual(TEXT("preserve checkout"), Contents(File), First);

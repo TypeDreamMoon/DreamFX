@@ -15,6 +15,6 @@ namespace UE::DreamFX::Editor::ReviewMirror
 
 		/** Only replace a file when the exact previous bytes agree with the local record. */
 		bool Publish(const FString& Package, const FString& Text, const TSharedRef<FJsonObject>& Result,
-			FString& Error) const;
+			FString& Error, bool bMoved = false) const;
 	};
 }

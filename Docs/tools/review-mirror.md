@@ -36,6 +36,29 @@ Inspect identified gaps in Niagara, including unresolved private references and 
 without a standard stack. A successful review records the observed state. It does not establish
 rebuild coverage, compile success or visual equivalence.
 
+## Export when artists save
+
+Automatic export defaults to off. Add only the package directories you want to the project's
+`Config/DefaultEditor.ini`, using mount names and no trailing slash, then restart the editor.
+
+```ini
+[DreamFX.ReviewMirror]
++Directories=/Game/FX
++Directories=/MyContentPlugin/Effects
+```
+
+Each entry includes its descendants. Removing the entries and restarting stops automatic export.
+The source write-back setting is independent. A successful author save queues work for the next
+editor tick. Repeated saves coalesce. Dirty changes after the save block export. Autosaves, play
+sessions, commandlets, automated tests, cooking, procedural saves and DreamFX builds do not queue it.
+Opening the editor and checking out a review file cannot start an import.
+
+An observed rename or move cancels the stale queued save. Save at the new location to publish
+there. A different existing snapshot at the destination causes a conflict even if that file is
+owned. The old snapshot always remains available for manual retirement. Moving outside the selected
+directories does not opt a new directory in. Rename tracking is session-local. If the editor was
+closed during a move, compare both paths explicitly before exporting.
+
 ## Conflicts and recovery
 
 Each successful export records the package and a digest of its exact bytes in

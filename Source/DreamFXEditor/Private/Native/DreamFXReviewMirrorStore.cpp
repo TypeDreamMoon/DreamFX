@@ -165,7 +165,7 @@ namespace UE::DreamFX::Editor::ReviewMirror
 	}
 
 	bool FStore::Publish(const FString& Package, const FString& Text, const TSharedRef<FJsonObject>& Result,
-		FString& Error) const
+		FString& Error, bool bMoved) const
 	{
 		Error.Reset();
 		Result->SetStringField(TEXT("status"), TEXT("refused"));
@@ -223,11 +223,12 @@ namespace UE::DreamFX::Editor::ReviewMirror
 		// Bind the state to the exact package spelling, including case. A fresh checkout can only
 		// establish ownership when the checked-out file already matches the live asset byte for byte.
 		const auto Record = [&Package](const FString& Digest) { return Encode(Package + TEXT("\n") + Digest + TEXT("\n")); };
-		if (bHadState ? (!bHadFile || Last != Record(Fingerprint(Current))) : (bHadFile && Current != Incoming))
+		if ((bMoved && bHadFile && Current != Incoming)
+			|| (bHadState ? (!bHadFile || Last != Record(Fingerprint(Current))) : (bHadFile && Current != Incoming)))
 		{
 			const FString Candidate = Local + TEXT(".") + Hash + TEXT(".incoming");
 			Result->SetStringField(TEXT("status"), TEXT("conflict"));
-			Error = TEXT("External change, deletion or unknown ownership. Original retained at ") + File;
+			Error = TEXT("Conflicting move, external change, deletion or unknown ownership. Review location: ") + File;
 			if (SafePath(Root, Candidate) && (Files.FileExists(*Candidate)
 				? Matches(Candidate, &Incoming) : Write(Root, Candidate, Incoming, nullptr)))
 			{
