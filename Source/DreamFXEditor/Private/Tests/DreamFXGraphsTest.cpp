@@ -19,6 +19,7 @@
 #include "NiagaraSystemInstance.h"
 #include "PreviewScene.h"
 #include "Misc/PackageName.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Adapter/DreamFXNiagaraAdapter.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraEmitterHandle.h"
@@ -217,6 +218,23 @@ bool FDreamFXRestoreScratchVortex::RunTest(const FString& Parameters)
 		}
 	}
 	TestEqual(TEXT("native wires agree"), Inputs, Original->GetIntegerField(TEXT("edgeCount")));
+	if (Graph.Nodes.IsEmpty() || Graph.Nodes[0]->Pins.IsEmpty()) { AddError(TEXT("No restored pin.")); return false; }
+	UEdGraphPin& TestPin = *Graph.Nodes[0]->Pins[0];
+	auto CheckPin = [&](const TCHAR* Label, bool bRestorable)
+	{
+		const auto Inspection = MakeShared<FJsonObject>();
+		if (!ReadScriptGraph(*Candidate, TEXT("system"), Inspection, Error)) { AddError(Error); return; }
+		TestEqual(Label, Inspection->GetBoolField(TEXT("canRestore")), bRestorable);
+	};
+	TestPin.bOrphanedPin = true;
+	CheckPin(TEXT("orphaned pin blocks restore"), false);
+	TestPin.bOrphanedPin = false;
+#if !UE_VERSION_OLDER_THAN(5, 7, 0)
+	TestPin.bDeprecated = true;
+	CheckPin(TEXT("deprecated pin blocks restore"), false);
+	TestPin.bDeprecated = false;
+#endif
+	CheckPin(TEXT("resolved pin restores eligibility"), true);
 	FGraphNodeCreator<UEdGraphNode_Comment> CommentCreator(Graph);
 	auto* Comment = CommentCreator.CreateNode();
 	CommentCreator.Finalize();

@@ -1,7 +1,7 @@
 #include "Native/DreamFXGraphs.h"
 
 #include "Native/DreamFXGraphsInternal.h"
-#include "EdGraph/EdGraphPin.h"
+#include "Compat/DreamFXGraphPin.h"
 #include "EdGraphNode_Comment.h"
 #include "Misc/PackageName.h"
 #include "Misc/SecureHash.h"
@@ -108,7 +108,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		Result->SetBoolField(TEXT("ignored"), Pin.bDefaultValueIsIgnored);
 		Result->SetBoolField(TEXT("advanced"), Pin.bAdvancedView);
 		Result->SetBoolField(TEXT("allowFriendly"), Pin.bAllowFriendlyName);
-		if (Pin.ParentPin || Pin.SubPins.Num() || Pin.ReferencePassThroughConnection || Pin.bOrphanedPin || Pin.bDeprecated)
+		if (Pin.ParentPin || Pin.SubPins.Num() || Pin.ReferencePassThroughConnection || Pin.bOrphanedPin || HasDeprecatedGraphPinFlag(Pin))
 		{
 			Context.Gap(TEXT("split, pass-through, orphaned or deprecated pin, resolve in Niagara"));
 		}
