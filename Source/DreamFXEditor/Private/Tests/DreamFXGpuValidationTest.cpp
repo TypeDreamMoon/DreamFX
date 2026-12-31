@@ -26,6 +26,20 @@ bool FDreamFXGpuValidationTest::RunTest(const FString& Parameters)
 	using namespace UE::DreamFX;
 	using namespace UE::DreamFX::Editor;
 
+	// A refused request must not return diagnostics from a previous successful build.
+	{
+		FGenerateOptions Invalid;
+		Invalid.bStrictGpu = true;
+		Invalid.bVerifyOnly = true;
+		Invalid.CompileReport = MakeShared<FCompileValidationReport>();
+		Invalid.CompileReport->ShaderMap = ECompileCheck::Passed;
+		FDiagnosticSink ErrorsBeforeCompile;
+		FDocument Input;
+		TestFalse(TEXT("strict verify is not a build"), FGenerator::Generate(Input, Invalid, ErrorsBeforeCompile).bSucceeded);
+		TestTrue(TEXT("failed preflight still reports strict intent"), Invalid.CompileReport->bStrictGpu);
+		TestTrue(TEXT("no stale shader verdict"), Invalid.CompileReport->ShaderMap != ECompileCheck::Passed);
+	}
+
 	const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("DreamFX"));
 	if (!TestTrue(TEXT("DreamFX plugin"), Plugin.IsValid())) { return false; }
 	const FString Source = FPaths::ConvertRelativePathToFull(

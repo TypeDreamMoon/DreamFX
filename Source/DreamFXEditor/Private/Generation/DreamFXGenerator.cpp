@@ -5362,6 +5362,11 @@ namespace UE::DreamFX::Editor
 		FDocument Document;
 		if (!FParser::ParseFile(FilePath, Document, Diagnostics))
 		{
+			if (Options.CompileReport)
+			{
+				*Options.CompileReport = FCompileValidationReport();
+				Options.CompileReport->bStrictGpu = Options.bStrictGpu;
+			}
 			return FGenerateResult();
 		}
 		return Generate(Document, Options, Diagnostics);
@@ -5371,6 +5376,11 @@ namespace UE::DreamFX::Editor
 		FDiagnosticSink& Diagnostics)
 	{
 		FGenerateResult Result;
+		if (Options.CompileReport)
+		{
+			*Options.CompileReport = FCompileValidationReport();
+			Options.CompileReport->bStrictGpu = Options.bStrictGpu;
+		}
 		Result.Incremental.bRequested = Options.bIncremental;
 		FDocument Flattened;
 		if (!ResolveSystemInheritance(InputDocument, Flattened, Diagnostics)) { return Result; }
@@ -5381,7 +5391,6 @@ namespace UE::DreamFX::Editor
 			return Result;
 		}
 
-		if (Options.CompileReport) { *Options.CompileReport = FCompileValidationReport(); }
 		// Generated DynamicMesh dependencies can save before the system compiles. Keep the
 		// strict boundary at a single system until those writes can also be staged.
 		if (Options.bStrictGpu && (Flattened.Kind != EDocumentKind::System || !Flattened.DynamicMeshes.IsEmpty()

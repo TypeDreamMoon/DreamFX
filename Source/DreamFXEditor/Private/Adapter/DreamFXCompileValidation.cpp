@@ -106,8 +106,6 @@ namespace UE::DreamFX::Editor
 			const bool bPlatform = Map.GetShaderPlatform() == GMaxRHIShaderPlatform;
 			const bool bShaderMatchesVm = Shader.MatchesScript(GMaxRHIFeatureLevel, GMaxRHIShaderPlatform, VmId);
 			const bool bMapMatchesShader = Shader.IsSame(MapId);
-			Row.bCurrent = bPlatform && bShaderMatchesVm && bMapMatchesShader;
-			if (Row.bCurrent) { return; }
 			Row.bCanRetryIdentity = bPlatform && bShaderMatchesVm && !bMapMatchesShader
 				&& MapId.FeatureLevel == GMaxRHIFeatureLevel && MapId.CompilerVersionID == VmId.CompilerVersionID;
 
@@ -161,7 +159,10 @@ namespace UE::DreamFX::Editor
 				}
 			};
 			CheckInputs(TEXT("defines"), MapId.AdditionalDefines, VmId.AdditionalDefines);
+			// MatchesScript omits AdditionalVariables on 5.8. An old resource and its
+			// matching map still need to match the VM's renderer input list.
 			CheckInputs(TEXT("variables"), MapId.AdditionalVariables, VmId.GetAdditionalVariableStrings());
+			Row.bCurrent = Reasons.IsEmpty();
 		}
 #endif
 
