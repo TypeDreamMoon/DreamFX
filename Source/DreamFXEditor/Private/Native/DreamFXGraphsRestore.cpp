@@ -15,6 +15,8 @@
 #include "NiagaraNodeDataSetBase.h"
 #include "NiagaraNodeWriteDataSet.h"
 #include "UObject/UnrealType.h"
+#include "UObject/UObjectIterator.h"
+#include "UObject/ObjectKey.h"
 #include "NiagaraScript.h"
 #include "NiagaraScriptSource.h"
 #include "NiagaraScriptVariable.h"
@@ -631,6 +633,48 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		return true;
 	}
 
+	void Compile(UNiagaraScript& Script)
+	{
+		const auto* Source = Cast<UNiagaraScriptSource>(Script.GetLatestSource());
+		UNiagaraGraph* Original = Source ? Source->NodeGraph.Get() : nullptr;
+		if (!Original) { return; }
+		TSet<FObjectKey> Previous;
+		for (TObjectIterator<UNiagaraScriptSource> It; It; ++It)
+		{
+			if (It->bIsCompilationCopy) { Previous.Add(FObjectKey(*It)); }
+		}
+
+		Script.RequestCompile(FGuid(), true);
+
+		// 5.8's synchronous RequestCompile omits the asynchronous backend's
+		// ReleaseCompilationCopies call. Its rooted source copies retain original nodes
+		// through CachedUsageInfo and prevent the package from ever unloading.
+		// The non-exported ReleaseCompilationCopy method only changes public fields
+		// and root state. Leave collection itself to the engine. Never touch another
+		// request's graphs, existing roots, or objects without a proven node reference.
+		TArray<UNiagaraScriptSource*> Owned;
+		for (TObjectIterator<UNiagaraScriptSource> It; It; ++It)
+		{
+			if (!It->bIsCompilationCopy || It->bIsReleased || !It->IsRooted() || It->GetOuter() != GetTransientPackage()
+				|| !It->NodeGraph || !It->NodeGraph->IsCompilationCopy() || It->NodeGraph->GetOuter() != GetTransientPackage()
+				|| Previous.Contains(FObjectKey(*It))) { continue; }
+			TArray<UObject*> References;
+			FReferenceFinder Finder(References, Original, true, true, false, false);
+			Finder.FindReferences(It->NodeGraph);
+			if (References.ContainsByPredicate([&](const UObject* Object)
+				{ return Object && Object->GetOuter() == Original && Object->IsA<UNiagaraNode>(); }))
+			{
+				Owned.Add(*It);
+			}
+		}
+		for (UNiagaraScriptSource* Copy : Owned)
+		{
+			Copy->bIsReleased = true;
+			Copy->NodeGraph = nullptr;
+			Copy->RemoveFromRoot();
+		}
+	}
+
 	bool FWriteContext::Check(UNiagaraScript& Script, const FObject& Document)
 	{
 		auto* Source = Cast<UNiagaraScriptSource>(Script.GetLatestSource());
@@ -649,7 +693,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			if (!bChanged) { break; }
 			if (Pass == 3) { return Fail(TEXT("Function input refresh did not converge in four passes.")); }
 		}
-		Script.RequestCompile(FGuid(), true);
+		Compile(Script);
 		const ENiagaraScriptCompileStatus Status = Script.GetLastCompileStatus();
 		if ((Status != ENiagaraScriptCompileStatus::NCS_UpToDate && Status != ENiagaraScriptCompileStatus::NCS_UpToDateWithWarnings)
 			|| !Script.AreScriptAndSourceSynchronized())

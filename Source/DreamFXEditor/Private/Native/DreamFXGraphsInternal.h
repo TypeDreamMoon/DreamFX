@@ -87,5 +87,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		TStrongObjectPtr<UNiagaraSystem>& Output, FDependencies* Dependencies, FString& Error);
 	bool ExportConsumer(UNiagaraSystem& System, const FObject& Result, FString& Error);
 	bool CheckReferences(UNiagaraSystem& System, FString& Error);
+	/** Synchronous private compile with cleanup limited to copies owned by this call. */
+	void Compile(UNiagaraScript& Script);
 	bool RestoreGraphs(const FObject& Request, const FObject& Result, FString& Error);
 }

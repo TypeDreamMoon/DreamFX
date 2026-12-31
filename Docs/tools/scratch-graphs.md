@@ -235,3 +235,10 @@ when addressable. `DreamFX.Native.Graphs.ParentScope` builds a real child instan
 and checks that reading and rejecting an inherited catalog preserves the parent
 object and its private scripts. Flattening inherited scripts into child declarations
 is not supported.
+
+Niagara fills missing persistent IDs on Map Set ports during PostLoad. Those
+ports use deterministic local tokens before the first save too. Existing joins
+remain intact. After a synchronous private compile, any newly rooted transient
+compilation copy must have a direct reference to the original graph's nodes
+before it is eligible for release. Pre-existing roots are left alone. The
+cold test verifies that the original weak reference actually expires.

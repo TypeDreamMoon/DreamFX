@@ -406,7 +406,7 @@ namespace UE::DreamFX::Editor::ScratchTests
 					}
 				}
 			}
-			Script->RequestCompile(FGuid(), true);
+			ScratchGraphs::Compile(*Script);
 			const auto Status = Script->GetLastCompileStatus();
 			if ((Status != ENiagaraScriptCompileStatus::NCS_UpToDate && Status != ENiagaraScriptCompileStatus::NCS_UpToDateWithWarnings)
 				|| !Script->AreScriptAndSourceSynchronized())
