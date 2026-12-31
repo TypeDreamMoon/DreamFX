@@ -6292,6 +6292,35 @@ namespace UE::DreamFX::Editor
 		FNiagaraExt_SystemCompileState State;
 		UNiagaraExternalEditUtilities::GetSystemCompileState(System, State, Context);
 
+		// External edit enumerates disabled handles as well. A previous invalid compute
+		// script on such a handle must not taint the result of the active scripts.
+		if (!Report.DisabledGpuEmitters.IsEmpty() && State.Scripts.RemoveAll([&](const FNiagaraExt_ScriptCompileInfo& Script)
+			{
+				return !Script.EmitterName.IsNone() && Report.DisabledGpuEmitters.Contains(Script.EmitterName.ToString());
+			}) > 0)
+		{
+			using EStatus = ENiagaraExt_ScriptCompileStatus;
+			State.bHasErrors = State.bHasWarnings = false;
+			State.bIsStale = State.bIsCompiling;
+			bool bHasReadyScript = false;
+			for (const FNiagaraExt_ScriptCompileInfo& Script : State.Scripts)
+			{
+				const EStatus Status = Script.LastCompileStatus;
+				State.bHasErrors |= Status == EStatus::Error;
+				State.bIsStale |= Status == EStatus::Dirty;
+				const bool bWarned = Status == EStatus::UpToDateWithWarnings || Status == EStatus::ComputeUpToDateWithWarnings;
+				bHasReadyScript |= Status == EStatus::UpToDate || bWarned;
+				State.bHasWarnings |= bWarned;
+				for (const FNiagaraExt_CompileEvent& Event : Script.CompileEvents)
+				{
+					State.bHasWarnings |= Event.Severity == ENiagaraExt_CompileEventSeverity::Warning;
+					State.bHasErrors |= Event.Severity == ENiagaraExt_CompileEventSeverity::Error;
+				}
+			}
+			State.AggregateStatus = State.bHasErrors ? EStatus::Error : State.bIsStale ? EStatus::Dirty
+				: !bHasReadyScript ? EStatus::Unknown : State.bHasWarnings ? EStatus::UpToDateWithWarnings : EStatus::UpToDate;
+		}
+
 		const UEnum* StatusEnum = StaticEnum<ENiagaraExt_ScriptCompileStatus>();
 		OutState.StatusName = StatusEnum
 			? StatusEnum->GetNameStringByValue(static_cast<int64>(State.AggregateStatus))

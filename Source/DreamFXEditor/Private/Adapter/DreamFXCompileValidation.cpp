@@ -207,7 +207,7 @@ namespace UE::DreamFX::Editor
 			return !GpuScripts.IsEmpty() && GpuTranslation == ECompileCheck::Passed && ShaderMap == ECompileCheck::Passed;
 		}
 		return (GpuTranslation == ECompileCheck::Passed || GpuTranslation == ECompileCheck::NotApplicable)
-			&& ShaderMap != ECompileCheck::Failed && ShaderMap != ECompileCheck::TimedOut;
+			&& ShaderMap != ECompileCheck::Failed && ShaderMap != ECompileCheck::TimedOut && ShaderMap != ECompileCheck::Pending;
 	}
 
 	void FCompileValidationReport::Inspect(UNiagaraSystem& InSystem, bool bIncludingGpuShaders, ECompileCheck WaitStatus,
@@ -252,12 +252,14 @@ namespace UE::DreamFX::Editor
 				else { Materials = ECompileCheck::Unavailable; }
 			}
 			if (ShaderMap == ECompileCheck::NotRun || ShaderMap == ECompileCheck::Passed
+				|| (ShaderMap == ECompileCheck::Unavailable && Row.ShaderMap == ECompileCheck::Pending)
 				|| Row.ShaderMap == ECompileCheck::Failed)
 			{
 				ShaderMap = Row.ShaderMap;
 			}
 
-			if (Row.ShaderMap == ECompileCheck::Failed || (bStrictGpu && Row.ShaderMap != ECompileCheck::Passed))
+			if (Row.ShaderMap == ECompileCheck::Failed || Row.ShaderMap == ECompileCheck::Pending
+				|| (bStrictGpu && Row.ShaderMap != ECompileCheck::Passed))
 			{
 				const FString Owner = Row.Emitter + TEXT("/") + Row.Script;
 				OutErrors.Add(FString::Printf(

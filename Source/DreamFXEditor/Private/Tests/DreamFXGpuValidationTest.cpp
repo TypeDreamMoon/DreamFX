@@ -128,7 +128,14 @@ bool FDreamFXGpuValidationTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("disabled emitter is not a shader failure"), Collect(false));
 	TestTrue(TEXT("no applicable GPU script"), State.Validation.ShaderMap == ECompileCheck::NotApplicable
 		&& State.Validation.GpuScripts.IsEmpty() && State.Validation.DisabledGpuEmitters.Contains(Handle.GetName().ToString()));
+	// A disabled script can still have old metadata when an edited asset is reloaded.
+	Script->GetVMExecutableData().LastCompileStatus = ENiagaraScriptCompileStatus::NCS_Error;
+	TestTrue(TEXT("old disabled error is outside the active compile"), Collect(false));
 	TestFalse(TEXT("no applicable GPU script cannot prove strict success"), Collect(true));
+	FCompileValidationReport PendingShader;
+	PendingShader.CpuVm = PendingShader.GpuTranslation = ECompileCheck::Passed;
+	PendingShader.ShaderMap = ECompileCheck::Pending;
+	TestFalse(TEXT("a requested but unfinished GPU wait cannot pass"), PendingShader.AcceptsCompile());
 	return !HasAnyErrors();
 }
 #endif
