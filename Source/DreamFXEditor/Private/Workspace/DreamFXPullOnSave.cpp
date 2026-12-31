@@ -11,7 +11,7 @@
 #include "NiagaraSystem.h"
 #include "UObject/ObjectSaveContext.h"
 #include "UObject/Package.h"
-#include "UObject/UObjectHash.h"
+#include "Compat/DreamFXObjectTraversal.h"
 
 namespace UE::DreamFX::Editor
 {
@@ -104,7 +104,7 @@ namespace UE::DreamFX::Editor
 					Systems.Add(System);
 				}
 				return true;
-			}, EGetObjectsFlags::None);
+			}, ObjectTraversal::Direct);
 
 			for (UNiagaraSystem* System : Systems)
 			{

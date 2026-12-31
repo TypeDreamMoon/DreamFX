@@ -16,7 +16,7 @@
 #include "ScopedTransaction.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "UObject/Package.h"
-#include "UObject/UObjectHash.h"
+#include "Compat/DreamFXObjectTraversal.h"
 
 namespace UE::DreamFX::Editor::NativeScopes
 {
@@ -61,7 +61,7 @@ namespace UE::DreamFX::Editor::NativeScopes
 			return false;
 		}
 		TArray<UObject*> Objects;
-		GetObjectsWithOuter(Package, Objects, EGetObjectsFlags::None);
+		GetObjectsWithOuter(Package, Objects, ObjectTraversal::Direct);
 		for (UObject* Other : Objects)
 		{
 			if (Other && Other != System && Other->HasAnyFlags(RF_Public | RF_Standalone) && !Other->HasAnyFlags(RF_Transient))

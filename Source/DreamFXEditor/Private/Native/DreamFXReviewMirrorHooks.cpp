@@ -10,7 +10,7 @@
 #include "NiagaraSystem.h"
 #include "UObject/ObjectSaveContext.h"
 #include "UObject/Package.h"
-#include "UObject/UObjectHash.h"
+#include "Compat/DreamFXObjectTraversal.h"
 #include "Workspace/DreamFXPullOnSave.h"
 
 #if WITH_AUTOMATION_TESTS
@@ -119,7 +119,7 @@ namespace UE::DreamFX::Editor::ReviewMirror
 				TickHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&DrainPending));
 			}
 			return true;
-		}, EGetObjectsFlags::None);
+		}, ObjectTraversal::Direct);
 	}
 
 	static void Renamed(const FAssetData& Asset, const FString& OldObjectPath)

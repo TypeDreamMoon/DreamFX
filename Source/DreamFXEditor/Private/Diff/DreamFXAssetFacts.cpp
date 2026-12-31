@@ -7,7 +7,7 @@
 #include "NiagaraScript.h"
 #include "NiagaraSimulationStageBase.h"
 #include "NiagaraSystem.h"
-#include "UObject/UObjectHash.h"
+#include "Compat/DreamFXObjectTraversal.h"
 
 namespace UE::DreamFX::Editor
 {
@@ -574,7 +574,7 @@ namespace UE::DreamFX::Editor
 		}
 
 		TArray<UObject*> Inner;
-		GetObjectsWithOuter(System->GetOutermost(), Inner, EGetObjectsFlags::IncludeNestedObjects);
+		GetObjectsWithOuter(System->GetOutermost(), Inner, ObjectTraversal::Nested);
 		for (UObject* Object : Inner)
 		{
 			UNiagaraDataInterface* Interface = Cast<UNiagaraDataInterface>(Object);

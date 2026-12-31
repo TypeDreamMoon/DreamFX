@@ -12,7 +12,7 @@
 #include "UObject/Package.h"
 #include "UObject/PackageReload.h"
 #include "UObject/UObjectGlobals.h"
-#include "UObject/UObjectHash.h"
+#include "Compat/DreamFXObjectTraversal.h"
 
 #include <atomic>
 
@@ -86,7 +86,7 @@ namespace UE::DreamFX::Editor
 					return false;
 				}
 				return true;
-			}, EGetObjectsFlags::None);
+			}, ObjectTraversal::Direct);
 			return bFound;
 		}
 

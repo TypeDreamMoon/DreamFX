@@ -24,7 +24,7 @@
 #include "Serialization/JsonSerializer.h"
 #include "UObject/MetaData.h"
 #include "UObject/Package.h"
-#include "UObject/UObjectHash.h"
+#include "Compat/DreamFXObjectTraversal.h"
 
 namespace UE::DreamFX::Editor::NativeScopes
 {
@@ -468,7 +468,7 @@ namespace UE::DreamFX::Editor::NativeScopes
 		// Embedded data interfaces (including curve keys) and private graphs can
 		// change without changing the path of the reference on a stack node.
 		TArray<UObject*> Inner;
-		GetObjectsWithOuter(System, Inner, EGetObjectsFlags::IncludeNestedObjects, RF_Transient);
+		GetObjectsWithOuter(System, Inner, ObjectTraversal::Nested, RF_Transient);
 		Inner.Sort([](const UObject& A, const UObject& B) { return A.GetPathName() < B.GetPathName(); });
 		for (UObject* Object : Inner)
 		{
