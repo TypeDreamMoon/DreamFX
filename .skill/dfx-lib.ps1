@@ -69,6 +69,36 @@ function Assert-DreamFXOffline {
     }
 }
 
+# The process inventory alone has a race before the second Unreal process starts.
+# Hold this session-local object through reporting and any first-build cleanup.
+function Enter-DreamFXWriter {
+    param([Parameter(Mandatory)][string]$ProjectFile)
+    if (!$IsWindows) { throw 'Offline DreamFX writes require the Windows host.' }
+    $path = (Get-DreamFXProjectDirectory $ProjectFile).ToUpperInvariant()
+    $id = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($path)))
+    $created = $false
+    $guard = [Threading.Mutex]::new($true, "Local\DreamFX.Writer.$id", [ref]$created)
+    if (!$created) {
+        $guard.Dispose()
+        throw 'An offline DreamFX operation already owns this project. Wait for it to finish.'
+    }
+    try {
+        Assert-DreamFXOffline -ProjectFile $ProjectFile
+        return $guard
+    } catch {
+        $guard.ReleaseMutex()
+        $guard.Dispose()
+        throw
+    }
+}
+
+function Exit-DreamFXWriter {
+    param([Threading.Mutex]$Guard)
+    if ($Guard) {
+        try { $Guard.ReleaseMutex() } finally { $Guard.Dispose() }
+    }
+}
+
 function Assert-DreamFXStrictGpuResult {
     param([string[]]$LogLines)
 

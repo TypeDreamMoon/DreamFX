@@ -131,8 +131,10 @@ if (-not $snapshot) { throw 'Production snapshot function not found' }
     catch { $failed = $true }
     Assert-Equal $failed $false 'A report-only snapshot tolerates an incomplete scan'
 }
-$report = @($driver.EndBlock.Statements | Where-Object {
-    $_ -is [System.Management.Automation.Language.IfStatementAst] -and
+$report = @($driver.EndBlock.FindAll({ param($node)
+    $node -is [System.Management.Automation.Language.IfStatementAst]
+}, $false) | Where-Object {
+    $_.Parent -is [System.Management.Automation.Language.StatementBlockAst] -and
     $_.Clauses[0].Item1.Extent.Text -eq '$trackAssets'
 })
 Assert-Equal $report.Count 1 'Locate the production asset report'

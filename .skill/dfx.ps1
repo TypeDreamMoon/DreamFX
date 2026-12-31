@@ -18,8 +18,8 @@
     Exit code is the commandlet's own: 0 when there were no errors, otherwise the error count.
 
     Any command that writes assets -- `build` above all -- wants the editor CLOSED. Both processes
-    save the same packages otherwise, and the one that saves second silently wins. Ordinary builds
-    warn when an editor is running. Native requests and strict GPU builds refuse an active project.
+    save the same packages otherwise. Writers and native requests require exclusive access
+    to this project. Use the Bridge for a running editor.
 
 .EXAMPLE
     ./dfx.ps1 build DreamSource/FX/Samples/NS_Spark.dfs -Force
@@ -461,8 +461,11 @@ if ($Command -eq 'corpus') {
         '-stdout', '-FullStdOutLogOutput'
     )
 
-    $output = & $editorCmd @corpusArguments 2>&1
-    $editorExit = $LASTEXITCODE
+    $writer = Enter-DreamFXWriter -ProjectFile $uproject
+    try {
+        $output = & $editorCmd @corpusArguments 2>&1
+        $editorExit = $LASTEXITCODE
+    } finally { Exit-DreamFXWriter $writer }
     $lines = @($output | ForEach-Object { "$_" })
 
     # The controller writes Result={Success} / Result={Fail}; the process exit code says nothing about
@@ -687,6 +690,12 @@ function Get-AssetSnapshot {
     return $map
 }
 
+$writer = $null
+if ($nativeMode -or $CleanNew -or $Command -in 'build','decompile','decompile-all','mirror-diff','rename','asset-diff' -or
+    ($Command -eq 'pull' -and $Apply)) {
+    $writer = Enter-DreamFXWriter -ProjectFile $uproject
+}
+try {
 $trackAssets = $CleanNew -or $Command -eq 'build'
 $before = if ($trackAssets) { Get-AssetSnapshot -Root $projectRoot -RequireComplete:$CleanNew } else { @{} }
 
@@ -696,7 +705,6 @@ $before = if ($trackAssets) { Get-AssetSnapshot -Root $projectRoot -RequireCompl
 # never turn a startup failure into a successful build.
 $engineLog = Join-Path $projectRoot ('Saved/Logs/DreamFX-' + [guid]::NewGuid().ToString('N') + '.log')
 $arguments += "-abslog=$engineLog"
-if ($StrictGpu -or $nativeMode) { Assert-DreamFXOffline -ProjectFile $uproject }
 $output = & $editorCmd @arguments 2>&1
 $exit = $LASTEXITCODE
 
@@ -862,6 +870,8 @@ if ($trackAssets) {
         }
     }
 }
+
+} finally { Exit-DreamFXWriter $writer }
 
 if ($exit -eq 0 -and $Preview) {
     $outputs = @($lines | Select-String -Pattern 'LogDreamFX: Display: DFXPreviewAsset=(/\S+)\s*$' |

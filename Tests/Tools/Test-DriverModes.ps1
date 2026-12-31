@@ -72,6 +72,9 @@ try {
     $state.running = @{CommandLine = 'UnrealEditor.exe -Project="' + $uproject.Replace('\','/') + '"'}
     Test-Invocation $strict -ErrorText 'Close this project'
     Assert-Check ($state.calls -eq 0) 'The open project was launched'
+    Test-Invocation @('build', $source, '-Force') -ErrorText 'Close this project'
+    Test-Invocation @('corpus', 'DreamFX') -ErrorText 'Close this project'
+    Assert-Check ($state.calls -eq 0) 'Ordinary writes must share the active-project check'
     $state.running = @{CommandLine = 'UnrealEditor.exe'}
     Test-Invocation $strict -ErrorText 'Close this project'
     $sibling = Join-Path $fixture 'Alternate.uproject'
@@ -91,6 +94,12 @@ try {
         Remove-Item -LiteralPath $alias
     }
     $state.running = @{CommandLine = 'UnrealEditor.exe "' + $otherProject + '"'}
+    . (Join-Path $repo '.skill/dfx-lib.ps1')
+    $guard = Enter-DreamFXWriter $uproject
+    try {
+        Test-Invocation @('build', $source) -ErrorText 'already owns'
+        Assert-Check ($state.calls -eq 0) 'A second writer launched in the process detection gap'
+    } finally { Exit-DreamFXWriter $guard }
     $complete = 'Commandlet DreamFXStrictGpuBuildCommandlet_0 finished execution (result 0)'
     $ordinary = $complete.Replace('StrictGpuBuild','SafeBuild')
     $passed = 'LogDreamFX: Display: DreamFXValidation {"rhi":"D3D12","strictGpu":true,"succeeded":true,"shaderMap":"Passed"}'
