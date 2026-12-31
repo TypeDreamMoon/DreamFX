@@ -61,6 +61,15 @@ namespace UE::DreamFX::Editor::EffectTypeTest
 			if (!FParser::ParseText(Source, TEXT("EffectTypeTest.dfs"), Doc, Sink))
 			{
 				Test.AddError(Sink.FormatAll());
+				TArray<FString> Lines;
+				Source.ParseIntoArrayLines(Lines, false);
+				for (const auto& Issue : Sink.GetDiagnostics())
+				{
+					if (Lines.IsValidIndex(Issue.Location.Line - 1))
+					{
+						Test.AddInfo(FString::Printf(TEXT("S01 export line %d: %s"), Issue.Location.Line, *Lines[Issue.Location.Line - 1]));
+					}
+				}
 				return nullptr;
 			}
 			Doc.Name = Name(Stem);
