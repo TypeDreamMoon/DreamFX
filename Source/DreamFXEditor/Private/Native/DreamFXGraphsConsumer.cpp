@@ -193,7 +193,9 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 						if (Field.Name != TEXT("Material") || !Field.Value || Field.Value->Kind != EValueKind::String
 							|| (Field.Value->Text != Stock && Field.Value->Text != Material))
 						{
-							return Reject(Owner + TEXT(" unsupported SpriteRenderer field: ") + Field.Name);
+							return Reject(FString::Printf(TEXT("%s unsupported SpriteRenderer field: %s (kind %d, value '%s')."),
+								*Owner, *Field.Name, Field.Value ? int32(Field.Value->Kind) : -1,
+								Field.Value ? *Field.Value->Text.Left(180) : TEXT("missing")));
 						}
 					}
 					if (Dependencies)
