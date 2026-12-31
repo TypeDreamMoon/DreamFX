@@ -83,8 +83,26 @@ int32 UDreamFXNativeCommandlet::Main(const FString& Params)
 	Reply->SetStringField(TEXT("error"), Error);
 	Reply->SetObjectField(TEXT("result"), Result);
 	FString Response;
-	const auto Json = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Response);
-	if (!FJsonSerializer::Serialize(Reply, Json)) { return 1; }
+	auto Encode = [&]()
+	{
+		Response.Reset();
+		const auto Json = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Response);
+		return FJsonSerializer::Serialize(Reply, Json);
+	};
+	if (bOk && Action == TEXT("outline"))
+	{
+		int32 Budget = 16384;
+		Request->TryGetNumberField(TEXT("budgetBytes"), Budget);
+		if (!FitOutlinePage(Result, [&]() { return Encode() && FTCHARToUTF8(*Response).Length() <= Budget; }))
+		{
+			bOk = false;
+			Error = TEXT("Increase budgetBytes to fit one complete scope and the commandlet response.");
+			Reply->SetBoolField(TEXT("ok"), false);
+			Reply->SetStringField(TEXT("error"), Error);
+			Reply->SetObjectField(TEXT("result"), MakeShared<FJsonObject>());
+		}
+	}
+	if (!Encode()) { return 1; }
 	FTCHARToUTF8 Bytes(*Response);
 	Sink->Serialize(const_cast<void*>(static_cast<const void*>(Bytes.Get())), Bytes.Length());
 	if (!Sink->Close() || Sink->IsError())

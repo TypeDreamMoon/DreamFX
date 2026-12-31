@@ -106,7 +106,8 @@ namespace UE::DreamFX::Editor
 			Writer->WriteObjectEnd();
 		}
 
-		void WriteDiagnosticsArray(const TSharedRef<TJsonWriter<>>& Writer, const FDiagnosticSink& Diagnostics)
+		template <typename PrintPolicy>
+		void WriteDiagnosticsArray(const TSharedRef<TJsonWriter<TCHAR, PrintPolicy>>& Writer, const FDiagnosticSink& Diagnostics)
 		{
 			Writer->WriteArrayStart(TEXT("diagnostics"));
 			for (const FDiagnostic& Diagnostic : Diagnostics.GetDiagnostics())
@@ -178,6 +179,7 @@ namespace UE::DreamFX::Editor
 			 */
 			FString PayloadField;
 			TSharedPtr<FJsonObject> Payload;
+			int32 OutlineBudget = 0;
 		};
 
 		FActionResult Fail(const FString& Message)
@@ -438,6 +440,11 @@ namespace UE::DreamFX::Editor
 				Result.Payload = MakeShared<FJsonObject>();
 				FString Error;
 				Result.bOk = RunNativeAction(NativeRequest, Result.Payload.ToSharedRef(), Error);
+				if (Result.bOk && Action == TEXT("outline"))
+				{
+					Result.OutlineBudget = 16384;
+					Request->TryGetNumberField(TEXT("budgetBytes"), Result.OutlineBudget);
+				}
 				Result.Message = Result.bOk ? Action + TEXT(" completed.")
 					: Error.IsEmpty() ? Action + TEXT(" failed.") : Error;
 				return Result;
@@ -604,10 +611,11 @@ namespace UE::DreamFX::Editor
 			return Fail(FString::Printf(TEXT("Unknown action '%s' in this DreamFX build."), *Action));
 		}
 
-		FString SerializeResponse(const FString& RequestId, const FActionResult& Result, double DurationMs)
+		template <typename PrintPolicy>
+		FString FormatResponse(const FString& RequestId, const FActionResult& Result, double DurationMs)
 		{
 			FString Text;
-			const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&Text);
+			const auto Writer = TJsonWriterFactory<TCHAR, PrintPolicy>::Create(&Text);
 			Writer->WriteObjectStart();
 			Writer->WriteValue(TEXT("protocol"), BridgeProtocolVersion);
 			Writer->WriteValue(TEXT("requestId"), RequestId);
@@ -625,6 +633,26 @@ namespace UE::DreamFX::Editor
 			Writer->Close();
 
 			return Text;
+		}
+
+		FString SerializeResponse(const FString& RequestId, const FActionResult& Result, double DurationMs)
+		{
+			if (!Result.OutlineBudget || !Result.Payload)
+			{
+				return FormatResponse<TPrettyJsonPrintPolicy<TCHAR>>(RequestId, Result, DurationMs);
+			}
+			using FCompact = TCondensedJsonPrintPolicy<TCHAR>;
+			auto Encode = [&]() { return FormatResponse<FCompact>(RequestId, Result, DurationMs); };
+			if (!FitOutlinePage(Result.Payload.ToSharedRef(), [&]()
+			{
+				const FString Encoded = Encode();
+				return !Encoded.IsEmpty() && FTCHARToUTF8(*Encoded).Length() <= Result.OutlineBudget;
+			}))
+			{
+				return FormatResponse<FCompact>(RequestId,
+					Fail(TEXT("Increase budgetBytes to fit one complete scope and the Bridge response.")), DurationMs);
+			}
+			return Encode();
 		}
 
 		void RespondTo(const FString& RequestId, const FActionResult& Result, double DurationMs)

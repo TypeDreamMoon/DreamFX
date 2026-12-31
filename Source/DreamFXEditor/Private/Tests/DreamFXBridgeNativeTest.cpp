@@ -83,6 +83,26 @@ bool FDreamFXBridgeNativeRequest::RunTest(const FString& Parameters)
 	const FString Scope = (*Native)->GetStringField(TEXT("scope"));
 	const FString Revision = (*Native)->GetStringField(TEXT("revision"));
 	TestTrue(TEXT("complete scope has identity"), !Scope.IsEmpty() && !Revision.IsEmpty());
+	Request->SetNumberField(TEXT("budgetBytes"), 2048);
+	int32 Offset = 0;
+	const int32 Total = (*Native)->GetIntegerField(TEXT("total"));
+	while (Offset < Total)
+	{
+		Request->SetNumberField(TEXT("offset"), Offset);
+		const FString PageText = FBridgeService::ExecuteRequest(Request);
+		TestTrue(TEXT("budget includes the completed bridge response"), FTCHARToUTF8(*PageText).Length() <= 2048);
+		const auto PageReply = Decode(PageText, true);
+		if (!PageReply || !PageReply->TryGetObjectField(TEXT("native"), Native)) { return false; }
+		TestEqual(TEXT("page identity unchanged"), (*Native)->GetStringField(TEXT("revision")), Revision);
+		TestEqual(TEXT("next page starts after the returned rows"), (*Native)->GetIntegerField(TEXT("offset")), Offset);
+		const int32 Count = (*Native)->GetArrayField(TEXT("scopes")).Num();
+		if (!TestTrue(TEXT("returned complete rows"), Count > 0 && Count <= Total - Offset)) { return false; }
+		Offset += Count;
+		if (Offset < Total) { TestEqual(TEXT("valid continuation"), (*Native)->GetIntegerField(TEXT("nextOffset")), Offset); }
+		else { TestFalse(TEXT("last page"), (*Native)->HasField(TEXT("nextOffset"))); }
+	}
+	Request->RemoveField(TEXT("budgetBytes"));
+	Request->RemoveField(TEXT("offset"));
 	Request->SetStringField(TEXT("scope"), Scope);
 	Request->SetStringField(TEXT("action"), TEXT("readScope"));
 	FString Json;
