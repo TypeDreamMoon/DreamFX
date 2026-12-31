@@ -40,6 +40,12 @@ namespace UE::DreamFX::Editor
 		TSharedRef<SWidget> ScopeDetails();
 		TSharedRef<SWidget> EditValue();
 		void PreviewValue();
+		bool CanPublish() const;
+		void PublishValue();
+		void RestoreSource(bool bUndo);
+		void BuildSource();
+		void AcceptResult(const TSharedRef<FJsonObject>& Request);
+		TSharedRef<SWidget> EditResult();
 		TSharedRef<FJsonObject> ValueRequest(const TCHAR* Action) const;
 
 		struct FSelection
@@ -54,6 +60,8 @@ namespace UE::DreamFX::Editor
 			FString Proposed;
 			bool bNativeTransaction = false;
 			TSharedPtr<FJsonObject> Proposal;
+			TSharedPtr<FJsonObject> Receipt;
+			bool bBuildQueued = false;
 		};
 		TWeakPtr<FWorkbenchTuning> Tuning;
 		bool bBusy = false;

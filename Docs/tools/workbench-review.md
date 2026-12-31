@@ -44,5 +44,19 @@ a private copy. **Allow native transaction** requests an explicit live edit revi
 Previewing either path leaves the original untouched. External unsaved editor buffers are invisible
 to this panel. Resolve those before reviewing a file.
 
+## Save, undo and rebuild a managed source
+
+Clear or apply outstanding parameter overrides first. After reviewing the difference, **Save to .dfs**
+writes the selected literal only. The service rechecks ownership and the reviewed revision before
+writing. The receipt includes a backup path under `Saved/DreamFX/SourceEdits`. The editor suppresses
+the matching file notification to leave time for review.
+
+**Undo file edit** and **Redo file edit** use the latest service receipt. An intervening edit or
+a changed backup invalidates the request. Review the failure details and the current file before
+continuing. Changing the system or refreshing its outline ends this local history.
+
+**Build source** rechecks the revision and queues the usual [protected build](build-safety.md).
+Wait for the separate completion result before reloading.
+
 The opt-in [Workbench interaction test](workbench.md#verify-in-a-test-host) exercises these controls
 in a real Slate window.

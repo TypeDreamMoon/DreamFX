@@ -298,6 +298,7 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 			Test.TestTrue(TEXT("replaying from zero"), Stage->Playing() && Stage->Position() == 0.f);
 			if (Index == 0)
 			{
+				if (!CheckSourceHistory()) { return Fail(TEXT("scope save, undo, redo or reload failed")); }
 				FTuningParameter* Row = Session.Parameters.FindByPredicate([](const FTuningParameter& P) { return P.Name == TEXT("User.Size"); });
 				if (!Row || Row->Value.IsEmpty()) { return Fail(TEXT("missing source parameter")); }
 				Row->Value[0] += 2;
@@ -347,7 +348,35 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 			}
 			Test.TestEqual(TEXT("localized panel preserves reviewed difference"), Diff->GetText().ToString(), FString(TEXT("7.0   →   9.25")));
 			Test.TestTrue(TEXT("review leaves source intact"), Session.Source.IsCurrent());
+			// SimulateClick calls the handler even if disabled. Guard both UI and dispatch.
+			if (!Click(TEXT("PublishValue")) || !Session.Source.IsCurrent() || !Shown(TEXT("ReviewDiff"))) { return false; }
 			return Click(TEXT("ReviseValue")) && !Shown(TEXT("ReviewDiff")) && Click(TEXT("DiscardValue"));
+		}
+
+		bool CheckSourceHistory()
+		{
+			if (!Click(TEXT("Review")) || !CheckScope(TEXT("SourceOutline"), TEXT("/user/Size"), TEXT("float Size = 7.0"))
+				|| !EnterValue(TEXT("9.25")) || !Click(TEXT("PublishValue"))) { return false; }
+			const FString Expected = Session.Source.Text.Replace(TEXT("float Size = 7.0"), TEXT("float Size = 9.25"), ESearchCase::CaseSensitive);
+			auto Saved = [&]
+			{
+				FString Actual;
+				return FFileHelper::LoadFileToString(Actual, *Session.Source.Path) && Actual.Equals(Expected, ESearchCase::CaseSensitive)
+					&& !Session.Source.IsCurrent() && Shown(TEXT("UndoSource")) && Shown(TEXT("BuildSource")) && !Shown(TEXT("PublishValue"));
+			};
+			if (!Saved())
+			{
+				const auto Details = StaticCastSharedPtr<SMultiLineEditableTextBox>(Find(Window, TEXT("ScopeDetails"), true));
+				if (Details) { Test.AddError(Details->GetText().ToString()); }
+				return false;
+			}
+			const auto Size = FNiagaraVariable(FNiagaraTypeDefinition::GetFloatDef(), TEXT("User.Size"));
+			Test.TestEqual(TEXT("source edit did not change the system"), Original->GetExposedParameters().GetParameterValue<float>(Size), 7.f);
+			if (!Click(TEXT("UndoSource")) || !Session.Source.IsCurrent() || Shown(TEXT("BuildSource"))
+				|| !Click(TEXT("RedoSource")) || !Saved() || !Click(TEXT("UndoSource")) || !Session.Source.IsCurrent()) { return false; }
+			return Click(TEXT("Reload")) && !Shown(TEXT("RedoSource"))
+				&& CheckScope(TEXT("SourceOutline"), TEXT("/user/Size"), TEXT("float Size = 7.0"))
+				&& Click(TEXT("CloseReview"));
 		}
 
 		bool CheckCompilation(bool bStrict)

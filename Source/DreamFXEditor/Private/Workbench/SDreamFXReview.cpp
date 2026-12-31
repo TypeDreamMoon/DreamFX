@@ -38,7 +38,7 @@ namespace UE::DreamFX::Editor
 
 	void SDreamFXReview::Open()
 	{
-		if (Selection.Detail && Selection.Original != Selection.Proposed) { bShowScopes = true; Layout(); }
+		if (Selection.Receipt || (Selection.Detail && Selection.Original != Selection.Proposed)) { bShowScopes = true; Layout(); }
 		else if (!bShowScopes && !Report && Error.IsEmpty()) { Capabilities(); }
 	}
 

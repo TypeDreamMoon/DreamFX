@@ -11,6 +11,7 @@
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Input/SMultiLineEditableTextBox.h"
 #include "Workbench/DreamFXTuning.h"
+#include "Workspace/DreamFXSourceWatcher.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Workbench/DreamFXWorkbenchTheme.h"
 
@@ -179,10 +180,10 @@ namespace UE::DreamFX::Editor
 		auto& T = Skin();
 		const auto& Detail = Selection.Detail;
 		FString Evidence;
-		const auto& Snapshot = Selection.Proposal ? Selection.Proposal : Detail;
+		const auto& Snapshot = Selection.Receipt ? Selection.Receipt : Selection.Proposal ? Selection.Proposal : Detail;
 		FJsonSerializer::Serialize(Snapshot.ToSharedRef(), TJsonWriterFactory<>::Create(&Evidence));
 		FString Text;
-		if (Selection.bSource && !Selection.Proposal && Detail->TryGetStringField(TEXT("text"), Text))
+		if (Selection.bSource && !Selection.Receipt && !Selection.Proposal && Detail->TryGetStringField(TEXT("text"), Text))
 		{
 			Evidence = Text + TEXT("\n\n") + Evidence;
 		}
@@ -240,6 +241,7 @@ namespace UE::DreamFX::Editor
 	TSharedRef<SWidget> SDreamFXReview::EditValue()
 	{
 		auto& T = Skin();
+		if (Selection.Receipt) { return EditResult(); }
 		if (Selection.Original.IsEmpty())
 		{
 			return Label(WB("此声明只读", "Read-only declaration"), T.Muted, 9);
@@ -251,14 +253,32 @@ namespace UE::DreamFX::Editor
 				+ Selection.Proposal->GetStringField(TEXT("newValue")));
 			View->AddSlot().AutoHeight().Padding(0,0,0,6)
 			[ SNew(STextBlock).Tag("ReviewDiff").Text(Diff).AutoWrapText(true).ColorAndOpacity(T.Text).Font(FTheme::Font(10, true)) ];
-			View->AddSlot().AutoHeight()
+			auto Actions = SNew(SHorizontalBox);
+			Actions->AddSlot().FillWidth(1)
 			[ Press("ReviseValue", "Edit", WB("继续编辑", "Revise"), [this]{ Selection.Proposal.Reset(); Layout(); }, T.Subtle) ];
+			if (Selection.bSource)
+			{
+				View->AddSlot().AutoHeight().Padding(0,0,0,6)
+				[
+					SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(T.Warning).Font(FTheme::Font(9))
+					.Text_Lambda([this]
+					{
+						return CanPublish() ? WB("仅保存此项到磁盘。请先处理外部编辑器的未保存文本。",
+							"Save one value to disk. Resolve unsaved external text first.") :
+							WB("请先处理未应用的预览参数。", "Resolve preview overrides in Parameters first.");
+					})
+				];
+				Actions->AddSlot().FillWidth(1).Padding(5,0,0,0)
+				[ Press("PublishValue", "Check", WB("保存到 .dfs", "Save to .dfs"), [this]{ PublishValue(); }, T.Action,
+					TAttribute<bool>::CreateLambda([this]{ return CanPublish(); })) ];
+			}
+			View->AddSlot().AutoHeight()[Actions];
 			return View;
 		}
 		if (!Selection.Problem.IsEmpty())
 		{
 			View->AddSlot().AutoHeight().Padding(0,0,0,6)
-			[ Label(WB("预演失败，详情见上方。", "Review failed. See details above."), T.Warning, 9) ];
+			[ Label(WB("操作失败，详情见上方。", "Action failed. See details above."), T.Warning, 9) ];
 		}
 		if (!Selection.bSource)
 		{
@@ -291,6 +311,117 @@ namespace UE::DreamFX::Editor
 			[ Press("PreviewValue", "Find", WB("预演", "Review edit"), [this]{ PreviewValue(); }, T.Action) ]
 		];
 		return View;
+	}
+
+	bool SDreamFXReview::CanPublish() const
+	{
+		const auto Session = Tuning.Pin();
+		return !bBusy && Session && Session->CountChanges() == 0 && Target.IsValid();
+	}
+
+	void SDreamFXReview::PublishValue()
+	{
+		if (!CanPublish() || !Selection.bSource || !Selection.Detail || !Selection.Proposal || Selection.Receipt) { return; }
+		const auto Request = ValueRequest(TEXT("applyEdit"));
+		Request->SetStringField(TEXT("reviewId"), Selection.Proposal->GetStringField(TEXT("reviewId")));
+		Request->SetArrayField(TEXT("selected"), { MakeShared<FJsonValueString>(Request->GetStringField(TEXT("scope"))) });
+		// A failed or interrupted attempt also invalidates the UI's approval.
+		Selection.Proposal.Reset();
+		AcceptResult(Request);
+	}
+
+	void SDreamFXReview::AcceptResult(const TSharedRef<FJsonObject>& Request)
+	{
+		TGuardValue<bool> Guard(bBusy, true);
+		const auto Result = MakeShared<FJsonObject>();
+		if (SendScope(Request, Result))
+		{
+			Selection.Receipt = Result;
+			Selection.Original.Reset();
+			Selection.Proposed.Reset();
+			Report.Reset();
+			if (const auto Session = Tuning.Pin())
+			{
+				Session->ReadOnlyReason = WB("局部编辑后请重新加载。", "Reload after the scope edit.").ToString();
+			}
+		}
+		else
+		{
+			// Preserve conflict paths and recovery instructions, including backup names.
+			FString Evidence;
+			FJsonSerializer::Serialize(Result, TJsonWriterFactory<>::Create(&Evidence));
+			Selection.Problem += TEXT("\n") + Evidence;
+		}
+		Layout();
+	}
+
+	void SDreamFXReview::RestoreSource(bool bUndo)
+	{
+		const auto& Receipt = Selection.Receipt;
+		if (!CanPublish() || !Selection.bSource || !Receipt || Selection.bBuildQueued || !Selection.Problem.IsEmpty()) { return; }
+		const FString Action = bUndo ? TEXT("undoEdit") : TEXT("redoEdit");
+		if (Receipt->GetStringField(TEXT("nextAction")) != Action) { return; }
+		const auto Request = MakeShared<FJsonObject>();
+		Request->SetStringField(TEXT("action"), Action);
+		for (const TCHAR* Key : { TEXT("scope"), TEXT("reviewId"), TEXT("revision") })
+		{
+			Request->SetStringField(Key, Receipt->GetStringField(Key));
+		}
+		Request->SetArrayField(TEXT("selected"), { MakeShared<FJsonValueString>(Receipt->GetStringField(TEXT("scope"))) });
+		AcceptResult(Request);
+	}
+
+	void SDreamFXReview::BuildSource()
+	{
+		const auto& Receipt = Selection.Receipt;
+		if (!CanPublish() || !Selection.bSource || !Receipt || !Receipt->GetBoolField(TEXT("needsBuild"))
+			|| Selection.bBuildQueued || !Selection.Problem.IsEmpty()) { return; }
+		TGuardValue<bool> Guard(bBusy, true);
+		const auto Request = MakeShared<FJsonObject>();
+		Request->SetStringField(TEXT("action"), TEXT("readScope"));
+		Request->SetStringField(TEXT("scope"), Receipt->GetStringField(TEXT("scope")));
+		const auto Result = MakeShared<FJsonObject>();
+		if (SendScope(Request, Result))
+		{
+			if (Result->HasField(TEXT("diskBlocked")) || Result->GetStringField(TEXT("revision")) != Receipt->GetStringField(TEXT("revision")))
+			{
+				Selection.Problem = WB("构建前目标有变，请重新审查。", "Target changed before the build. Review again.").ToString();
+			}
+			else
+			{
+				FSourceWatcher::QueueFile(Selection.Location, true);
+				Selection.bBuildQueued = true;
+			}
+		}
+		Layout();
+	}
+
+	TSharedRef<SWidget> SDreamFXReview::EditResult()
+	{
+		auto& T = Skin();
+		if (!Selection.Problem.IsEmpty()) { return Label(WB("操作失败，请查看详情。", "Action failed. Check details."), T.Warning, 9); }
+		if (Selection.bBuildQueued)
+		{
+			return Label(WB("构建已排队，完成后请重新加载。", "Build queued. Reload after it finishes."), T.Muted, 9);
+		}
+		const bool bUndo = Selection.Receipt->GetStringField(TEXT("nextAction")) == TEXT("undoEdit");
+		auto Actions = SNew(SHorizontalBox);
+		auto Enabled = TAttribute<bool>::CreateLambda([this]{ return CanPublish(); });
+		Actions->AddSlot().FillWidth(1)
+		[ Press(bUndo ? "UndoSource" : "RedoSource", "Revert",
+			bUndo ? WB("撤销源码", "Undo file edit") : WB("重做源码", "Redo file edit"),
+			[this, bUndo]{ RestoreSource(bUndo); }, T.Subtle, Enabled) ];
+		const bool bNeedsBuild = Selection.Receipt->GetBoolField(TEXT("needsBuild"));
+		if (bNeedsBuild)
+		{
+			Actions->AddSlot().FillWidth(1).Padding(5,0,0,0)
+			[ Press("BuildSource", "Check", WB("构建源码", "Build source"), [this]{ BuildSource(); }, T.Action, Enabled) ];
+		}
+		return SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight().Padding(0,0,0,6)
+			[ Label(bNeedsBuild ? WB("源码已保存，资产待构建。", "Source saved. Asset needs a build.") :
+				WB("已恢复原始源码。", "Original source restored."), T.Text, 10, true) ]
+			+ SVerticalBox::Slot().AutoHeight()[Actions];
 	}
 }
 
