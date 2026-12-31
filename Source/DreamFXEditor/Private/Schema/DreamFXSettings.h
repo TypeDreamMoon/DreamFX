@@ -1,0 +1,36 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+class FJsonObject;
+class FJsonValue;
+
+namespace UE::DreamFX::Editor
+{
+	enum class ESettingOwner : uint8 { System, Emitter, Handle };
+	enum class ESettingKind : uint8 { Bool, Integer, Float, Enum, Box, EffectType };
+	enum class ESettingAccess : uint8 { RoundTrip, ReadOnly, GenerateOnly };
+
+	/** One Settings spelling and the field it owns. No implicit fallback to a UPROPERTY name. */
+	struct FSettingMapping
+	{
+		const TCHAR* SourceName;
+		const TCHAR* PropertyName;
+		ESettingOwner Owner;
+		ESettingKind Kind;
+		/** Null-terminated pairs of source spelling and native enum token. */
+		const TCHAR* const* ValueAliases = nullptr;
+		/** Writing this field also enables that property unless its value was declared explicitly. */
+		const TCHAR* CompanionBool = nullptr;
+		ESettingAccess Access = ESettingAccess::RoundTrip;
+
+		bool CanExport() const { return Access != ESettingAccess::GenerateOnly; }
+		bool CanGenerate() const { return Access != ESettingAccess::ReadOnly; }
+		TSharedPtr<FJsonValue> Read(const TSharedPtr<FJsonObject>& Properties) const;
+		FString ToNativeToken(const FString& Token) const;
+		bool RenderValue(const TSharedPtr<FJsonValue>& Value, FString& OutSource, FString& OutWhy) const;
+	};
+
+	TArrayView<const FSettingMapping> GetSettingMappings(bool bSystemScope);
+	const FSettingMapping* FindSettingMapping(const FString& SettingName, bool bSystemScope);
+}

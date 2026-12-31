@@ -17,6 +17,7 @@
 #include "Generation/DreamFXPlanDigest.h"
 #include "Lint/DreamFXLint.h"
 #include "Schema/DreamFXModuleLibrary.h"
+#include "Schema/DreamFXSettings.h"
 #include "Schema/DreamFXModuleLibraryCache.h"
 #include "SourceFiles/DreamFXPaths.h"
 #include "WriteBack/DreamFXSourceValue.h"
@@ -414,213 +415,10 @@ namespace UE::DreamFX::Editor
 			}
 		}
 
-		/**
-		 * One `Settings` key, and the asset property it drives.
-		 *
-		 * The DSL name is not always the property name: `LocalSpace` reads better than `bLocalSpace`,
-		 * and `SimTarget = CPU` reads better than `SimTarget = CPUSim`. Rather than exposing the C++
-		 * spelling, the mapping is explicit and the value aliases travel with it.
-		 */
-		struct FSettingMapping
-		{
-			const TCHAR* SourceName;
-			const TCHAR* PropertyName;
-			/** Pairs of {written, actual}, terminated by a null. Empty when no aliasing is needed. */
-			const TCHAR* const* ValueAliases;
-
-			/**
-			 * A bool property the setting cannot work without, set to true whenever the setting is
-			 * written, and null when the setting stands on its own.
-			 *
-			 * The engine reads a box through an override flag, and the language has no spelling for
-			 * that flag: `FixedBounds` is the only way to say "this system's bounds are authored", so
-			 * writing the box without turning the override on is a setting that looks applied and is
-			 * not -- the bounds stay dynamic and the box is inert. The round trip then loses it too,
-			 * because the decompiler prints a box only when the flag says it is live: the corpus
-			 * measured exactly that, `RoundTrip/ValueModes.dfs` declaring +/-50 and coming back as the
-			 * engine's +/-100 default, while every fixture that declared the default box hid it.
-			 */
-			const TCHAR* CompanionBool = nullptr;
-		};
-
-		const TCHAR* const SimTargetAliases[] = { TEXT("CPU"), TEXT("CPUSim"), TEXT("GPU"), TEXT("GPUComputeSim"), nullptr };
-		const TCHAR* const AllocationAliases[] = { TEXT("Fixed"), TEXT("FixedCount"), TEXT("Automatic"), TEXT("AutomaticEstimate"), TEXT("Manual"), TEXT("ManualEstimate"), nullptr };
-
-		const FSettingMapping SystemSettings[] =
-		{
-			{ TEXT("EffectType"),  TEXT("EffectType"),  nullptr },
-			{ TEXT("WarmupTime"),  TEXT("WarmupTime"),  nullptr },
-			// The override flag has its own spelling so a rebuild owns it like every other setting
-			// (#19): without one, an in-place rebuild kept whatever the asset had while a fresh build
-			// of the same text got the default. Declaring a box still implies the flag unless the
-			// source sets it explicitly -- see PlanSettings.
-			{ TEXT("UseFixedBounds"), TEXT("bFixedBounds"), nullptr },
-			{ TEXT("FixedBounds"), TEXT("FixedBounds"), nullptr, TEXT("bFixedBounds") },
-			// Substepping. The decompiler's SystemSettingFields carries the same pair; a system that
-			// ticks at a fixed 1/60 simulates visibly differently from one stepped per-frame, and
-			// nothing below the system properties records that fact.
-			{ TEXT("FixedTickDelta"),     TEXT("bFixedTickDelta"),     nullptr },
-			{ TEXT("FixedTickDeltaTime"), TEXT("FixedTickDeltaTime"),  nullptr },
-			// UNiagaraSystem carries its own seed and owner-velocity switch, separate from each emitter's;
-			// missing from both tables they came back as engine defaults with no fact difference anywhere but asset-diff.
-			{ TEXT("Determinism"),        TEXT("bDeterminism"),        nullptr },
-			{ TEXT("RandomSeed"),         TEXT("RandomSeed"),          nullptr },
-			{ TEXT("InitialOwnerVelocityFromActor"), TEXT("bInitialOwnerVelocityFromActor"), nullptr },
-		};
-
-		const FSettingMapping EmitterSettings[] =
-		{
-			{ TEXT("SimTarget"),            TEXT("SimTarget"),            SimTargetAliases },
-			{ TEXT("LocalSpace"),           TEXT("bLocalSpace"),          nullptr },
-			{ TEXT("Determinism"),          TEXT("bDeterminism"),         nullptr },
-			{ TEXT("RandomSeed"),           TEXT("RandomSeed"),           nullptr },
-			{ TEXT("AllocationMode"),       TEXT("AllocationMode"),       AllocationAliases },
-			{ TEXT("PreAllocationCount"),   TEXT("PreAllocationCount"),   nullptr },
-			{ TEXT("InterpolatedSpawning"), TEXT("InterpolatedSpawnMode"), nullptr },
-			{ TEXT("CalculateBoundsMode"),  TEXT("CalculateBoundsMode"),  nullptr },
-			{ TEXT("FixedBounds"),          TEXT("FixedBounds"),          nullptr },
-			// Niagara refuses to compile a system that reads `Particles.ID` unless this is on, so an
-			// export that omitted it produced a system that could not be built at all (plan-v5 item A).
-			{ TEXT("RequiresPersistentIDs"),TEXT("bRequiresPersistentIDs"), nullptr },
-			{ TEXT("Enabled"),              TEXT("bIsEnabled"),           nullptr },
-			// The scalability bitmask, one int32 inside the FNiagaraPlatformSet. Named for the mask
-			// rather than for `Platforms` because that is what an author sets; the rest of the platform
-			// set (per-device-profile overrides) does not round-trip and is reported as a gap instead.
-			{ TEXT("QualityLevelMask"),     TEXT("Platforms.QualityLevelMask"), nullptr },
-		};
-
 		/** `ModulePaths` configures DreamFX itself and never reaches the asset. */
 		bool IsGeneratorOnlySetting(const FString& Name)
 		{
 			return Name.Equals(TEXT("ModulePaths"), ESearchCase::IgnoreCase);
-		}
-
-		/**
-		 * The alias a value came from, or the value unchanged.
-		 *
-		 * The inverse of `ApplyValueAlias`, and it has to be a real inverse: the setting table's pairs
-		 * are {written, actual}, so reading back means matching the SECOND half and answering the
-		 * first. `SimTarget = CPU` is the case that makes this load-bearing -- a pull that answered
-		 * `CPUSim` would write a spelling the table does not accept, and the next build would reject
-		 * the file it had just been given.
-		 */
-		FString RevertValueAlias(const TCHAR* const* Aliases, const FString& Actual)
-		{
-			if (Aliases == nullptr)
-			{
-				return Actual;
-			}
-			for (int32 Index = 0; Aliases[Index] != nullptr; Index += 2)
-			{
-				if (Actual.Equals(Aliases[Index + 1], ESearchCase::IgnoreCase))
-				{
-					return Aliases[Index];
-				}
-			}
-			return Actual;
-		}
-
-		/**
-		 * One settings value as the source spelling, from the JSON the property writer takes.
-		 *
-		 * The value half of `PlanSettings` run backwards, sharing its spelling rules with the
-		 * decompiler's `WriteChangedSettings` deliberately: those two must agree, and the only way to
-		 * guarantee that is for one implementation to answer both.
-		 */
-		bool RenderSettingValue(const TCHAR* const* ValueAliases, const TSharedPtr<FJsonValue>& Value,
-			FString& OutSource, FString& OutWhy)
-		{
-			if (!Value.IsValid() || Value->IsNull())
-			{
-				OutWhy = TEXT("the asset holds nothing there");
-				return false;
-			}
-
-			switch (Value->Type)
-			{
-			case EJson::Boolean:
-				OutSource = Value->AsBool() ? TEXT("true") : TEXT("false");
-				return true;
-
-			case EJson::Number:
-			{
-				const double Number = Value->AsNumber();
-				OutSource = FMath::IsNearlyEqual(Number, FMath::RoundToDouble(Number))
-					? FString::Printf(TEXT("%lld"), static_cast<int64>(FMath::RoundToDouble(Number)))
-					: FormatFloatLossless(static_cast<float>(Number));
-				return true;
-			}
-
-			case EJson::String:
-			{
-				const FString Spelled = RevertValueAlias(ValueAliases, Value->AsString());
-				OutSource = Spelled.StartsWith(TEXT("/"))
-					? FString::Printf(TEXT("\"%s\""), *Spelled)
-					: Spelled;
-				return true;
-			}
-
-			case EJson::Object:
-			{
-				// The one struct with a spelling: an FBox as `box(min..., max...)`. Written whenever it
-				// is asked for, because the ask is the source declaring `FixedBounds` -- the companion
-				// override flag is what the plan writes to make that declaration live, so a declared box
-				// is by construction a live one.
-				const TSharedPtr<FJsonObject>* Box = nullptr;
-				const TSharedPtr<FJsonObject>* Min = nullptr;
-				const TSharedPtr<FJsonObject>* Max = nullptr;
-				if (!Value->TryGetObject(Box)
-					|| !(*Box)->TryGetObjectField(TEXT("Min"), Min)
-					|| !(*Box)->TryGetObjectField(TEXT("Max"), Max))
-				{
-					OutWhy = TEXT("it is a structured value with no settled spelling of its own");
-					return false;
-				}
-
-				auto Axis = [](const TSharedPtr<FJsonObject>& Corner, const TCHAR* Name)
-				{
-					return FormatFloatLossless(static_cast<float>(Corner->GetNumberField(Name)));
-				};
-
-				OutSource = FString::Printf(TEXT("box(%s, %s, %s, %s, %s, %s)"),
-					*Axis(*Min, TEXT("X")), *Axis(*Min, TEXT("Y")), *Axis(*Min, TEXT("Z")),
-					*Axis(*Max, TEXT("X")), *Axis(*Max, TEXT("Y")), *Axis(*Max, TEXT("Z")));
-				return true;
-			}
-
-			default:
-				OutWhy = TEXT("it is a value type this language does not spell as a setting");
-				return false;
-			}
-		}
-
-		FString ApplyValueAlias(const TCHAR* const* Aliases, const FString& Written)
-		{
-			if (Aliases == nullptr)
-			{
-				return Written;
-			}
-			for (int32 Index = 0; Aliases[Index] != nullptr; Index += 2)
-			{
-				if (Written.Equals(Aliases[Index], ESearchCase::IgnoreCase))
-				{
-					return Aliases[Index + 1];
-				}
-			}
-			return Written;
-		}
-
-		/** The table row a `Settings` key writes through, or null when the key is not one. */
-		const FSettingMapping* FindSettingMapping(const FString& SettingName, bool bSystemScope)
-		{
-			const TArrayView<const FSettingMapping> Mappings = bSystemScope
-				? TArrayView<const FSettingMapping>(SystemSettings)
-				: TArrayView<const FSettingMapping>(EmitterSettings);
-
-			return Mappings.FindByPredicate([&SettingName](const FSettingMapping& Candidate)
-			{
-				return SettingName.Equals(Candidate.SourceName, ESearchCase::IgnoreCase);
-			});
 		}
 
 		/** `box(minX, minY, minZ, maxX, maxY, maxZ)` -> the JSON shape FBox serialises to. */
@@ -725,26 +523,8 @@ namespace UE::DreamFX::Editor
 			for (const FSettingMapping& Mapping : Mappings)
 			{
 				if (!Defaults.IsValid()) { break; } // Native children retain omitted parent settings.
-				TArray<FString> Segments;
-				FString(Mapping.PropertyName).ParseIntoArray(Segments, TEXT("."));
-				TSharedPtr<FJsonObject> Object = Defaults;
-				TSharedPtr<FJsonValue> Value;
-				for (int32 Index = 0; Object.IsValid() && Index < Segments.Num(); ++Index)
-				{
-					Value.Reset();
-					for (const auto& Field : Object->Values)
-					{
-						if (FString(Field.Key).Equals(Segments[Index], ESearchCase::IgnoreCase))
-						{
-							Value = Field.Value;
-							break;
-						}
-					}
-					if (Index + 1 < Segments.Num())
-					{
-						Object = Value.IsValid() && Value->Type == EJson::Object ? Value->AsObject() : nullptr;
-					}
-				}
+				if (!Mapping.CanGenerate()) { continue; }
+				const TSharedPtr<FJsonValue> Value = Mapping.Read(Defaults);
 				if (!Value.IsValid())
 				{
 					Diagnostics.Error(TEXT("DFX3020"), FSourceLocation(),
@@ -766,7 +546,7 @@ namespace UE::DreamFX::Editor
 
 				const FSettingMapping* Mapping = Mappings.FindByPredicate([&Setting](const FSettingMapping& Candidate)
 				{
-					return Setting.Name.Equals(Candidate.SourceName, ESearchCase::IgnoreCase);
+					return Candidate.CanGenerate() && Setting.Name.Equals(Candidate.SourceName, ESearchCase::IgnoreCase);
 				});
 
 				if (Mapping == nullptr)
@@ -774,7 +554,7 @@ namespace UE::DreamFX::Editor
 					TArray<FString> Available;
 					for (const FSettingMapping& Candidate : Mappings)
 					{
-						Available.Add(Candidate.SourceName);
+						if (Candidate.CanGenerate()) { Available.Add(Candidate.SourceName); }
 					}
 					Diagnostics.Error(TEXT("DFX3020"), Setting.Location,
 						FString::Printf(TEXT("Unknown %s setting '%s'. Available settings: %s"),
@@ -807,7 +587,7 @@ namespace UE::DreamFX::Editor
 				// the JSON reader expects.
 				if (Mapping->ValueAliases != nullptr && Json.IsValid() && Json->Type == EJson::String)
 				{
-					Json = MakeShared<FJsonValueString>(ApplyValueAlias(Mapping->ValueAliases, Json->AsString()));
+					Json = MakeShared<FJsonValueString>(Mapping->ToNativeToken(Json->AsString()));
 				}
 
 				SetJsonFieldByPath(Properties, Mapping->PropertyName, Json);
@@ -2018,7 +1798,7 @@ namespace UE::DreamFX::Editor
 
 			TSharedRef<FJsonObject> SystemDefaults = MakeShared<FJsonObject>();
 			const UNiagaraSystem* DefaultSystem = GetDefault<UNiagaraSystem>();
-			for (const FSettingMapping& Mapping : SystemSettings)
+			for (const FSettingMapping& Mapping : GetSettingMappings(true))
 			{
 				FProperty* Property = UNiagaraSystem::StaticClass()->FindPropertyByName(Mapping.PropertyName);
 				if (Property != nullptr)
@@ -2039,7 +1819,7 @@ namespace UE::DreamFX::Editor
 				}
 			}
 
-			if (!PlanSettings(Document.Settings, SystemSettings, Document.Root, TEXT("system"),
+			if (!PlanSettings(Document.Settings, GetSettingMappings(true), Document.Root, TEXT("system"),
 				Diagnostics, OutPlan.SystemPropertiesJson, SystemDefaults))
 			{
 				bOk = false;
@@ -2348,7 +2128,7 @@ namespace UE::DreamFX::Editor
 					}
 				}
 
-				if (!PlanSettings(Source->Settings, EmitterSettings, Document.Root, TEXT("emitter"),
+				if (!PlanSettings(Source->Settings, GetSettingMappings(false), Document.Root, TEXT("emitter"),
 					Diagnostics, Planned.PropertiesJson, Planned.Parent ? TSharedPtr<FJsonObject>() : EmitterDefaults))
 				{
 					bOk = false;
@@ -4869,19 +4649,17 @@ namespace UE::DreamFX::Editor
 		OutSource.Reset();
 		OutWhy.Reset();
 
-		// The same two tables the plan side writes through. A settings key that is not in them is one
+		// The same registry the plan side writes through. A settings key that is not in them is one
 		// the build would reject as unknown (DFX3020), so refusing here is not a limitation of the
 		// read path -- it is the same contract.
 		const FSettingMapping* Mapping = FindSettingMapping(SettingName, bSystemScope);
-		if (Mapping == nullptr)
+		if (!Mapping || !Mapping->CanExport())
 		{
 			TArray<FString> Available;
-			const TArrayView<const FSettingMapping> Mappings = bSystemScope
-				? TArrayView<const FSettingMapping>(SystemSettings)
-				: TArrayView<const FSettingMapping>(EmitterSettings);
+			const TArrayView<const FSettingMapping> Mappings = GetSettingMappings(bSystemScope);
 			for (const FSettingMapping& Candidate : Mappings)
 			{
-				Available.Add(Candidate.SourceName);
+				if (Candidate.CanGenerate()) { Available.Add(Candidate.SourceName); }
 			}
 			OutWhy = FString::Printf(TEXT("'%s' is not a setting the %s block writes (it writes: %s)"),
 				*SettingName, bSystemScope ? TEXT("system") : TEXT("emitter"),
@@ -4897,21 +4675,21 @@ namespace UE::DreamFX::Editor
 			return false;
 		}
 
-		const TSharedPtr<FJsonValue> Value = FindJsonPropertyByPath(Properties, Mapping->PropertyName);
+		const TSharedPtr<FJsonValue> Value = Mapping->Read(Properties);
 		if (!Value.IsValid())
 		{
 			OutWhy = FString::Printf(TEXT("the asset holds no '%s' property"), Mapping->PropertyName);
 			return false;
 		}
 
-		return RenderSettingValue(Mapping->ValueAliases, Value, OutSource, OutWhy);
+		return Mapping->RenderValue(Value, OutSource, OutWhy);
 	}
 
 	TSharedPtr<FJsonValue> FindSettingJson(const FString& SettingName, bool bSystemScope,
 		const TSharedPtr<FJsonObject>& PropertiesJson)
 	{
 		const FSettingMapping* Mapping = FindSettingMapping(SettingName, bSystemScope);
-		return Mapping != nullptr ? FindJsonPropertyByPath(PropertiesJson, Mapping->PropertyName) : nullptr;
+		return Mapping && Mapping->CanExport() ? Mapping->Read(PropertiesJson) : nullptr;
 	}
 
 	bool LowerDeclaredPropertyToJson(const FPropertyEntry& Property, bool bSystemScope,
@@ -4972,7 +4750,7 @@ namespace UE::DreamFX::Editor
 		}
 
 		const FSettingMapping* Mapping = FindSettingMapping(Property.Name, bSystemScope);
-		if (Mapping == nullptr)
+		if (!Mapping || !Mapping->CanGenerate())
 		{
 			return false;
 		}
@@ -4992,7 +4770,7 @@ namespace UE::DreamFX::Editor
 
 		if (Mapping->ValueAliases != nullptr && Json->Type == EJson::String)
 		{
-			Json = MakeShared<FJsonValueString>(ApplyValueAlias(Mapping->ValueAliases, Json->AsString()));
+			Json = MakeShared<FJsonValueString>(Mapping->ToNativeToken(Json->AsString()));
 		}
 
 		OutJson = Json;

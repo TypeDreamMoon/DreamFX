@@ -4,6 +4,7 @@
 #include "DreamFXModule.h"
 #include "Generation/DreamFXValueLowering.h"
 #include "Schema/DreamFXModuleLibrary.h"
+#include "Schema/DreamFXSettings.h"
 #include "SourceFiles/DreamFXPaths.h"
 #include "WriteBack/DreamFXSourceValue.h"
 
@@ -19,7 +20,6 @@
 #include "NiagaraSystem.h"
 #include "NiagaraTypes.h"
 #include "Misc/Paths.h"
-#include "Misc/ScopeExit.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
@@ -651,41 +651,8 @@ namespace UE::DreamFX::Editor
 		 * Only fields DreamFX knows how to write back are considered, so an export never contains a
 		 * setting the compiler would reject.
 		 */
-		/**
-		 * Reads a dotted property path out of Object, or an invalid pointer if any segment is missing.
-		 *
-		 * The mirror of the generator's SetJsonFieldByPath: a setting whose property lives inside a
-		 * struct, such as `Platforms.QualityLevelMask`, arrives as a nested object here too.
-		 */
-		TSharedPtr<FJsonValue> FindJsonValueByPath(const TSharedPtr<FJsonObject>& Object, const FString& Path)
-		{
-			if (!Object.IsValid())
-			{
-				return nullptr;
-			}
-
-			TArray<FString> Segments;
-			Path.ParseIntoArray(Segments, TEXT("."));
-			if (Segments.Num() <= 1)
-			{
-				return Object->TryGetField(Path);
-			}
-
-			TSharedPtr<FJsonObject> Current = Object;
-			for (int32 Index = 0; Index < Segments.Num() - 1; ++Index)
-			{
-				const TSharedPtr<FJsonObject>* Child = nullptr;
-				if (!Current->TryGetObjectField(Segments[Index], Child) || Child == nullptr || !Child->IsValid())
-				{
-					return nullptr;
-				}
-				Current = *Child;
-			}
-			return Current->TryGetField(Segments.Last());
-		}
-
 		void WriteChangedSettings(FWriter& Writer, const FString& Json, const FString& DefaultsJson,
-			TArrayView<const TPair<const TCHAR*, const TCHAR*>> Mappings, TArray<FString>& OutLines)
+			TArrayView<const FSettingMapping> Mappings, TArray<FString>& OutLines, TArray<FString>& OutGaps)
 		{
 			TSharedPtr<FJsonObject> Current;
 			TSharedPtr<FJsonObject> Defaults;
@@ -699,112 +666,62 @@ namespace UE::DreamFX::Editor
 			}
 			if (!Current.IsValid())
 			{
+				OutGaps.AddUnique(TEXT("invalid settings JSON from Niagara"));
 				return;
 			}
 
-			bool bWroteBox = false;
-			bool bWroteFixedBoundsFlag = false;
-			const bool bHasFixedBoundsFlag = Mappings.ContainsByPredicate(
-				[](const TPair<const TCHAR*, const TCHAR*>& Mapping) { return FCString::Strcmp(Mapping.Key, TEXT("UseFixedBounds")) == 0; });
-			ON_SCOPE_EXIT
+			TSet<FString> Emitted;
+			TArray<const TCHAR*> Companions;
+			for (const FSettingMapping& Mapping : Mappings)
 			{
-				// The generator turns the override on for a declared box unless the source says
-				// otherwise, so a box held with the flag off must say so or the rebuild makes it live.
-				bool bFlag = false;
-				if (bHasFixedBoundsFlag && bWroteBox && !bWroteFixedBoundsFlag
-					&& (!Current->TryGetBoolField(TEXT("bFixedBounds"), bFlag) || !bFlag))
-				{
-					OutLines.Add(TEXT("UseFixedBounds = false;"));
-				}
-			};
-
-			for (const TPair<const TCHAR*, const TCHAR*>& Mapping : Mappings)
-			{
-				const TSharedPtr<FJsonValue> Value = FindJsonValueByPath(Current, Mapping.Value);
+				if (!Mapping.CanExport()) { continue; }
+				const TSharedPtr<FJsonValue> Value = Mapping.Read(Current);
 				if (!Value.IsValid() || Value->IsNull())
 				{
+					if (Mapping.Kind != ESettingKind::EffectType)
+					{
+						OutGaps.AddUnique(FString::Printf(TEXT("missing setting '%s' in Niagara properties"), Mapping.PropertyName));
+					}
 					continue;
 				}
 
 				if (Defaults.IsValid())
 				{
-					const TSharedPtr<FJsonValue> Default = FindJsonValueByPath(Defaults, Mapping.Value);
+					const TSharedPtr<FJsonValue> Default = Mapping.Read(Defaults);
 					if (Default.IsValid() && FJsonValue::CompareEqual(*Value, *Default))
 					{
 						continue;
 					}
 				}
 
-				FString Text;
-				switch (Value->Type)
+				// A disabled control still owns its value. In particular, an emitter may retain
+				// a custom box while its CalculateBoundsMode is Dynamic.
+				FString Text, Why;
+				if (!Mapping.CanGenerate() || !Mapping.RenderValue(Value, Text, Why))
 				{
-				case EJson::Object:
-				{
-					// The one struct with a DSL spelling: an FBox as `box(min..., max...)`.
-					// A system retains its authored box while fixed bounds are disabled; preserve
-					// that non-default configuration for a later re-enable. Emitters still require
-					// CalculateBoundsMode=Fixed. Other object-shaped settings have no spelling.
-					//
-					// This closes what the field table's old comment called deliberate: the box was
-					// left out because this function only wrote scalars, and the cost surfaced as
-					// every rebuilt GPU mirror running with the freshly-created +/-100 default --
-					// NS_Spawn_Ninja_Root's fluid volume is 2000 units wide -- while DFX7101 warned
-					// about a FixedBounds the source really did declare, one export earlier.
-					const TSharedPtr<FJsonObject>* Box = nullptr;
-					const TSharedPtr<FJsonObject>* Min = nullptr;
-					const TSharedPtr<FJsonObject>* Max = nullptr;
-					if (!Value->TryGetObject(Box)
-						|| !(*Box)->TryGetObjectField(TEXT("Min"), Min)
-						|| !(*Box)->TryGetObjectField(TEXT("Max"), Max))
-					{
-						continue;
-					}
-					FString BoundsMode;
-					if (Current->TryGetStringField(TEXT("CalculateBoundsMode"), BoundsMode)
-						&& BoundsMode != TEXT("Fixed"))
-					{
-						continue;
-					}
-					const auto Axis = [](const TSharedPtr<FJsonObject>& Corner, const TCHAR* Name)
-					{
-						return FormatFloat(static_cast<float>(Corner->GetNumberField(Name)));
-					};
-					Text = FString::Printf(TEXT("box(%s, %s, %s, %s, %s, %s)"),
-						*Axis(*Min, TEXT("X")), *Axis(*Min, TEXT("Y")), *Axis(*Min, TEXT("Z")),
-						*Axis(*Max, TEXT("X")), *Axis(*Max, TEXT("Y")), *Axis(*Max, TEXT("Z")));
-					break;
+					OutGaps.AddUnique(FString::Printf(TEXT("setting '%s' cannot be rebuilt (%s)"),
+						Mapping.PropertyName, Mapping.CanGenerate() ? *Why : TEXT("read only")));
+					continue;
 				}
-				case EJson::Boolean:
-					Text = Value->AsBool() ? TEXT("true") : TEXT("false");
-					break;
-				case EJson::Number:
-				{
-					// JSON has one number type, so an int32 property comes back as 1337.0 and would
-					// re-import as a float -- which L7 then rejects. Integral values print as integers.
-					const double Number = Value->AsNumber();
-					Text = FMath::IsNearlyEqual(Number, FMath::RoundToDouble(Number))
-						? FString::Printf(TEXT("%lld"), static_cast<int64>(FMath::RoundToDouble(Number)))
-						: FormatFloat(static_cast<float>(Number));
-					break;
-				}
-				case EJson::String:
-				{
-					const FString Raw = Value->AsString();
-					// Enumerator names come back in their C++ spelling; the DSL aliases read better.
-					if (Raw == TEXT("CPUSim"))            { Text = TEXT("CPU"); }
-					else if (Raw == TEXT("GPUComputeSim")) { Text = TEXT("GPU"); }
-					else if (Raw == TEXT("FixedCount"))    { Text = TEXT("Fixed"); }
-					else if (Raw.StartsWith(TEXT("/")))    { Text = FString::Printf(TEXT("\"%s\""), *Raw); }
-					else                                   { Text = Raw; }
-					break;
-				}
-				default:
-					continue; // structs and arrays have no settled DSL spelling yet
-				}
+				OutLines.Add(FString::Printf(TEXT("%s = %s;"), Mapping.SourceName, *Text));
+				Emitted.Add(Mapping.PropertyName);
+				if (Mapping.CompanionBool) { Companions.AddUnique(Mapping.CompanionBool); }
+			}
 
-				OutLines.Add(FString::Printf(TEXT("%s = %s;"), Mapping.Key, *Text));
-				bWroteBox |= Value->Type == EJson::Object && FCString::Strcmp(Mapping.Key, TEXT("FixedBounds")) == 0;
-				bWroteFixedBoundsFlag |= FCString::Strcmp(Mapping.Key, TEXT("UseFixedBounds")) == 0;
+			// An implied true must not activate a retained value whose flag equals a false default.
+			for (const TCHAR* Companion : Companions)
+			{
+				if (Emitted.Contains(Companion)) { continue; }
+				bool bFlag = false;
+				const FSettingMapping* Toggle = Mappings.FindByPredicate([Companion](const FSettingMapping& Candidate)
+				{
+					return Candidate.CanExport() && Candidate.CanGenerate()
+						&& FCString::Strcmp(Candidate.PropertyName, Companion) == 0;
+				});
+				if (Toggle && Current->TryGetBoolField(Companion, bFlag) && !bFlag)
+				{
+					OutLines.Add(FString::Printf(TEXT("%s = false;"), Toggle->SourceName));
+				}
 			}
 			(void)Writer;
 		}
@@ -895,62 +812,6 @@ namespace UE::DreamFX::Editor
 				OutLines.Add(FString::Printf(TEXT("%s = %s;"), *Key, *Source));
 			}
 		}
-
-		/**
-		 * Must stay in step with `EmitterSettings` on the generator side -- the two tables are the two
-		 * halves of one contract, and a setting present in only one of them is a silent loss.
-		 *
-		 * That is not hypothetical: the writer knew `InterpolatedSpawning` and `Enabled` and the reader
-		 * did not, so a disabled emitter came back enabled and an interpolated one came back stepped,
-		 * with nothing anywhere saying so. `RequiresPersistentIDs` was in neither, and Niagara refuses
-		 * to compile a system that reads `Particles.ID` without it -- 8 of the 63 remaining rebuild
-		 * errors were that one missing checkbox (plan-v5, item A).
-		 *
-		 * `FixedBounds` earned its row the hard way: it was left out while WriteChangedSettings
-		 * only wrote scalars, and every rebuilt GPU mirror ran with the fresh-emitter +/-100
-		 * default while DFX7101 warned into a log nobody reads twice. The writer grew a box
-		 * spelling (gated on CalculateBoundsMode) and the row went in.
-		 */
-		const TPair<const TCHAR*, const TCHAR*> EmitterSettingFields[] =
-		{
-			{ TEXT("SimTarget"),            TEXT("SimTarget") },
-			{ TEXT("LocalSpace"),           TEXT("bLocalSpace") },
-			{ TEXT("Determinism"),          TEXT("bDeterminism") },
-			{ TEXT("RandomSeed"),           TEXT("RandomSeed") },
-			{ TEXT("AllocationMode"),       TEXT("AllocationMode") },
-			{ TEXT("PreAllocationCount"),   TEXT("PreAllocationCount") },
-			{ TEXT("InterpolatedSpawning"), TEXT("InterpolatedSpawnMode") },
-			{ TEXT("CalculateBoundsMode"),  TEXT("CalculateBoundsMode") },
-			{ TEXT("FixedBounds"),          TEXT("FixedBounds") },
-			{ TEXT("RequiresPersistentIDs"),TEXT("bRequiresPersistentIDs") },
-			{ TEXT("Enabled"),              TEXT("bIsEnabled") },
-			// Found by diffing all 112 properties of one emitter against its mirror: 31 in the asset,
-			// -1 in the export. Behaviourally the same while five quality levels exist, which is
-			// exactly why it would never have shown up as a build failure.
-			{ TEXT("QualityLevelMask"),     TEXT("Platforms.QualityLevelMask") },
-		};
-
-		const TPair<const TCHAR*, const TCHAR*> SystemSettingFields[] =
-		{
-			{ TEXT("WarmupTime"), TEXT("WarmupTime") },
-			// A system on a fixed tick substeps: at 1/60 against a 30Hz frame every emitter runs its
-			// update twice per frame with half the dt. Losing the flag does not break a single build
-			// and no text-level check can see it -- what it does is double every per-tick velocity
-			// contribution and halve how often drag compounds, which on NS_Spawn_Up_Root's NE_Rotate
-			// widened the whole spiral 3x and dragged the event-spawned ribbons with it. Measured:
-			// birth velocity 2273 (=136500 * 1/60) original vs 4529 (=136500 * 1/30) mirror.
-			{ TEXT("FixedTickDelta"),     TEXT("bFixedTickDelta") },
-			{ TEXT("FixedTickDeltaTime"), TEXT("FixedTickDeltaTime") },
-			// UNiagaraSystem carries its own seed and owner-velocity switch, separate from each emitter's;
-			// missing from both tables they came back as engine defaults with no fact difference anywhere but asset-diff.
-			{ TEXT("Determinism"),        TEXT("bDeterminism") },
-			{ TEXT("RandomSeed"),         TEXT("RandomSeed") },
-			{ TEXT("InitialOwnerVelocityFromActor"), TEXT("bInitialOwnerVelocityFromActor") },
-			// Preserve non-default authored bounds even while the system flag is disabled; the flag
-			// then has to be written too, because a declared box turns it on (WriteChangedSettings).
-			{ TEXT("UseFixedBounds"),     TEXT("bFixedBounds") },
-			{ TEXT("FixedBounds"),        TEXT("FixedBounds") },
-		};
 
 		/**
 		 * Names the content roots this asset depends on that are not mounted in this process.
@@ -1733,7 +1594,7 @@ namespace UE::DreamFX::Editor
 				TArray<FString> Lines;
 				WriteChangedSettings(Writer, Json, Inherited != nullptr ? Inherited->SettingsJson
 					: Defaults ? *Defaults : FString(),
-					EmitterSettingFields, Lines);
+					GetSettingMappings(false), Lines, Result.UnsupportedFeatures);
 				if (Lines.Num() > 0)
 				{
 					Writer.Line(TEXT("Settings = {"));
@@ -2374,7 +2235,7 @@ namespace UE::DreamFX::Editor
 			if (FNiagaraAdapter::GetSystemProperties(System, Json, Errors))
 			{
 				TArray<FString> Lines;
-				WriteChangedSettings(Writer, Json, FString(), SystemSettingFields, Lines);
+				WriteChangedSettings(Writer, Json, FString(), GetSettingMappings(true), Lines, Result.UnsupportedFeatures);
 				if (Lines.Num() > 0)
 				{
 					Writer.Line(TEXT("Settings = {"));
