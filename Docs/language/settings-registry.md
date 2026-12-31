@@ -145,3 +145,15 @@ After a UE 5.8 write, DreamFX reads the native records directly and compares
 them with the planned values. A mask-only edit also checks that existing
 filters stayed intact. Changed records invalidate cached Niagara platform
 selections. A mismatch fails the build before a package save.
+
+## Removing child overrides
+
+A native child stores only its own Settings declarations. An incremental build
+that changes a child setting restores the selected parent version before it
+applies the remaining declarations. The fast-edit backend rebuilds the affected
+emitter. Backends without partial structural edits rebuild the system. Ordinary
+emitters keep their settings-only update path.
+
+Restoring the parent can change a previously saved value that the new source
+no longer names. The same `DFX8018` review applies to full and incremental saves.
+To keep an override, retain its declaration in the child source.

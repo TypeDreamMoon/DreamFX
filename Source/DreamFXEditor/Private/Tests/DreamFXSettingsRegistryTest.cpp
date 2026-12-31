@@ -218,7 +218,18 @@ bool FDreamFXSettingsParentReset::RunTest(const FString& Parameters)
 	if (!TestNotNull(TEXT("native mirror data"), MirrorData)) { return false; }
 	TestTrue(TEXT("mirror keeps the native parent"), MirrorData->GetParent().Emitter == Parent);
 	TestEqual(TEXT("child default overrides parent seed"), MirrorData->RandomSeed, 0);
-	const FGenerateResult Reset = Build(*this, SourceText(Name, Parent->GetPathName(), FString(), Version));
+	UE::DreamFX::FDocument Removed;
+	UE::DreamFX::FDiagnosticSink Diagnostics;
+	if (!UE::DreamFX::FParser::ParseText(SourceText(Name, Parent->GetPathName(), FString(), Version),
+		TEXT("NativeInheritance.dfs"), Removed, Diagnostics)) { AddError(Diagnostics.FormatAll()); return false; }
+	FGenerateOptions Options;
+	Options.bSave = false;
+	Options.bForce = true;
+	Options.bIncremental = true;
+	const FGenerateResult Reset = FGenerator::Generate(Removed, Options, Diagnostics);
+	if (!TestTrue(TEXT("incremental parent reset succeeds"), Reset.bSucceeded)) { AddError(Diagnostics.FormatAll()); return false; }
+	TestTrue(TEXT("incremental reset requested"), Reset.Incremental.bRequested && !Reset.bSkipped);
+	TestTrue(TEXT("child settings cannot be applied partially"), !Reset.Incremental.bApplied || Reset.Incremental.EmittersRebuilt == 1);
 	if (!TestNotNull(TEXT("rebuilt child"), Reset.System) ||
 		!TestEqual(TEXT("one reset emitter"), Reset.System->GetEmitterHandles().Num(), 1)) { return false; }
 	const auto* Data = Reset.System->GetEmitterHandles()[0].GetEmitterData();

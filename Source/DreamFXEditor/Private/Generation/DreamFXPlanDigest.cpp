@@ -505,11 +505,14 @@ namespace UE::DreamFX::Editor
 			const bool bHasParent = !NewEmitter.Parent.IsEmpty();
 			const bool bParentChanged = OldEmitter->Parent != NewEmitter.Parent;
 			const bool bSimTargetChanged = OldEmitter->SimTarget != NewEmitter.SimTarget;
+			const bool bPropertiesChanged = OldEmitter->Properties != NewEmitter.Properties;
 
 			// An emitter built from a parent restores the parent's baseline before its stacks are
 			// rewritten, and that baseline is what an undeclared stack falls back to. The incremental
 			// path has no way to restore one stack of it, so any structural change there is whole-emitter.
-			bool bWhole = bParentChanged || bSimTargetChanged
+			// Native settings contain only child declarations. Applying the new JSON onto the
+			// old child would leave removed overrides in place, even for a nonempty patch.
+			bool bWhole = bParentChanged || bSimTargetChanged || (bHasParent && bPropertiesChanged)
 				|| (bHasParent && OldEmitter->RendererCount > 0 && NewEmitter.RendererCount == 0)
 				|| (bHasParent && (OldEmitter->EventHandlers != NewEmitter.EventHandlers
 					|| OldEmitter->SimulationStages != NewEmitter.SimulationStages));
@@ -536,7 +539,7 @@ namespace UE::DreamFX::Editor
 				continue;
 			}
 
-			Change.bProperties = OldEmitter->Properties != NewEmitter.Properties;
+			Change.bProperties = bPropertiesChanged;
 			Change.bRenderers = OldEmitter->Renderers != NewEmitter.Renderers;
 			Change.bEventHandlers = OldEmitter->EventHandlers != NewEmitter.EventHandlers;
 			Change.bSimulationStages = OldEmitter->SimulationStages != NewEmitter.SimulationStages;
