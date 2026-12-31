@@ -137,11 +137,19 @@ namespace UE::DreamFX::Editor::Channel
 				Error = TEXT("Cannot activate the CPU consumer for ") + Status;
 				return nullptr;
 			}
-			Component->AdvanceSimulation(1, Step);
 			const auto Controller = Component->GetSystemInstanceController();
-			if (!Controller || !Controller->IsValid() || !Controller->IsSolo())
+			const auto* Initial = Controller && Controller->IsValid() && Controller->IsSolo()
+				? Controller->GetSoloSystemInstance() : nullptr;
+			if (!Initial || Initial->GetAttachComponent() != Component
+				|| Initial->GetOverrideParameters() != &Component->GetOverrideParameters())
 			{
-				Error = TEXT("No active solo Niagara controller for ") + Status;
+				Error = TEXT("Missing component-owned Niagara parameter store before ticking ") + Status;
+				return nullptr;
+			}
+			Component->AdvanceSimulation(1, Step);
+			if (!Controller->IsValid() || Controller != Component->GetSystemInstanceController())
+			{
+				Error = TEXT("Niagara controller changed during the CPU step for ") + Status;
 				return nullptr;
 			}
 			Controller->WaitForConcurrentTickAndFinalize();
