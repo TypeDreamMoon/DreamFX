@@ -39,6 +39,7 @@
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Input/SMultiLineEditableTextBox.h"
 #include "Widgets/Input/SSpinBox.h"
+#include "Widgets/Input/SSearchBox.h"
 #include "Widgets/SWindow.h"
 #include "Widgets/Text/STextBlock.h"
 #include "Workbench/DreamFXTemplates.h"
@@ -298,7 +299,7 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 					const bool bDirty = Original->GetOutermost()->IsDirty();
 					if (!Click(TEXT("Review")) || !CheckScope(TEXT("AssetOutline"), TEXT("system"), TEXT("managed"))
 						|| !Click(TEXT("InspectFields")) || !Shown(TEXT("ScopeFieldList")) || Shown(TEXT("ScopeDetails"))
-						|| !Capture(TEXT("SystemFields_") + RunId)
+						|| !Capture(TEXT("SystemFields_") + RunId) || !CheckFieldSearch()
 						|| !Click(TEXT("InspectFields")) || !Shown(TEXT("ScopeDetails")) || Shown(TEXT("ScopeFieldList"))
 						|| !CheckScope(TEXT("SourceOutline"), TEXT("/user/Size"), TEXT("float Size = 7.0")))
 					{
@@ -437,6 +438,23 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 			const auto Details = StaticCastSharedPtr<SMultiLineEditableTextBox>(Find(Window, TEXT("ScopeDetails"), true));
 			return Row && Details && Details->GetText().ToString().Contains(Expected)
 				&& Details->GetText().ToString().Contains(TEXT("revision"));
+		}
+
+		bool CheckFieldSearch()
+		{
+			const auto Search = StaticCastSharedPtr<SSearchBox>(Find(Window, TEXT("FieldSearch"), true));
+			const auto Count = StaticCastSharedPtr<STextBlock>(Find(Window, TEXT("FieldMatchCount"), true));
+			if (!Search || !Count) { return false; }
+			const FText Total = Count->GetText();
+			Search->SetText(FText::FromString(TEXT("  warmuptime ")));
+			const auto Name = StaticCastSharedPtr<STextBlock>(Find(Window, TEXT("FieldName"), true));
+			const auto Value = StaticCastSharedPtr<STextBlock>(Find(Window, TEXT("FieldValue"), true));
+			if (!Name || !Value || Name->GetText().ToString() != TEXT("WarmupTime") || Value->GetText().IsEmpty()
+				|| Count->GetText().ToString() != TEXT("1") || Shown(TEXT("NoFieldMatches"))) { return false; }
+			Search->SetText(FText::FromString(TEXT("missing_DreamFX_setting")));
+			if (Shown(TEXT("FieldName")) || !Shown(TEXT("NoFieldMatches"))) { return false; }
+			Search->SetText(FText::GetEmpty());
+			return !Shown(TEXT("NoFieldMatches")) && Shown(TEXT("FieldName")) && Count->GetText().EqualTo(Total);
 		}
 
 		bool EnterValue(const FString& Value)

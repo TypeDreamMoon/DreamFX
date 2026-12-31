@@ -35,7 +35,11 @@ and a declaration that changed since the list was read. Refresh the outline to r
 
 **Fields** shows the settings registry for a system or emitter. On a module or input
 it queries the active stack on an isolated system, including enum choices and the
-effects of static switches. Hover over an input for its options. The selected input
+effects of static switches. Search by name, type, displayed value or native property.
+The search runs on the current read, without recompiling or changing the selection.
+Source rows show declared values. Asset rows show the captured native text. Hover to
+inspect a long value, declaration line or input options. Export and build labels refer
+to DreamFXLang support. They do not enable editing a live field. The selected input
 is highlighted using the editor theme. Choose **Details** to return to the same
 declaration and resume a pending edit. A changed revision requires another read.
 

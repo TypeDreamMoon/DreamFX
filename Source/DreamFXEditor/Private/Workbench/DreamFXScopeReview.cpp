@@ -11,6 +11,7 @@
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
 #include "Widgets/Input/SCheckBox.h"
+#include "Widgets/Input/SSearchBox.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Input/SMultiLineEditableTextBox.h"
 #include "Workbench/DreamFXTuning.h"
@@ -218,6 +219,7 @@ namespace UE::DreamFX::Editor
 		const bool bInputs = Selection.Schema->HasField(TEXT("inputs"));
 		const auto& Fields = Selection.Schema->GetArrayField(bInputs ? TEXT("inputs") : TEXT("fields"));
 		TSharedRef<SScrollBox> Rows = SNew(SScrollBox).Tag("ScopeFieldList");
+		TArray<TPair<FString, TWeakPtr<SWidget>>> SearchRows;
 		int32 Shown = 0;
 		for (const auto& Item : Fields)
 		{
@@ -228,50 +230,101 @@ namespace UE::DreamFX::Editor
 			const bool bSelected = Row->HasField(TEXT("selected")) && Row->GetBoolField(TEXT("selected"));
 			FString Type;
 			Row->TryGetStringField(bInputs ? TEXT("type") : TEXT("kind"), Type);
-			FString Value;
+			FString Value, Origin, Access, Hint;
+			Row->TryGetStringField(TEXT("value"), Value);
+			Row->TryGetStringField(TEXT("valueState"), Origin);
+			Row->TryGetStringField(TEXT("reason"), Hint);
 			if (bInputs)
 			{
-				Row->TryGetStringField(TEXT("value"), Value);
 				if (!bVisible) { Value = WB("当前隐藏", "Hidden").ToString(); }
 				else if (Row->GetBoolField(TEXT("dynamic"))) { Value = WB("动态输入", "Dynamic").ToString(); }
-				else if (bStatic) { Value = WB("静态开关", "Switch").ToString() + (Value.IsEmpty() ? FString() : TEXT("   ") + Value); }
+				if (bStatic) { Access = WB("静态开关", "Static switch").ToString(); }
 			}
 			else
 			{
 				const bool bExport = Row->GetBoolField(TEXT("canExport")), bGenerate = Row->GetBoolField(TEXT("canGenerate"));
-				Value = (bExport && bGenerate ? WB("读写", "Read / write") : bExport ? WB("只读", "Read only")
-					: bGenerate ? WB("仅生成", "Generate only") : WB("不可用", "Unavailable")).ToString();
+				Access = (bExport && bGenerate ? WB("可导出和生成", "Export and build") : bExport ? WB("仅导出", "Export only")
+					: bGenerate ? WB("仅生成", "Build only") : WB("不可用", "Unavailable")).ToString();
+				if (Origin == TEXT("undeclared")) { Value = WB("未声明", "Undeclared").ToString(); }
+				else if (Origin == TEXT("ambiguous")) { Value = WB("声明不唯一", "Ambiguous").ToString(); }
+				else if (Origin == TEXT("unavailable")) { Value = WB("无快照值", "Unresolved").ToString(); }
+				FString Path;
+				if (Row->TryGetStringField(TEXT("path"), Path)) { Hint = Hint.IsEmpty() ? Path : Path + TEXT("\n") + Hint; }
+				FString Declaration;
+				int32 Line = 0;
+				if (Row->TryGetStringField(TEXT("declaration"), Declaration) && Row->TryGetNumberField(TEXT("line"), Line))
+				{
+					Hint += TEXT("\n") + Declaration + FString::Printf(TEXT("  ·  %d"), Line);
+				}
 			}
-			const FString Summary = Type + (Value.IsEmpty() ? FString() : TEXT("    ·    ") + Value);
-			FString Hint;
-			Row->TryGetStringField(TEXT("reason"), Hint);
 			const TArray<TSharedPtr<FJsonValue>>* Choices = nullptr;
-			if (Row->TryGetArrayField(TEXT("choices"), Choices))
+			if (Row->TryGetArrayField(TEXT("choices"), Choices) || Row->TryGetArrayField(TEXT("nativeTokens"), Choices))
 			{
 				for (const auto& Choice : *Choices) { Hint += (Hint.IsEmpty() ? TEXT("") : TEXT("  ·  ")) + Choice->AsString(); }
 			}
-			if (Hint.IsEmpty()) { Row->TryGetStringField(TEXT("path"), Hint); }
-			const FString Tip = Name + TEXT("\n") + Summary + (Hint.IsEmpty() ? FString() : TEXT("\n") + Hint);
-			Rows->AddSlot().Padding(0,0,3,4)
-			[
-				SNew(SBorder).BorderImage(bSelected ? &T.ActiveCard : &T.Card).Padding(FMargin(9,6))
+			const FString Summary = Type + (Access.IsEmpty() ? FString() : TEXT("    ·    ") + Access);
+			const FString Tip = Name + TEXT("\n") + Summary + (Value.IsEmpty() ? FString() : TEXT("\n") + Value)
+				+ (Hint.IsEmpty() ? FString() : TEXT("\n") + Hint);
+			const bool bPresent = bInputs ? bVisible : Row->HasField(TEXT("value"));
+			const FString SingleLine = Value.Replace(TEXT("\r"), TEXT(" ")).Replace(TEXT("\n"), TEXT(" "));
+			const auto ItemView = SNew(SBorder).BorderImage(bSelected ? &T.ActiveCard : &T.Card).Padding(FMargin(9,6))
 				.ToolTipText(FText::FromString(Tip))
 				[
 					SNew(SVerticalBox)
 					+ SVerticalBox::Slot().AutoHeight()
-					[ SNew(STextBlock).Text(FText::FromString(Name)).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
-						.Font(FTheme::Font(10, true)).ColorAndOpacity(!bVisible ? T.Muted : bSelected || bStatic ? T.Accent : T.Text) ]
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(.60f).VAlign(VAlign_Center)
+						[ SNew(STextBlock).Tag("FieldName").Text(FText::FromString(Name)).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
+							.Font(FTheme::Font(10, true)).ColorAndOpacity(!bVisible ? T.Muted : bSelected || bStatic ? T.Accent : T.Text) ]
+						+ SHorizontalBox::Slot().FillWidth(.40f).VAlign(VAlign_Center).Padding(6,0,0,0)
+						[ SNew(STextBlock).Tag("FieldValue").Text(FText::FromString(SingleLine)).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
+							.Justification(ETextJustify::Right).Font(FTheme::Font(10, bPresent))
+							.ColorAndOpacity(Origin == TEXT("ambiguous") ? T.Warning : bPresent ? T.Accent : T.Muted) ]
+					]
 					+ SVerticalBox::Slot().AutoHeight().Padding(0,2,0,0)
 					[ SNew(STextBlock).Text(FText::FromString(Summary)).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
 						.Font(FTheme::Font(9)).ColorAndOpacity(T.Soft) ]
-				]
-			];
+				];
+			Rows->AddSlot().Padding(0,0,3,4)[ ItemView ];
+			SearchRows.Emplace(Tip, TWeakPtr<SWidget>(ItemView));
 			Shown += bVisible;
 		}
-		const FText Count = FText::Format(bInputs ? WB("{0} / {1} 项输入可见", "{0} of {1} inputs visible")
-			: WB("共 {1} 项设置", "{1} settings"), FText::AsNumber(Shown), FText::AsNumber(Fields.Num()));
+		const FText Description = bInputs
+			? FText::Format(WB("{0} / {1} 项输入可见", "{0} of {1} inputs visible"), FText::AsNumber(Shown), FText::AsNumber(Fields.Num()))
+			: Selection.bSource ? WB("源码声明", "Declared in source") : WB("当前资产快照", "Live asset snapshot");
+		const auto MatchCount = SNew(STextBlock).Tag("FieldMatchCount").Font(FTheme::Font(9))
+			.ColorAndOpacity(T.Soft).Text(FText::AsNumber(Fields.Num()));
+		const auto Empty = SNew(STextBlock).Tag("NoFieldMatches").ColorAndOpacity(T.Muted).Font(FTheme::Font(10))
+			.Text(WB("没有匹配的字段", "No matching fields")).Visibility(Fields.IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed);
+		const auto Search = SNew(SSearchBox).Tag("FieldSearch").DelayChangeNotificationsWhileTyping(false)
+			.HintText(WB("搜索字段、类型或值", "Find a field, type or value"))
+			.OnTextChanged_Lambda([Rows, MatchCount, Empty, Items = MoveTemp(SearchRows)](const FText& Text)
+			{
+				const FString Filter = Text.ToString().TrimStartAndEnd();
+				int32 Matches = 0;
+				for (const auto& Pair : Items)
+				{
+					if (const auto Item = Pair.Value.Pin())
+					{
+						const bool bMatch = Filter.IsEmpty() || Pair.Key.Contains(Filter, ESearchCase::IgnoreCase);
+						Item->SetVisibility(bMatch ? EVisibility::Visible : EVisibility::Collapsed);
+						Matches += bMatch;
+					}
+				}
+				MatchCount->SetText(FText::AsNumber(Matches));
+				Empty->SetVisibility(Matches ? EVisibility::Collapsed : EVisibility::Visible);
+				Rows->ScrollToStart();
+			});
 		return SNew(SVerticalBox)
-			+ SVerticalBox::Slot().AutoHeight().Padding(0,0,0,8)[ Label(Count, T.Soft, 9, true) ]
+			+ SVerticalBox::Slot().AutoHeight()[ Search ]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0,6,6,6)
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(1)[ Label(Description, T.Soft, 9, true) ]
+				+ SHorizontalBox::Slot().AutoWidth()[ MatchCount ]
+			]
+			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0,4)[ Empty ]
 			+ SVerticalBox::Slot().FillHeight(1)[ Rows ];
 	}
 
