@@ -178,3 +178,12 @@ saved-package reloads and compares incremental writes to full builds. `DreamFX.E
 covers the self token, two emitters raising the same event, a renamed source, a disabled module
 and the standalone export gap. Disabling a module only skips that call. A handler configured
 to spawn particles can still spawn them even when its module is disabled.
+
+Run `DreamFX.Reorder.StageShaderMap` with a graphics RHI on UE 5.8 or later.
+It builds the [two-stage fixture](../../Tests/Corpus/RoundTrip/SimulationStage.dfs)
+in memory. The compiler emits its built-in particle dispatch followed by Settle.
+Enabling Sharpen and moving it first puts its four iterations ahead of Settle.
+Restoring the order and disabling Sharpen removes it from the compiled list.
+Each step checks the live compute ShaderMap, script identity, native usage IDs and
+compiled metadata. This test covers the dispatch plan. Check the rendered result
+separately for effects that depend on the simulated output.

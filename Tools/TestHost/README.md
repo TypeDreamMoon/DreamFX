@@ -81,8 +81,15 @@ The host targets use the selected UnrealBuildTool's current build and include-or
 Run the editor build against the engine you intend to test, with `-NoEngineChanges` and
 the explicit project path. Pass the same engine to the driver. Keep a single writer per
 host. When changing versions, finish the previous editor session and build the editor
-target again. Do not save established samples from a newer engine into an older engine's
-test set. Use fresh package paths for a compatibility check.
+target again. Request `-ForceHeaderGeneration -NoUBTMakefiles` on the first build after
+changing engine versions. A changed makefile version alone can leave reflected types
+with the previous engine's generated constructor signatures. Check the build log for
+a fresh UnrealHeaderTool run if the compiler points into `Inc/DreamFXEditor/UHT`.
+
+Do not resave a newer engine's sample packages in an older engine. Use fresh package
+paths for compatibility checks and record any registry warnings separately. Two
+installed builds can also share `MarketplaceRules.dll`. If a different build holds
+that file, let it finish before retrying. Leave its process and build files intact.
 
 A successful build establishes that the module linked. Record the [capability report](../../Docs/tools/capabilities.md),
 the actual tests completed and graphics results separately.
@@ -93,8 +100,12 @@ the actual tests completed and graphics results separately.
 $Engine = '<EngineDir>'
 $Proj   = '<HostDir>\DreamFXTestHost.uproject'
 
-& "$Engine\Engine\Build\BatchFiles\Build.bat" DreamFXTestHostEditor Win64 Development "-Project=$Proj" -WaitMutex -NoHotReloadFromIDE -NoEngineChanges
-pwsh -NoProfile -File <HostDir>\Plugins\DreamFX\.skill\ci.ps1 -Project $Proj
+& "$Engine\Engine\Build\BatchFiles\Build.bat" DreamFXTestHostEditor Win64 Development "-Project=$Proj" -WaitMutex -NoHotReloadFromIDE -NoEngineChanges -ForceHeaderGeneration -NoUBTMakefiles
+$code = $LASTEXITCODE
+if ($code) { throw "Host build failed with exit code $code" }
+& pwsh -NoProfile -File '<HostDir>\Plugins\DreamFX\.skill\ci.ps1' -Project $Proj -Engine $Engine
+$code = $LASTEXITCODE
+if ($code) { throw "CI failed with exit code $code" }
 ```
 
 Every `.skill/dfx.ps1` command takes `-Project` the same way (and finds the host by itself when it is run
