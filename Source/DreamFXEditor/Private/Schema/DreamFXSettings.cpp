@@ -23,7 +23,7 @@ namespace UE::DreamFX::Editor
 		// Keep the historical export order. Source, asset and editor queries share these rows.
 		const FSettingMapping SystemSettings[] =
 		{
-			{ TEXT("EffectType"), TEXT("EffectType"), ESettingOwner::System, ESettingKind::EffectType },
+			{ TEXT("EffectType"), TEXT("EffectType"), ESettingOwner::System, ESettingKind::EffectType, nullptr, nullptr, ESettingAccess::RoundTrip, true },
 			{ TEXT("WarmupTime"), TEXT("WarmupTime"), ESettingOwner::System, ESettingKind::Float },
 			{ TEXT("FixedTickDelta"), TEXT("bFixedTickDelta"), ESettingOwner::System, ESettingKind::Bool },
 			{ TEXT("FixedTickDeltaTime"), TEXT("FixedTickDeltaTime"), ESettingOwner::System, ESettingKind::Float },

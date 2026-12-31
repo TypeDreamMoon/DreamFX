@@ -544,8 +544,9 @@ namespace UE::DreamFX::Editor
 				return Reject(TEXT("the package is missing or its content root is not mounted"));
 			}
 			const FString ObjectPath = Resolved + TEXT(".") + FPackageName::GetShortName(Resolved);
-			UObject* Found = StaticLoadObject(UObject::StaticClass(), nullptr, *ObjectPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
-			if (!IsValid(Found) || !Found->IsA<UNiagaraEffectType>() || !Found->IsAsset())
+			UObject* Found = StaticLoadObject(UObject::StaticClass(), nullptr, *ObjectPath, nullptr, LOAD_NoWarn | LOAD_Quiet | LOAD_NoRedirects);
+			if (!IsValid(Found) || !Found->IsA<UNiagaraEffectType>() || !Found->IsAsset()
+				|| Found->GetPathName() != ObjectPath)
 			{
 				return Reject(TEXT("the declared asset is not a Niagara Effect Type"));
 			}

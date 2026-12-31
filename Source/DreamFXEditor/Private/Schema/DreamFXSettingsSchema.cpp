@@ -263,7 +263,9 @@ namespace UE::DreamFX::Editor
 			FString Text;
 			return SettingsRecords::Render(*this, Value, Text, Why);
 		}
-		if (!bReviewImplicitReset) { return true; }
+		// The asset path and class have their own checks in ResolveEffectType. The CDO
+		// can expose a null object (or a wrapper) as the default for the same field.
+		if (Kind == ESettingKind::EffectType || !bReviewImplicitReset) { return true; }
 		const FProperty* Property = ResolveProperty(Why);
 		if (!Property) { return false; }
 		if (Kind == ESettingKind::Bool && Value && Value->Type == EJson::Boolean) { return true; }

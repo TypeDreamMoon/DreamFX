@@ -689,9 +689,11 @@ namespace UE::DreamFX::Editor
 					const UNiagaraEffectType* Type = System->GetEffectType();
 					if (!Type) { continue; }
 					const FString Path = Type->GetPathName();
-					if (!Type->IsAsset() || !FPackageName::DoesPackageExist(Type->GetOutermost()->GetName()))
+					const FString Package = Type->GetOutermost()->GetName();
+					if (!Type->IsAsset() || !FPackageName::DoesPackageExist(Package)
+						|| Path != Package + TEXT(".") + FPackageName::GetShortName(Package))
 					{
-						OutGaps.AddUnique(FString::Printf(TEXT("system EffectType '%s' is not a saved asset"), *Path));
+						OutGaps.AddUnique(FString::Printf(TEXT("system EffectType '%s' is not a saved top-level asset matching its package"), *Path));
 						continue;
 					}
 					OutLines.Add(FString::Printf(TEXT("%s = \"%s\";"), Mapping.SourceName, *Path));
