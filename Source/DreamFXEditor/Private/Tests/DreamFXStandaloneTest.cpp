@@ -280,8 +280,8 @@ bool FDreamFXStandaloneParentTest::RunTest(const FString& Parameters)
 		SharedData->GetParent().Emitter == BaseObject && SharedData->GetParent().Version == BaseVersion
 		&& SharedData->bLocalSpace && SharedData->RandomSeed == 81 && BaseObject->GetLatestEmitterData()->RandomSeed == 71);
 	TestTrue(TEXT("inherited renderer belongs to the new version"), SharedData->GetRenderers().Num() == 1
-		&& SharedData->GetRenderer(0) && SharedData->GetRenderer(0)->OuterEmitterVersion == SharedVersion
-		&& SharedData->GetRenderer(0)->IsIn(SharedObject));
+		&& SharedData->GetRenderers()[0] && SharedData->GetRenderers()[0]->OuterEmitterVersion == SharedVersion
+		&& SharedData->GetRenderers()[0]->IsIn(SharedObject));
 	for (const FString& Package : {First, Second})
 	{
 		UNiagaraSystem* System = LoadObject<UNiagaraSystem>(nullptr, *ObjectPath(Package));

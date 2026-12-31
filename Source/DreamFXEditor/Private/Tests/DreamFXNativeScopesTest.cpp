@@ -166,12 +166,12 @@ bool FDreamFXNativeScopeConflictTest::RunTest(const FString& Parameters)
 	const FNiagaraEmitterHandle& Handle = System->GetEmitterHandles()[0];
 	const FVersionedNiagaraEmitter Instance = Handle.GetInstance();
 	const FVersionedNiagaraEmitterData* Data = Handle.GetEmitterData();
-	if (!Data || !Data->GetRenderer(0) || !Instance.Emitter || !Instance.Emitter->IsIn(System.Get()))
+	if (!Data || Data->GetRenderers().IsEmpty() || !Data->GetRenderers()[0] || !Instance.Emitter || !Instance.Emitter->IsIn(System.Get()))
 	{
 		AddError(TEXT("Expected a local emitter with a renderer."));
 		return false;
 	}
-	UNiagaraRendererProperties* Second = Data->GetRenderer(0)->StaticDuplicateWithNewMergeId(Instance.Emitter);
+	UNiagaraRendererProperties* Second = Data->GetRenderers()[0]->StaticDuplicateWithNewMergeId(Instance.Emitter);
 	Instance.Emitter->AddRenderer(Second, Instance.Version);
 	const FObject Request = MakeShared<FJsonObject>();
 	Request->SetStringField(TEXT("asset"), System->GetPathName());
