@@ -62,3 +62,41 @@ Inspect both `saved` and `reloaded`. A failed move retains the staged file for i
 If verification fails after the move, the saved package remains at the target. Inspect it
 before selecting a fresh target. No rollback deletes an existing asset. Run
 `DreamFX.Native.Channel.CreateReload` for the review, save, reload and collision tests.
+
+## Send and receive a typed record
+
+Use the expected consumer schema, including order, when probing an existing asset.
+That lets the service catch a renamed field or a type change before sending any data.
+
+```json
+{
+  "action": "channelProbe",
+  "asset": "/Game/FX/NDC_Hit",
+  "channelType": "Global",
+  "fields": [
+    {"name":"HitId","type":"int"},
+    {"name":"Strength","type":"float"},
+    {"name":"Active","type":"bool"},
+    {"name":"Origin","type":"position"},
+    {"name":"Velocity","type":"vector"}
+  ],
+  "payload": {
+    "HitId": -17, "Strength": 2.625, "Active": true,
+    "Origin": [50000000.125,-100.5,7.75], "Velocity": [-1.5,2.5,3.5]
+  }
+}
+```
+
+Each field requires one JSON value of the declared type. Integers must fit signed int32.
+Numeric strings, fractional integers, non-finite values and extra keys are rejected.
+Both positions and vectors use three finite numbers, but use distinct native accessors.
+Game-side Niagara floats use double precision.
+
+The probe creates a native writer and reader in a private preview world. It checks for an
+empty reader, writes one game-visible record, ticks the channel handler and reads the
+current frame. A successful response includes `transport` set to `game`, `records` set to
+one and `received` with every independently read value. The probe does not publish to
+a running game or persist consumer graphs. It covers game-side Niagara communication.
+CPU particle consumers, GPU simulation, visual output and cross-frame timing remain
+outside this check. Run `DreamFX.Native.Channel.TypedPayload` for two distinct records
+in separate worlds after missing, renamed, retyped and malformed input failures.

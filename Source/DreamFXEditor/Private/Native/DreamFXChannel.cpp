@@ -268,6 +268,21 @@ namespace UE::DreamFX::Editor
 			Describe(*Asset, *Result);
 			return true;
 		}
+		if (Action == TEXT("channelProbe"))
+		{
+			FDeclaration Decl;
+			Request->TryGetStringField(TEXT("asset"), Decl.Package);
+			const TSharedPtr<FJsonObject>* Payload;
+			if (Request->HasField(TEXT("target")) || !Request->TryGetObjectField(TEXT("payload"), Payload) || !Payload->IsValid())
+			{
+				Error = TEXT("channelProbe requires an asset, its expected schema and one payload object.");
+				return false;
+			}
+			if (!ParseDeclaration(*Request, Decl, Error)) { return false; }
+			auto* Asset = ResolveAsset(Decl.Package, Error);
+			if (!Asset || !Decl.Matches(Asset, Error)) { return false; }
+			return Probe(Decl, *Asset, **Payload, *Result, Error);
+		}
 		if (Action == TEXT("channelPreview") || Action == TEXT("channelCreate"))
 		{
 			if (!INiagaraModule::DataChannelsEnabled() || !Storage.Resolve())

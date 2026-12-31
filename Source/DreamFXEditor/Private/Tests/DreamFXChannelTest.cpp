@@ -176,5 +176,71 @@ bool FDreamFXChannelCreateTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Read and conflict leave disk unchanged"), Fixture.SavedHash == FMD5Hash::HashFile(*Fixture.Filename));
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXChannelProbeTest,
+	"DreamFX.Native.Channel.TypedPayload",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXChannelProbeTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	ChannelTests::FFixture Fixture;
+	FString Error;
+	auto Request = ChannelTests::Declaration(Fixture.Package);
+	Request->RemoveField(TEXT("target"));
+	Request->SetStringField(TEXT("action"), TEXT("channelProbe"));
+	Request->SetStringField(TEXT("asset"), Fixture.Package);
+	auto Payload = MakeShared<FJsonObject>();
+	Payload->SetNumberField(TEXT("HitId"), -17);
+	Payload->SetNumberField(TEXT("Strength"), 2.625);
+	Payload->SetBoolField(TEXT("Active"), true);
+	auto SetTriple = [&](const TCHAR* Name, double X, double Y, double Z)
+	{
+		TArray<TSharedPtr<FJsonValue>> Triple;
+		for (double Value : {X, Y, Z}) { Triple.Add(MakeShared<FJsonValueNumber>(Value)); }
+		Payload->SetArrayField(Name, MoveTemp(Triple));
+	};
+	SetTriple(TEXT("Origin"), 50000000.125, -100.5, 7.75);
+	SetTriple(TEXT("Velocity"), -1.5, 2.5, 3.5);
+	Request->SetObjectField(TEXT("payload"), Payload);
+	TestFalse(TEXT("Missing asset blocks consumer"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
+	if (!Fixture.CreateAsset(Error)) { AddError(Error); return false; }
+	ON_SCOPE_EXIT { TestTrue(TEXT("Delete only the unchanged probe fixture"), Fixture.RemoveOwnFile()); };
+	const auto& Fields = Request->GetArrayField(TEXT("fields"));
+	Fields[0]->AsObject()->SetStringField(TEXT("name"), TEXT("NewId"));
+	TestFalse(TEXT("Consumer with renamed field rejected"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
+	TestTrue(TEXT("Both names identified"), Error.Contains(TEXT("HitId")) && Error.Contains(TEXT("NewId")));
+	Fields[0]->AsObject()->SetStringField(TEXT("name"), TEXT("HitId"));
+	Fields[3]->AsObject()->SetStringField(TEXT("type"), TEXT("vector"));
+	TestFalse(TEXT("Position is not a vector"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
+	TestTrue(TEXT("Changed type identified"), Error.Contains(TEXT("Origin")));
+	Fields[3]->AsObject()->SetStringField(TEXT("type"), TEXT("position"));
+	Payload->SetStringField(TEXT("HitId"), TEXT("17"));
+	TestFalse(TEXT("String coercion rejected"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
+	Payload->SetNumberField(TEXT("HitId"), 17.5);
+	TestFalse(TEXT("Fractional integer rejected"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
+	Payload->SetNumberField(TEXT("HitId"), -17);
+	Payload->SetBoolField(TEXT("Extra"), true);
+	TestFalse(TEXT("Unknown value rejected"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
+	Payload->RemoveField(TEXT("Extra"));
+	for (int32 Pass = 0; Pass < 2; ++Pass)
+	{
+		Payload->SetNumberField(TEXT("HitId"), -17 + Pass);
+		auto Result = MakeShared<FJsonObject>();
+		if (!RunChannelAction(Request, Result, Error)) { AddError(Error); return false; }
+		TestEqual(TEXT("Exactly one record"), Result->GetNumberField(TEXT("records")), 1.0);
+		const auto& Received = Result->GetObjectField(TEXT("received"));
+		if (!TestTrue(TEXT("Returned reader values"), Received.IsValid())) { return false; }
+		TestEqual(TEXT("Current record"), Received->GetNumberField(TEXT("HitId")), -17.0 + Pass);
+		TestEqual(TEXT("Native scalar"), Received->GetNumberField(TEXT("Strength")), 2.625);
+		TestTrue(TEXT("Boolean flag"), Received->GetBoolField(TEXT("Active")));
+		const auto& Origin = Received->GetArrayField(TEXT("Origin"));
+		const auto& Velocity = Received->GetArrayField(TEXT("Velocity"));
+		if (!TestTrue(TEXT("Complete triples"), Origin.Num() == 3 && Velocity.Num() == 3)) { return false; }
+		TestEqual(TEXT("Large-world precision"), Origin[0]->AsNumber(), 50000000.125);
+		TestEqual(TEXT("Distinct velocity"), Velocity[2]->AsNumber(), 3.5);
+	}
+	return true;
+}
 #endif
 #endif
