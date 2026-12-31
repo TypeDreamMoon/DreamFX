@@ -10,6 +10,7 @@
 #include "Native/DreamFXNativeService.h"
 #include "DynamicRHI.h"
 #include "RHI.h"
+#include "Policies/CondensedJsonPrintPolicy.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "SourceFiles/DreamFXPaths.h"
@@ -72,6 +73,64 @@ namespace UE::DreamFX::Editor::Mcp
 			}
 		}
 		return DefaultAddress == TEXT("127.0.0.1") || DefaultAddress.Equals(TEXT("localhost"), ESearchCase::IgnoreCase);
+	}
+
+	FString EncodeHttp(const FObject& Object)
+	{
+		FString Text;
+		const auto Writer = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Text);
+		return FJsonSerializer::Serialize(Object, Writer) ? Text : FString();
+	}
+
+	static bool Fits(const FObject& Object, int32 Budget)
+	{
+		const FString Text = EncodeHttp(Object);
+		return !Text.IsEmpty() && FTCHARToUTF8(*Text).Length() <= Budget;
+	}
+
+	bool FitOutline(const FObject& Envelope, int32 Budget)
+	{
+		// Measure the exact GET /jobs/... response, including the echoed request ID,
+		// UTF-8, escaping, metadata and any new nextOffset on a formerly final page.
+		const TSharedPtr<FJsonObject>* Result = nullptr;
+		const TSharedPtr<FJsonObject>* Data = nullptr;
+		const TSharedPtr<FJsonObject>* Native = nullptr;
+		const TArray<TSharedPtr<FJsonValue>>* Scopes = nullptr;
+		int32 Offset = 0, Total = 0;
+		if (!Envelope->TryGetObjectField(TEXT("result"), Result) || !Result->IsValid()
+			|| !(*Result)->TryGetObjectField(TEXT("data"), Data) || !Data->IsValid()
+			|| !(*Data)->TryGetObjectField(TEXT("native"), Native) || !Native->IsValid()
+			|| !(*Native)->TryGetArrayField(TEXT("scopes"), Scopes) || Scopes->IsEmpty()
+			|| !(*Native)->TryGetNumberField(TEXT("offset"), Offset) || Offset < 0
+			|| !(*Native)->TryGetNumberField(TEXT("total"), Total) || Total <= Offset
+			|| Scopes->Num() > Total - Offset)
+		{
+			return false;
+		}
+		if (Fits(Envelope, Budget)) { return true; }
+		const auto Rows = *Scopes;
+		const auto Page = *Native;
+		auto SetCount = [&](int32 Count)
+		{
+			TArray<TSharedPtr<FJsonValue>> Kept;
+			Kept.Append(Rows.GetData(), Count);
+			Page->SetArrayField(TEXT("scopes"), MoveTemp(Kept));
+			Page->SetNumberField(TEXT("nextOffset"), Offset + Count);
+			if (Page->HasField(TEXT("truncated"))) { Page->SetBoolField(TEXT("truncated"), true); }
+		};
+		// All shorter prefixes require the same continuation fields. Trim whole
+		// rows only. Never advance past a row that did not reach the client.
+		int32 Best = 0, High = Rows.Num() - 1;
+		while (Best < High)
+		{
+			const int32 Count = Best + (High - Best + 1) / 2;
+			SetCount(Count);
+			if (Fits(Envelope, Budget)) { Best = Count; }
+			else { High = Count - 1; }
+		}
+		if (Best == 0) { return false; }
+		SetCount(Best);
+		return true;
 	}
 
 	static FObject ResultBody(bool bOk, const FString& Reason, FString Summary)
@@ -249,14 +308,24 @@ namespace UE::DreamFX::Editor::Mcp
 			Code = 409;
 			return Refuse(TEXT("busy"), TEXT("Another DreamFX operation is active."));
 		}
+		const auto Reply = MakeShared<FJsonObject>();
+		const FString JobId = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+		Reply->SetStringField(TEXT("id"), Request->GetStringField(TEXT("requestId")));
+		Reply->SetStringField(TEXT("job"), JobId);
+		if (Name == TEXT("outline"))
+		{
+			int32 Budget = 16384;
+			Request->TryGetNumberField(TEXT("budgetBytes"), Budget);
+			if (Budget < 1024 || Budget > 1048576 || !Fits(Reply, Budget))
+			{
+				return Refuse(TEXT("bad-args"), TEXT("Use budgetBytes from 1024 to 1048576 and an id that fits the budget."));
+			}
+		}
 		if (Jobs.Num() >= 8) { Jobs.RemoveAt(0); }
 		FJob& Job = Jobs.AddDefaulted_GetRef();
-		Job.Id = Pending = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+		Job.Id = Pending = JobId;
 		Job.State = TEXT("queued");
 		Job.Request = Request;
-		const auto Reply = MakeShared<FJsonObject>();
-		Reply->SetStringField(TEXT("id"), Request->GetStringField(TEXT("requestId")));
-		Reply->SetStringField(TEXT("job"), Pending);
 		Code = 202;
 		return Reply;
 	}
@@ -391,6 +460,17 @@ namespace UE::DreamFX::Editor::Mcp
 			Job.Result->SetArrayField(TEXT("diagnostics"), Response->GetArrayField(TEXT("diagnostics")));
 			DescribeWrites(Job.Result.ToSharedRef(), Response.ToSharedRef());
 			Job.State = bOk ? TEXT("done") : TEXT("failed");
+			if (bOk && Job.Request->GetStringField(TEXT("action")) == TEXT("outline"))
+			{
+				int32 Budget = 16384, Code = 0;
+				Job.Request->TryGetNumberField(TEXT("budgetBytes"), Budget);
+				if (!FitOutline(Poll(Job.Id, false, Code), Budget))
+				{
+					Job.State = TEXT("failed");
+					Job.Result = Refuse(TEXT("outline-budget"),
+						TEXT("Cannot fit a complete scope and HTTP envelope. Increase budgetBytes or shorten the call id."));
+				}
+			}
 		}
 		Job.Request.Reset();
 		Pending.Reset();

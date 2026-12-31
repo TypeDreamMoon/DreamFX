@@ -31,6 +31,9 @@ namespace UE::DreamFX::Editor::Mcp
 		FString Pending;
 	};
 
+	/** Shared by the actual HTTP response and the final UTF-8 outline budget check. */
+	FString EncodeHttp(const FObject& Object);
+	bool FitOutline(const FObject& Envelope, int32 Budget);
 	FObject Refuse(const FString& Reason, const FString& Summary);
 	int32 Authorize(const FString& Peer, const TMap<FString, TArray<FString>>& Headers, const FString& Token);
 	bool IsLoopbackConfig(uint32 Port, FString DefaultAddress, const TArray<FString>& Overrides);

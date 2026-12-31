@@ -59,6 +59,16 @@ and revision returned by one editor must stay with that same editor.
   The mirror writes only to the dedicated review tree. The HTTP surface cannot
   run legacy builds, invoke Adopt, redirect output or approve a lossy rebuild.
 
+### Outline pagination
+
+The default `budgetBytes` is 16384 (range 1024 to 1048576). It covers the complete
+UTF-8 JSON body of a successful outline job poll, including the echoed call ID and the
+protocol envelope. HTTP headers are separate. Read `data.native.nextOffset` when
+present, keep the same target and scope, and use that number as the following
+`offset`. Check that the revision still matches before combining pages. Each
+page includes whole rows. If the envelope and a single row cannot fit, shorten
+the ID or raise the budget. No content is skipped.
+
 ## Diagnose a connection
 
 The authenticated routes live under `/dream/fx`. A direct protocol client sends

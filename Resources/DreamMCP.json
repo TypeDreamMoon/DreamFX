@@ -52,7 +52,7 @@
           "bufferRevision": { "type": "string" },
           "scope": { "type": "string", "description": "Exact scope address from outline." },
           "offset": { "type": "integer", "minimum": 0 },
-          "budgetBytes": { "type": "integer", "minimum": 1 }
+          "budgetBytes": { "type": "integer", "minimum": 1024, "maximum": 1048576, "description": "UTF-8 byte limit for the complete outline job response. Defaults to 16384." }
         },
         "required": []
       }

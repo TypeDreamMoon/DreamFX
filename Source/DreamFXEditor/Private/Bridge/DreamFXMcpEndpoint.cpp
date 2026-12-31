@@ -20,12 +20,6 @@
 
 namespace UE::DreamFX::Editor::Mcp
 {
-	static FString Encode(const FObject& Object)
-	{
-		FString Text;
-		FJsonSerializer::Serialize(Object, TJsonWriterFactory<>::Create(&Text));
-		return Text;
-	}
 
 	struct FEndpoint
 	{
@@ -107,7 +101,7 @@ namespace UE::DreamFX::Editor::Mcp
 		{
 			int32 Code = 500;
 			const FObject Body = Handle(Request, Code);
-			auto Reply = FHttpServerResponse::Create(Encode(Body), TEXT("application/json; charset=utf-8"));
+			auto Reply = FHttpServerResponse::Create(EncodeHttp(Body), TEXT("application/json"));
 			Reply->Code = static_cast<EHttpServerResponseCodes>(Code);
 			Complete(MoveTemp(Reply));
 			return true;
