@@ -354,7 +354,8 @@ namespace UE::DreamFX::Editor::Mcp
 		}
 		else if (Item->Type == EJson::String && (Key == TEXT("source") || Key == TEXT("declaration")
 			|| Key == TEXT("dependencies") || Key == TEXT("consumers") || Key == TEXT("path")
-			|| Key == TEXT("file") || Key == TEXT("incoming") || Key == TEXT("backup") || Key == TEXT("recoveryBackup")))
+			|| Key == TEXT("file") || Key == TEXT("incoming") || Key == TEXT("backup") || Key == TEXT("recoveryBackup")
+			|| Key == TEXT("backupManifest") || Key == TEXT("recoveryDirectory")))
 		{
 			FString Path = Item->AsString();
 			FPaths::NormalizeFilename(Path);
@@ -371,6 +372,15 @@ namespace UE::DreamFX::Editor::Mcp
 		{
 			Item = MakeShared<FJsonValueString>(Item->AsString().Replace(*Project, TEXT("")));
 		}
+	}
+
+	void RelativizeFiles(const FObject& Response)
+	{
+		FString Project = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
+		FPaths::NormalizeDirectoryName(Project);
+		Project += TEXT("/");
+		TSharedPtr<FJsonValue> Root = MakeShared<FJsonValueObject>(Response);
+		Relativize(Root, FString(), Project);
 	}
 
 	static void DescribeWrites(const FObject& Result, const FObject& Response)
@@ -428,11 +438,7 @@ namespace UE::DreamFX::Editor::Mcp
 		}
 		else
 		{
-			FString Project = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
-			FPaths::NormalizeDirectoryName(Project);
-			Project += TEXT("/");
-			TSharedPtr<FJsonValue> Root = MakeShared<FJsonValueObject>(Response);
-			Relativize(Root, FString(), Project);
+			RelativizeFiles(Response.ToSharedRef());
 			const bool bOk = Response->GetBoolField(TEXT("ok"));
 			Job.Result = ResultBody(bOk, TEXT("native-refused"), Response->GetStringField(TEXT("message")));
 			Job.Result->SetObjectField(TEXT("data"), Response);

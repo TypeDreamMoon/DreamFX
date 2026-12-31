@@ -33,6 +33,8 @@ namespace UE::DreamFX::Editor::Mcp
 
 	/** Shared by the actual HTTP response and the final UTF-8 outline budget check. */
 	FString EncodeHttp(const FObject& Object);
+	/** Project-local response filenames only. Never rewrite source text or object addresses. */
+	void RelativizeFiles(const FObject& Response);
 	bool FitOutline(const FObject& Envelope, int32 Budget);
 	FObject Refuse(const FString& Reason, const FString& Summary);
 	int32 Authorize(const FString& Peer, const TMap<FString, TArray<FString>>& Headers, const FString& Token);
