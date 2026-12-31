@@ -45,6 +45,7 @@ has the measurements.
 | *(positional)* | the source file — absolute, or relative to the working directory |
 | `-All` | every source under every source root (`DreamSource/FX/` of the project and of each plugin, or a legacy `DFX/`) |
 | `-Force` | bypass the provenance-hash skip. Without it an unchanged file reports `up to date` and proves nothing |
+| `-StrictGpu` | require a passing D3D12 ShaderMap for one GPU system on a graphics worker. See [strict GPU builds](../../Docs/tools/strict-gpu-driver.md). A successful build does not verify rendered frames. |
 | `-Incremental` | build only the difference from the plan the asset's last build stored, falling back to a full rebuild when that plan cannot be trusted (the log line says which). Off by default, and **not for gates**: CI and `verify` want the full rebuild's answer. It is a local edit-loop flag — see [Docs/tools/incremental-builds.md](../../Docs/tools/incremental-builds.md) |
 | `-NoSave` | build in memory without writing packages — the right flag for checking that source is valid |
 | `-CleanNew` | delete the `.uasset` files this run wrote, **but only those git reports untracked**, then report the rest |
@@ -62,6 +63,7 @@ has the measurements.
 | `verify` | check assets against source, writing nothing — the drift gate |
 | `lint` | static checks only; no asset access, so it is the fastest failure |
 | `decompile <asset>` | export an existing system back to source — see [`dream-fx-decompile`](../dream-fx-decompile/SKILL.md) |
+| `native <request.json> -Out <new-result.json>` | [offline native request](../../Docs/tools/native-driver.md). Defaults to read-only. A write requires an explicit `-Apply` and the operation's own checks. |
 | `coverage` | how much of a project's VFX DreamFX can represent |
 | `graph` | what each source file depends on |
 | `rename <asset>:<old>:<new>` | rename an emitter safely — see below |
@@ -77,6 +79,10 @@ pwsh -File Plugins/DreamFX/.skill/ci.ps1
 
 Runs lint, then build, then verify, and stops at the first failure with that step's exit code.
 `-SkipBuild` checks without writing; `-CleanNew` removes assets the build newly created.
+
+On a dedicated D3D12 test host, add `-StrictGpu -Project <project.uproject> -Engine <engine-root>`
+to include GPU shader failure and recovery. The default gate runs the offline driver fixtures
+and keeps Unreal on Null RHI.
 
 The verify step is the one worth having. It catches the case nobody notices: someone edited a `.dfs`,
 did not rebuild, and committed both. Build alone passes, because build fixes it.

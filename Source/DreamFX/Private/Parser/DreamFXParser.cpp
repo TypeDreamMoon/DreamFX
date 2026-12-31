@@ -818,6 +818,7 @@ namespace UE::DreamFX
 				}
 				Lexer.TryConsumeSymbol(TEXT(";"));
 
+				Parameter.EndOffset = Lexer.LastTokenEnd();
 				StampParameterGroup(Parameter, InheritedGroup, InOutNextAutoSort);
 				OutParameters.Add(MoveTemp(Parameter));
 			}
@@ -1204,7 +1205,9 @@ namespace UE::DreamFX
 				}
 			}
 
-			return Expect(TEXT("}"));
+			if (!Expect(TEXT("}"))) { return false; }
+			OutRenderer.EndOffset = Lexer.LastTokenEnd();
+			return true;
 		}
 
 		bool FParserImpl::ParseEmitterBody(FEmitter& OutEmitter, bool bAllowRenderers)
@@ -1299,6 +1302,18 @@ namespace UE::DreamFX
 					Stack.Location = Location;
 					if (ParseEventHandlerArguments(Stack.Handler) && ParseStackBlock(Stack))
 					{
+						for (const FStack& Existing : OutEmitter.Stacks)
+						{
+							if (Existing.Kind != EStackKind::EventHandler) { continue; }
+							if (!Stack.Handler.UsageId.IsValid() || !Existing.Handler.UsageId.IsValid()
+								|| Stack.Handler.UsageId == Existing.Handler.UsageId)
+							{
+								Diagnostics.Error(TEXT("DFX5200"), Location, FString::Printf(
+									TEXT("Multiple OnEvent blocks in '%s' need distinct nonzero Id values. Check the handler at line %d."),
+									*OutEmitter.Name, Existing.Location.Line));
+								break;
+							}
+						}
 						OutEmitter.Stacks.Add(MoveTemp(Stack));
 					}
 				}
@@ -1363,7 +1378,9 @@ namespace UE::DreamFX
 				}
 			}
 
-			return Expect(TEXT("}"));
+			if (!Expect(TEXT("}"))) { return false; }
+			OutEmitter.EndOffset = Lexer.LastTokenEnd();
+			return true;
 		}
 
 		/**
@@ -1418,7 +1435,24 @@ namespace UE::DreamFX
 				};
 
 				bool bOk = true;
-				if (Key == TEXT("Source"))
+				if (Key == TEXT("Id"))
+				{
+					// The owning emitter scopes this id. Keep the alias stable across source
+					// edits, emitter renames, reordering and cold builds on other machines.
+					const FToken Id = Lexer.Next();
+					const FString Digits = Id.Kind == ETokenKind::Identifier && !Id.Text.IsEmpty()
+						? HashSourceText(TEXT("DreamFX.OnEvent.") + Id.Text.ToLower()) : Id.Text;
+					if (OutSpec.UsageId.IsValid()
+						|| (Id.Kind != ETokenKind::String && Id.Kind != ETokenKind::Identifier)
+						|| !FGuid::ParseExact(Digits, EGuidFormats::Digits, OutSpec.UsageId)
+						|| !OutSpec.UsageId.IsValid())
+					{
+						Diagnostics.Error(TEXT("DFX2025"), KeyLocation,
+							TEXT("OnEvent Id expects one identifier or a quoted nonzero 32-digit GUID."));
+						return false;
+					}
+				}
+				else if (Key == TEXT("Source"))
 				{
 					bOk = ReadIdentifier(OutSpec.Source);
 				}
@@ -1468,7 +1502,7 @@ namespace UE::DreamFX
 				else
 				{
 					Diagnostics.Error(TEXT("DFX2025"), KeyLocation,
-						FString::Printf(TEXT("Unknown OnEvent argument '%s'. Expected Source, Event, Mode, SpawnNumber, MaxEventsPerFrame, UpdateAttributeInitialValues, RandomSpawnNumber or MinSpawnNumber."),
+						FString::Printf(TEXT("Unknown OnEvent argument '%s'. Expected Id, Source, Event, Mode, SpawnNumber, MaxEventsPerFrame, UpdateAttributeInitialValues, RandomSpawnNumber or MinSpawnNumber."),
 							*Key));
 					return false;
 				}
@@ -1889,7 +1923,9 @@ namespace UE::DreamFX
 				}
 			}
 
-			return Expect(TEXT("}"));
+			if (!Expect(TEXT("}"))) { return false; }
+			OutMesh.EndOffset = Lexer.LastTokenEnd();
+			return true;
 		}
 
 		bool FParserImpl::ParseSystemBody(FDocument& OutDocument)

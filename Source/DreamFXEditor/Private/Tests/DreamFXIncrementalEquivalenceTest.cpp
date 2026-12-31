@@ -1639,6 +1639,9 @@ System(Name="DreamFXAutomation/%ASSET%", Root="Game")
 		const FString Inputs = TEXT("ReceiveLocationEvent(InterpolateSpawnedPositions = true, `Velocity(Vector2)` = Apply, InheritedVelocityScale = ");
 		const FString HandlerEvery = TEXT("OnEvent(Source = Source, Event = \"LocationEvent\", Mode = EveryParticle) = { ") + Inputs + TEXT("0.5); }");
 		const FString HandlerBack = TEXT("OnEvent(Source = Source, Event = \"LocationEvent\", Mode = SpawnedParticles, SpawnNumber = 2) = { ReceiveLocationEvent(); }");
+		const FString Front = TEXT("OnEvent(Id = Front, Source = Source, Event = LocationEvent, Mode = SpawnedParticles, SpawnNumber = 1) = { ReceiveLocationEvent() as FrontReceive; }");
+		const FString Back = TEXT("OnEvent(Id = Back, Source = Source, Event = LocationEvent, Mode = SpawnedParticles, SpawnNumber = 2) = { ReceiveLocationEvent() as BackReceive; }");
+		const FString EditedBack = Back.Replace(TEXT("SpawnNumber = 2"), TEXT("SpawnNumber = 3"));
 		const FString MeshFirst = TEXT("MeshRenderer Body\n        {\n            Meshes = [\"/Engine/BasicShapes/Cube\"];\n        }\n\n        SpriteRenderer Quad");
 
 		FFixture Fixture;
@@ -1657,6 +1660,10 @@ System(Name="DreamFXAutomation/%ASSET%", Root="Game")
 				{ { HandlerEvery, TEXT("") } }, ReloadFirst },
 			{ TEXT("event handler added back"), EScope::Emitter,
 				{ { TEXT("// on event"), TEXT("// on event\n        ") + HandlerBack } } },
+			{ TEXT("two same-source event handlers"), EScope::Emitter, { { HandlerBack, Front + TEXT(" ") + Back } } },
+			{ TEXT("edit second handler after reload"), EScope::Emitter, { { Back, EditedBack } }, ReloadFirst },
+			{ TEXT("swap handlers"), EScope::Emitter, { { Front + TEXT(" ") + EditedBack, EditedBack + TEXT(" ") + Front } } },
+			{ TEXT("remove one handler after reload"), EScope::Emitter, { { EditedBack, TEXT("") } }, ReloadFirst },
 			{ TEXT("disabled module enabled"), EScope::Stack,
 				{ { TEXT("disabled Drag(Drag = 0.5);"), TEXT("Drag(Drag = 0.5);") } } },
 			{ TEXT("Defaults value changed"), EScope::Emitter,

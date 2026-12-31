@@ -253,9 +253,11 @@ block on them; `EveryParticle` runs it on the existing ones), `MaxEventsPerFrame
 `UpdateAttributeInitialValues`, `RandomSpawnNumber` with `MinSpawnNumber`. `Source` and `Event` are
 required (DFX2025).
 
-One `OnEvent` block per emitter (DFX5031): DreamFX addresses the event stack through the same rails as
-the other four, and those can reach exactly one handler. An emitter that should react to two event
-streams becomes two emitters.
+Several `OnEvent` blocks may receive the same event, even from the same emitter. Give each
+a [stable handler id](events-and-stages.md#distinguishing-handlers). Declaration order is preserved.
+A named source may appear later in this system. An undeclared name fails planning with `DFX5201`.
+An incremental rebuild can reuse unchanged stacks across header edits, reordering or removal.
+A native child that changes its event override starts again from the parent.
 
 `Source` is normally an emitter name. The decompiler also writes two bracketed tokens there, and a
 text may carry them: `` `<none>` ``, the invalid id that means the handler reads from the emitter it

@@ -1,6 +1,7 @@
 #include "Workspace/DreamFXSourceDependencies.h"
 
 #include "DreamFXParser.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "SourceFiles/DreamFXPaths.h"
 
@@ -30,9 +31,31 @@ namespace UE::DreamFX::Editor
 			Visited.Add(SourceFile);
 			FDocument Document;
 			FDiagnosticSink Diagnostics;
-			if (!FParser::ParseFile(SourceFile, Document, Diagnostics))
+			FString Text;
+			if (!FFileHelper::LoadFileToString(Text, *SourceFile))
 			{
-				continue; // The build of this source reports its parse error.
+				UncertainParents.Add(SourceFile);
+				continue;
+			}
+			// A syntax error late in the body cannot invalidate a Parent already read from the
+			// header, or a completed emitter's from path. Keep those partial results for the
+			// reverse index only. Generation still requires a successful parse.
+			if (!FParser::ParseText(Text, SourceFile, Document, Diagnostics))
+			{
+				// If we saw a possible Parent but could not parse its header unambiguously, a
+				// source edit cannot prove that it is local. Do not fan out watcher builds for it.
+				if (Text.Contains(TEXT("Parent"), ESearchCase::CaseSensitive))
+				{
+					FDocument Header;
+					FDiagnosticSink HeaderDiagnostics;
+					int32 Open = INDEX_NONE;
+					if (!Text.FindChar(TEXT('{'), Open)
+						|| !FParser::ParseText(Text.Left(Open) + TEXT("{}"), SourceFile, Header, HeaderDiagnostics)
+						|| Header.ParentPath != Document.ParentPath)
+					{
+						UncertainParents.Add(SourceFile);
+					}
+				}
 			}
 			TArray<FString>& Dependencies = DependenciesBySource.FindOrAdd(SourceFile);
 			auto AddReference = [&](const FString& Reference, const TCHAR* Extension, bool bVisitParent)

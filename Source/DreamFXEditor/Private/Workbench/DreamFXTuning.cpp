@@ -10,6 +10,8 @@
 #include "NiagaraSystem.h"
 #include "SourceFiles/DreamFXPaths.h"
 #include "UObject/Package.h"
+#include "Workspace/DreamFXOwnWriteLedger.h"
+#include "Workspace/DreamFXSourceWatcher.h"
 
 namespace UE::DreamFX::Editor
 {
@@ -165,6 +167,47 @@ namespace UE::DreamFX::Editor
 		return true;
 	}
 
+	bool FWorkbenchTuning::BuildReviewed(UNiagaraSystem* System, const FReviewedSource& Reviewed, const FString& Package, FString& Error)
+	{
+		Error.Reset();
+		FDocument Document;
+		FDiagnosticSink Diagnostics;
+		if (!FParser::ParseText(Reviewed.Text, Reviewed.Path, Document, Diagnostics))
+		{
+			Error = Diagnostics.FormatAll();
+			return false;
+		}
+
+		FString Mount, Why;
+		FString RelativeName = Document.Name;
+		RelativeName.RemoveFromStart(TEXT("/"));
+		if (!IsValid(System) || Document.Kind != EDocumentKind::System || Package.IsEmpty()
+			|| !FDreamFXPaths::ResolveRootMountPoint(Document.Root, Mount, Why) || (Mount / RelativeName) != Package
+			|| Package != System->GetOutermost()->GetName() || FDreamFXPaths::ToObjectPath(Package) != System->GetPathName()
+			|| !FProvenance::IsSourceLocationCurrent(System, Reviewed.Path) || !Reviewed.IsCurrent()
+			|| System->GetOutermost()->IsDirty())
+		{
+			Error = TEXT("Source or destination changed, or the system has unsaved edits. Review again. ") + Why;
+			return false;
+		}
+		FGenerateOptions Options;
+		Options.bSave = true;
+		Options.bForce = true;
+		Options.bStrictVersions = true;
+		const FGenerateResult Built = FGenerator::Generate(Document, Options, Diagnostics);
+		if (!Built.bSucceeded || Built.bSkipped || Diagnostics.HasErrors() || Built.System != System || Built.AssetPath != Package)
+		{
+			Error = TEXT("The reviewed system build failed. ") + Diagnostics.FormatAll();
+			return false;
+		}
+		if (!Reviewed.IsCurrent() || !IsValid(System) || System->GetOutermost()->IsDirty())
+		{
+			Error = TEXT("The reviewed build finished but the source or asset changed during compilation. Inspect both before continuing.");
+			return false;
+		}
+		return true;
+	}
+
 	bool FWorkbenchTuning::Apply(UNiagaraSystem* System, FString& Backup, FString& Error) const
 	{
 		Backup.Reset();
@@ -205,6 +248,30 @@ namespace UE::DreamFX::Editor
 		}
 		Backup = FPaths::ProjectSavedDir() / TEXT("DreamFX/Workbench") /
 			(System->GetName() + TEXT("-") + FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT(".dfs.bak"));
-		return Source.Save(Rewritten, Backup, Error);
+		if (!Source.Save(Rewritten, Backup, Error)) { return false; }
+
+		// Load verifies a round trip to the original bytes. Also reject a simultaneous encoding
+		// change so the watcher never suppresses another editor's replacement of this file.
+		auto Encoding = [](const TArray<uint8>& Bytes)
+		{
+			if (Bytes.Num() >= 2 && Bytes[0] == 0xff && Bytes[1] == 0xfe) { return 1; }
+			if (Bytes.Num() >= 2 && Bytes[0] == 0xfe && Bytes[1] == 0xff) { return 2; }
+			if (Bytes.Num() >= 3 && Bytes[0] == 0xef && Bytes[1] == 0xbb && Bytes[2] == 0xbf) { return 3; }
+			return 0;
+		};
+		FReviewedSource Written;
+		if (!Written.Load(Source.Path, Error) || !Written.Text.Equals(Rewritten, ESearchCase::CaseSensitive)
+			|| Encoding(Written.Bytes) != Encoding(Source.Bytes))
+		{
+			Error = TEXT("Cannot verify saved text. Build cancelled. Inspect the current source and backup at ") + Backup + TEXT(". ") + Error;
+			return false;
+		}
+		// The watcher should still process a different save made while compilation is waiting.
+		const FString Hash = FOwnWriteLedger::HashBytes(Written.Bytes);
+		FSourceWatcher::IgnoreOwnWrite(Written.Path, Hash);
+		const bool bBuilt = BuildReviewed(System, Written, Package, Error);
+		if (Written.IsCurrent()) { FSourceWatcher::IgnoreOwnWrite(Written.Path, Hash); }
+		if (!bBuilt) { Error += TEXT(" Source backup: ") + Backup; }
+		return bBuilt;
 	}
 }

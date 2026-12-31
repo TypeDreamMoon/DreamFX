@@ -40,8 +40,24 @@ namespace UE::DreamFX::Editor
 			else { OutMerged.Settings.Add(Setting); }
 		}
 
+		// Events override as an ordered group, like a native child. Matching by kind
+		// inside the loop would replace the previous sibling on each iteration.
+		bool bReplacedEvents = false;
 		for (const FStack& Stack : Override.Stacks)
 		{
+			if (Stack.Kind == EStackKind::EventHandler)
+			{
+				if (!bReplacedEvents)
+				{
+					OutMerged.Stacks.RemoveAll([](const FStack& Candidate)
+					{
+						return Candidate.Kind == EStackKind::EventHandler;
+					});
+					bReplacedEvents = true;
+				}
+				OutMerged.Stacks.Add(Stack);
+				continue;
+			}
 			const int32 Index = OutMerged.Stacks.IndexOfByPredicate([&](const FStack& Candidate)
 			{
 				return Candidate.Kind == Stack.Kind

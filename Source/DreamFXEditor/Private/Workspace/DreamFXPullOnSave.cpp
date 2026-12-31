@@ -11,7 +11,7 @@
 #include "NiagaraSystem.h"
 #include "UObject/ObjectSaveContext.h"
 #include "UObject/Package.h"
-#include "UObject/UObjectHash.h"
+#include "Compat/DreamFXObjectTraversal.h"
 
 namespace UE::DreamFX::Editor
 {
@@ -80,7 +80,7 @@ namespace UE::DreamFX::Editor
 			Facts.bCommandlet = IsRunningCommandlet();
 			Facts.bAutomation = GIsAutomationTesting;
 			Facts.bProceduralSave = SaveContext.IsProceduralSave() || SaveContext.IsCooking();
-			Facts.bAutoSave = SaveContext.IsFromAutoSave();
+			Facts.bAutoSave = (SaveContext.GetSaveFlags() & SAVE_FromAutosave) != 0;
 			Facts.bPlaySession = GEditor != nullptr && GEditor->PlayWorld != nullptr;
 			Facts.bDrivenByTest = GPullOnSaveDrivenByTest;
 
@@ -104,7 +104,7 @@ namespace UE::DreamFX::Editor
 					Systems.Add(System);
 				}
 				return true;
-			}, EGetObjectsFlags::None);
+			}, ObjectTraversal::Direct);
 
 			for (UNiagaraSystem* System : Systems)
 			{

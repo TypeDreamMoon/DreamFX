@@ -1,6 +1,5 @@
 #include "Diff/DreamFXAssetFacts.h"
 
-#include "Adapter/DreamFXNiagaraAdapter.h"
 #include "NiagaraDataInterface.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraEmitterHandle.h"
@@ -8,7 +7,7 @@
 #include "NiagaraScript.h"
 #include "NiagaraSimulationStageBase.h"
 #include "NiagaraSystem.h"
-#include "UObject/UObjectHash.h"
+#include "Compat/DreamFXObjectTraversal.h"
 
 namespace UE::DreamFX::Editor
 {
@@ -343,22 +342,27 @@ namespace UE::DreamFX::Editor
 			OutFacts.Add(FString::Printf(TEXT("emitter %s parent = %s"),
 				*EmitterName, Parent.Emitter != nullptr ? *Parent.Emitter->GetPathName() : TEXT("none")));
 
-			// Event handlers as dedicated facts, source spoken by NAME. The generic property walk
-			// used to SKIP EventHandlerScriptProps -- which is precisely how a mirror with no event
-			// handlers at all sailed through this tool while its event-spawned emitters rendered
-			// nothing (2026-08-11, Descend/Up). The raw struct would compare on the source handle
-			// guid and the script object path, both identity; the name form compares on meaning.
+			// Walk the native group directly, independently of the event exporter. A
+			// multiset of unnumbered rows would miss reordered receivers or swapped inputs.
+			for (int32 Index = 0; Index < Data->EventHandlerScriptProps.Num(); ++Index)
 			{
-				TArray<FNiagaraAdapter::FEventHandlerSummary> Handlers;
-				TArray<FString> HandlerErrors;
-				FNiagaraAdapter::GetEmitterEventHandlers(
-					FStackAddress(System).WithEmitter(Handle.GetName()), Handlers, HandlerErrors);
-				for (const FNiagaraAdapter::FEventHandlerSummary& Handler : Handlers)
+				const FNiagaraEventScriptProperties& Event = Data->EventHandlerScriptProps[Index];
+				FString Source = Event.SourceEmitterID.IsValid()
+					? FString::Printf(TEXT("<unresolved %s>"), *Event.SourceEmitterID.ToString()) : TEXT("<none>");
+				for (const FNiagaraEmitterHandle& Candidate : System->GetEmitterHandles())
 				{
-					OutFacts.Add(FString::Printf(TEXT("emitter %s event handler: '%s' from '%s' (%s x%d)"),
-						*EmitterName, *Handler.SourceEventName.ToString(), *Handler.SourceEmitterName,
-						*Handler.ExecutionMode, Handler.SpawnNumber));
+					if (Candidate.GetId() == Event.SourceEmitterID)
+					{
+						Source = Candidate.GetName().ToString();
+						break;
+					}
 				}
+				OutFacts.Add(FString::Printf(
+					TEXT("emitter %s event handler: [%d] '%s' from '%s' mode=%d spawn=%u max=%u initial=%d random=%d min=%u script=%d"),
+					*EmitterName, Index, *Event.SourceEventName.ToString(), *Source, static_cast<int32>(Event.ExecutionMode),
+					Event.SpawnNumber, Event.MaxEventsPerFrame, Event.UpdateAttributeInitialValues ? 1 : 0,
+					Event.bRandomSpawnNumber ? 1 : 0, Event.MinSpawnNumber,
+					Event.Script && Event.Script->GetUsage() == ENiagaraScriptUsage::ParticleEventScript ? 1 : 0));
 			}
 
 			// Simulation stages as dedicated facts, for the same reason as the event handlers above:
@@ -466,8 +470,20 @@ namespace UE::DreamFX::Editor
 				{
 					continue;
 				}
-				const FString Usage = StaticEnum<ENiagaraScriptUsage>()->GetNameStringByValue(
+				FString Usage = StaticEnum<ENiagaraScriptUsage>()->GetNameStringByValue(
 					static_cast<int64>(Script->GetUsage()));
+				if (Script->GetUsage() == ENiagaraScriptUsage::ParticleEventScript)
+				{
+					const int32 Index = Data->EventHandlerScriptProps.IndexOfByPredicate(
+						[Script](const FNiagaraEventScriptProperties& Event) { return Event.Script == Script; });
+					Usage += FString::Printf(TEXT("[%d]"), Index);
+				}
+				else if (Script->GetUsage() == ENiagaraScriptUsage::ParticleSimulationStageScript)
+				{
+					const int32 Index = Data->GetSimulationStages().IndexOfByPredicate(
+						[Script](const UNiagaraSimulationStageBase* Stage) { return Stage && Stage->Script == Script; });
+					Usage += FString::Printf(TEXT("[%d]"), Index);
+				}
 				AppendParameterStoreFacts(FString::Printf(TEXT("ri %s %s"), *EmitterName, *Usage),
 					Script->RapidIterationParameters, OutFacts);
 				AppendCompiledFacts(FString::Printf(TEXT("compiled %s %s"), *EmitterName, *Usage),
@@ -558,7 +574,7 @@ namespace UE::DreamFX::Editor
 		}
 
 		TArray<UObject*> Inner;
-		GetObjectsWithOuter(System->GetOutermost(), Inner, EGetObjectsFlags::IncludeNestedObjects);
+		GetObjectsWithOuter(System->GetOutermost(), Inner, ObjectTraversal::Nested);
 		for (UObject* Object : Inner)
 		{
 			UNiagaraDataInterface* Interface = Cast<UNiagaraDataInterface>(Object);

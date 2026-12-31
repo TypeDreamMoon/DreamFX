@@ -144,6 +144,7 @@ public class DreamFXEditor : ModuleRules
 				"DirectoryWatcher",
 				"DreamFX",
 				"Engine",
+				"HTTPServer",
 				"InputCore",
 				"Json",
 				"JsonUtilities",
@@ -151,12 +152,14 @@ public class DreamFXEditor : ModuleRules
 				// GetMergeId (the durable stage usage id) is NIAGARACORE_API, not NIAGARA_API.
 				"NiagaraCore",
 				"NiagaraEditor",
+				"NiagaraShader",
 				"Projects",
 				"PropertyEditor",
 				"RenderCore",
 				"RHI",
 				"Slate",
 				"SlateCore",
+				"Sockets",
 				// fx.db and .dreamfx/index.db: what tools outside the editor read (Plan/DreamSource, section 13).
 				"SQLiteCore",
 				"ToolMenus",

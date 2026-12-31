@@ -85,6 +85,8 @@ namespace UE::DreamFX::Editor
 		static void Write(UObject* Asset, const FProvenanceStamp& Stamp);
 		static bool Read(const UObject* Asset, FProvenanceStamp& OutStamp);
 		static void Clear(UObject* Asset);
+		/** Keep source ownership, but never let a failed disk save establish a valid build baseline. */
+		static void InvalidateBuild(UObject* Asset);
 
 		/** True when the asset was generated from this source and the source has not changed since. */
 		static bool IsUpToDate(const UObject* Asset, const FString& SourceHash);

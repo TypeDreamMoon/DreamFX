@@ -3,6 +3,7 @@
 #if WITH_AUTOMATION_TESTS
 
 #include "Adapter/DreamFXNiagaraAdapter.h"
+#include "DreamFXParser.h"
 #include "EdGraphSchema_Niagara.h"
 #include "Generation/DreamFXGenerator.h"
 #include "NiagaraEmitter.h"
@@ -26,13 +27,12 @@ namespace UE::DreamFX::Editor::NativeInheritanceRegression
 namespace UE::DreamFX::Editor::NativeEventOverrideRegression
 {
 	bool AddNativeHandler(FAutomationTestBase& Test, UNiagaraEmitter* Parent, const FGuid& SourceId,
-		FName Target, TSet<FGuid>& OutEventNodes)
+		FName Target, TSet<FGuid>& OutEventNodes, FGuid UsageId = FGuid::NewGuid())
 	{
 		FVersionedNiagaraEmitterData* Data = Parent->GetLatestEmitterData();
 		UNiagaraGraph* Graph = CastChecked<UNiagaraScriptSource>(Data->GraphSource)->NodeGraph;
 		TSet<FGuid> Before;
 		for (const UEdGraphNode* Node : Graph->Nodes) { Before.Add(Node->NodeGuid); }
-		const FGuid UsageId = FGuid::NewGuid();
 		FNiagaraEventScriptProperties Event;
 		Event.ExecutionMode = EScriptExecutionMode::EveryParticle;
 		Event.SourceEmitterID = SourceId;
@@ -88,6 +88,44 @@ namespace UE::DreamFX::Editor::NativeEventOverrideRegression
 	{
 		return System->GetEmitterHandles().FindByPredicate(
 			[](const FNiagaraEmitterHandle& Handle) { return Handle.GetName() == TEXT("Child"); });
+	}
+
+	bool ExpectRefusal(FAutomationTestBase& Test, UNiagaraSystem* System, const FString& Text, const FString& File)
+	{
+		FDiagnosticSink Diagnostics;
+		FDocument Parsed;
+		if (!FParser::ParseText(Text, File, Parsed, Diagnostics))
+		{
+			Test.AddError(Diagnostics.FormatAll());
+			return false;
+		}
+		const auto* Handle = ChildHandle(System);
+		if (!Handle || !Handle->GetEmitterData()) { Test.AddError(TEXT("Missing test receiver.")); return false; }
+		UNiagaraEmitter* Before = Handle->GetInstance().Emitter;
+		const auto& Handlers = Handle->GetEmitterData()->EventHandlerScriptProps;
+		TArray<FGuid> Ids;
+		for (const auto& Existing : Handlers) { Ids.Add(Existing.Script->GetUsageId()); }
+		FGenerateOptions Options;
+		Options.bSave = false;
+		Options.bForce = true;
+		const FGenerateResult Refused = FGenerator::Generate(Parsed, Options, Diagnostics);
+		if (Refused.bSucceeded || !Diagnostics.FormatAll().Contains(TEXT("DFX5203")))
+		{
+			Test.AddError(TEXT("Expected event ownership refusal for ") + File + TEXT(": ") + Diagnostics.FormatAll());
+			return false;
+		}
+		Handle = ChildHandle(System);
+		if (!Test.TestTrue(TEXT("refusal precedes instance reset"), Handle && Handle->GetInstance().Emitter == Before)
+			|| !Test.TestEqual(TEXT("no handler removed"), Handle->GetEmitterData()->EventHandlerScriptProps.Num(), Ids.Num()))
+		{
+			return false;
+		}
+		for (int32 Index = 0; Index < Ids.Num(); ++Index)
+		{
+			Test.TestEqual(TEXT("script identity and order intact"),
+				Handle->GetEmitterData()->EventHandlerScriptProps[Index].Script->GetUsageId(), Ids[Index]);
+		}
+		return true;
 	}
 }
 
@@ -165,6 +203,18 @@ bool FDreamFXNativeEventGroupOverrideRegression::RunTest(const FString& Paramete
 	TestEqual(TEXT("only one event output remains"), EventOutputs, 1);
 	TestEqual(TEXT("parent's own handlers were not modified"), Parent->GetLatestEmitterData()->EventHandlerScriptProps.Num(), 2);
 
+	const FString Pair = TEXT("OnEvent(Id=Left,Source=Source,Event=LocationEvent)={float Particles.Left=1.0;} ")
+		TEXT("OnEvent(Id=Right,Source=Source,Event=LocationEvent)={float Particles.Right=2.0;}");
+	if (!TestTrue(TEXT("explicit pair replaces the inherited group once"), Build(*this, Document(Pair)).bSucceeded)) { return false; }
+	Data = ChildHandle(System)->GetEmitterData();
+	if (!TestEqual(TEXT("two child handlers"), Data->EventHandlerScriptProps.Num(), 2)) { return false; }
+	TestTrue(TEXT("first stack retained after second"), HasAssignment(Data, TEXT("Particles.Left")));
+	TestTrue(TEXT("second stack present"), HasAssignment(Data, TEXT("Particles.Right")));
+	TestFalse(TEXT("no parent-only assignment"), HasAssignment(Data, TEXT("Particles.ParentEventOne")));
+	TestTrue(TEXT("distinct child scripts"), Data->EventHandlerScriptProps[0].Script->GetUsageId()
+		!= Data->EventHandlerScriptProps[1].Script->GetUsageId());
+	TestEqual(TEXT("parent still has both handlers"), Parent->GetLatestEmitterData()->EventHandlerScriptProps.Num(), 2);
+
 	const FGenerateResult Restored = Build(*this, Document(FString()));
 	if (!TestTrue(TEXT("removing OnEvent override compiles"), Restored.bSucceeded)) { return false; }
 	Data = ChildHandle(System)->GetEmitterData();
@@ -172,6 +222,101 @@ bool FDreamFXNativeEventGroupOverrideRegression::RunTest(const FString& Paramete
 	TestFalse(TEXT("removed override leaves no child event assignment"), HasAssignment(Data, TEXT("Particles.ChildEvent")));
 	TestTrue(TEXT("restored native events retain original behavior"), HasAssignment(Data, TEXT("Particles.ParentEventOne"))
 		&& HasAssignment(Data, TEXT("Particles.ParentEventTwo")));
+
+	// A child-only addition is not part of the native group. Neither omitting the
+	// override nor declaring a replacement may discard it during parent reset.
+	UNiagaraEmitter* Child = ChildHandle(System)->GetInstance().Emitter;
+	TSet<FGuid> ChildNodes;
+	const FGuid Manual = FGuid::NewGuid();
+	if (!AddNativeHandler(*this, Child, SourceId, TEXT("Particles.AddedByArtist"), ChildNodes, Manual)
+		|| !ExpectRefusal(*this, System, Document(FString()), TEXT("NativeInheritance.dfs"))
+		|| !ExpectRefusal(*this, System, Document(Override), TEXT("NativeInheritance.dfs"))) { return false; }
+	TestTrue(TEXT("local assignment survives failed parent reset"),
+		HasAssignment(ChildHandle(System)->GetEmitterData(), TEXT("Particles.AddedByArtist")));
+	const FString Claimed = Override.Replace(TEXT("OnEvent("),
+		*FString::Printf(TEXT("OnEvent(Id=\"%s\","), *Manual.ToString(EGuidFormats::Digits)));
+	if (!TestTrue(TEXT("explicitly claiming the local script permits group override"),
+		Build(*this, Document(Claimed)).bSucceeded)) { return false; }
+	if (!ExpectRefusal(*this, System, Document(FString()), TEXT("AnotherSource.dfs"))
+		|| !ExpectRefusal(*this, System, Document(Claimed), TEXT("Other/NativeInheritance.dfs"))) { return false; }
+	TestTrue(TEXT("the owning source may remove the override"), Build(*this, Document(FString())).bSucceeded);
+	TestEqual(TEXT("native parent remains unchanged"), Parent->GetLatestEmitterData()->EventHandlerScriptProps.Num(), 2);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXEventOwnershipRegression,
+	"DreamFX.Regression.Inheritance.EventOwnership",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXEventOwnershipRegression::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	using namespace UE::DreamFX::Editor::NativeInheritanceRegression;
+	using namespace UE::DreamFX::Editor::NativeEventOverrideRegression;
+	const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	const FString Name = TEXT("DreamFXAutomation/NS_EventOwnership_") + Suffix;
+	auto Document = [&](const FString& Header, const FString& Body)
+	{
+		return FString::Printf(TEXT(
+			"System(Name=\"%s\",Root=\"Game\") { "
+			"Emitter Source { Settings={RequiresPersistentIDs=true;} "
+			"ParticleSpawn={V2/InitializeParticle();} "
+			"ParticleUpdate={SolveForcesAndVelocity();GenerateLocationEvent();} } "
+			"Emitter Child %s { %s } }"), *Name, *Header, *Body);
+	};
+	const FString Plain = Document(FString(), FString());
+	const FString Removed = FString::Printf(TEXT("System(Name=\"%s\",Root=\"Game\") {}"), *Name);
+	const auto Initial = Build(*this, Plain);
+	if (!Initial.bSucceeded || !Initial.System) { return false; }
+	UNiagaraSystem* System = Initial.System;
+	FGCObjectScopeGuard Guard(System);
+	UNiagaraEmitter* Parent = MakeParent(*this, Suffix);
+	if (!Parent || !ChildHandle(System)) { return false; }
+	FGCObjectScopeGuard ParentGuard(Parent);
+	UNiagaraEmitter* Child = ChildHandle(System)->GetInstance().Emitter;
+	const FGuid SourceId = System->GetEmitterHandles()[0].GetId();
+	const FString Header = FString::Printf(TEXT("inherits \"%s\""), *Parent->GetPathName());
+	const FString Inherited = Document(Header, FString());
+	const FGuid Unclaimed = FGuid::NewGuid();
+	TSet<FGuid> Nodes;
+	// Even a matching id on the proposed parent proves nothing about this ordinary emitter.
+	if (!AddNativeHandler(*this, Parent, SourceId, TEXT("Particles.ParentOnly"), Nodes, Unclaimed)
+		|| !AddNativeHandler(*this, Child, SourceId, TEXT("Particles.Manual"), Nodes, Unclaimed)
+		|| !ExpectRefusal(*this, System, Inherited, TEXT("NativeInheritance.dfs"))) { return false; }
+	TestTrue(TEXT("plain emitter still has no parent"), !ChildHandle(System)->GetEmitterData()->GetParent().Emitter);
+
+	const FStackAddress Address = FStackAddress(System).WithEmitter(TEXT("Child"));
+	TArray<FString> Errors;
+	if (!TestTrue(TEXT("inject zero-id native singleton"),
+			FNiagaraAdapter::RekeyEventHandler(Address, Unclaimed, FGuid(), Errors))
+		|| !ExpectRefusal(*this, System, Plain, TEXT("NativeInheritance.dfs"))
+		|| !ExpectRefusal(*this, System, Removed, TEXT("NativeInheritance.dfs"))
+		|| !ExpectRefusal(*this, System, Inherited, TEXT("NativeInheritance.dfs"))) { return false; }
+	const FString Legacy = TEXT("OnEvent(Source=Source,Event=LocationEvent)={float Particles.Manual=3.0;}");
+	const FString Wrong = Legacy.Replace(TEXT("Source=Source"), TEXT("Source=Child"));
+	if (!ExpectRefusal(*this, System, Document(FString(), Wrong), TEXT("NativeInheritance.dfs"))) { return false; }
+
+	// The nonzero member is explicitly named. The zero member still needs a
+	// matching claim, using the first free id (2, because 1 is already taken).
+	const FGuid One(0, 0, 0, 1);
+	if (!AddNativeHandler(*this, Child, SourceId, TEXT("Particles.Sibling"), Nodes, One)) { return false; }
+	auto Named = [&](FGuid Id, const FString& Body)
+	{
+		return Body.Replace(TEXT("OnEvent("), *FString::Printf(TEXT("OnEvent(Id=\"%s\","), *Id.ToString(EGuidFormats::Digits)));
+	};
+	const FString Sibling = Named(One, Legacy.Replace(TEXT("Manual"), TEXT("Sibling")));
+	if (!ExpectRefusal(*this, System, Document(FString(), Sibling), TEXT("NativeInheritance.dfs"))) { return false; }
+	const FString Pair = Named(FGuid(0, 0, 0, 2), Legacy) + TEXT(" ") + Sibling;
+	if (!TestTrue(TEXT("claim the mixed group with exported ids"), Build(*this, Document(FString(), Pair)).bSucceeded)
+		|| !TestTrue(TEXT("same source can return to a single unnamed handler"), Build(*this, Document(FString(), Legacy)).bSucceeded)
+		|| !TestTrue(TEXT("same source can remove the singleton"), Build(*this, Plain).bSucceeded)
+		|| !TestTrue(TEXT("after resolving ownership the parent change can proceed"), Build(*this, Inherited).bSucceeded))
+	{
+		return false;
+	}
+	const auto* Data = ChildHandle(System)->GetEmitterData();
+	TestTrue(TEXT("parent applied"), Data->GetParent().Emitter == Parent);
+	TestTrue(TEXT("native handler retained"), HasAssignment(Data, TEXT("Particles.ParentOnly")));
 	return true;
 }
 

@@ -58,6 +58,31 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(self.module._counts_per_frame('/Game/A'), {})
         self.assertEqual(self.capture.call_count, 3)
 
+    def test_empty_capture_cannot_prove_equivalence(self):
+        silent = {"GPU": {"n": [0, 0, 0]}}
+        active = {"GPU": {"n": [0, 1, 1]}}
+        for data in ({}, silent):
+            self.assertTrue(self.module._compare(data, data).startswith("unobservable"))
+        self.assertIn("empty", self.module._compare(silent, active))
+        self.assertEqual(self.module._compare(active, active), "exact")
+        self.module.L3_PAIRS = [("/Game/A", "/Game/B")]
+        self.module.L3_PENDING = {0: {"a1": silent, "b": silent}}
+        with patch.object(self.module, "_counts_per_frame", return_value=silent), contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(self.module.l3_side_c(0).startswith("unobservable"))
+
+    def test_missing_or_duplicated_emitter_series_fails(self):
+        frame = Mock()
+        frame.get_num_frames.return_value = 1
+        frame.get_emitter_names.return_value = ["Sparks"]
+        for kind in ("position", "color", "vector", "vector2"):
+            getattr(frame, f"read_{kind}_attribute").return_value = []
+        self.capture.side_effect = [frame, self.empty_frame(), frame]
+        self.assertIsNone(self.module._counts_per_frame("/Game/A"))
+        frame.get_emitter_names.return_value = ["Sparks", "Sparks"]
+        self.capture.side_effect = [frame]
+        self.assertIsNone(self.module._counts_per_frame("/Game/A"))
+        self.assertEqual(self.component.destroy_component.call_count, 2)
+
     def test_failed_control_is_not_nondeterminism(self):
         self.module.L3_PAIRS = [('/Game/A', '/Game/B')]
         self.module.L3_PENDING = {0: {'a1': {}, 'b': {}}}

@@ -27,7 +27,7 @@ namespace UE::DreamFX
 
 		/** Reserved: named GPU simulation stage (`Stage <name> = {}`). Parsed, rejected at lowering in v1. */
 		SimulationStage,
-		/** Reserved: event handler stack (`OnEvent <name> = {}`). Parsed, rejected at lowering in v1. */
+		/** An OnEvent stack, identified by its handler id within the emitter. */
 		EventHandler,
 	};
 
@@ -204,6 +204,9 @@ namespace UE::DreamFX
 
 		DREAMFX_API const FAttribute* FindAttribute(const TCHAR* Key) const;
 		DREAMFX_API bool HasAttribute(const TCHAR* Key) const;
+
+		/** Exclusive character offset of the last declaration token in the parsed source. */
+		int32 EndOffset = INDEX_NONE;
 	};
 
 	enum class EStatementKind : uint8
@@ -315,6 +318,9 @@ namespace UE::DreamFX
 		TArray<FPropertyEntry> MaterialParameters;
 		FSourceLocation Location;
 		FString SourceFile;
+
+		/** Exclusive character offset of the last declaration token in the parsed source. */
+		int32 EndOffset = INDEX_NONE;
 	};
 
 	/**
@@ -338,6 +344,9 @@ namespace UE::DreamFX
 		TOptional<int32> MaxEventsPerFrame;
 		TOptional<bool> RandomSpawnNumber;
 		TOptional<int32> MinSpawnNumber;
+
+		/** Stable ParticleEventScript identity within this emitter. Zero is the legacy singleton. */
+		FGuid UsageId;
 	};
 
 	/** An integer fallback and an optional parameter overriding it, as stored by Niagara. */
@@ -469,6 +478,9 @@ namespace UE::DreamFX
 		FSourceLocation Location;
 
 		DREAMFX_API const FStack* FindStack(EStackKind Kind) const;
+
+		/** Exclusive character offset of the last declaration token in the parsed source. */
+		int32 EndOffset = INDEX_NONE;
 	};
 
 	/**
@@ -514,6 +526,9 @@ namespace UE::DreamFX
 		int32 EmitterIndex = 0;
 		FSourceLocation Location;
 		FString SourceFile;
+
+		/** Exclusive character offset of the last declaration token in the parsed source. */
+		int32 EndOffset = INDEX_NONE;
 	};
 
 	enum class EDocumentKind : uint8

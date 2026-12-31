@@ -1,12 +1,16 @@
 $ErrorActionPreference = 'Stop'
 # Shared driver decisions. The caller owns process launch and file deletion.
 function Get-DreamFXExitCode {
-    param([int]$ProcessExit, [string[]]$LogLines, [switch]$RequireSafeBuild)
+    param(
+        [int]$ProcessExit, [string[]]$LogLines, [switch]$RequireSafeBuild,
+        [ValidateSet('DreamFX', 'DreamFXSafeBuild', 'DreamFXStrictGpuBuild', 'DreamFXNative')] [string]$Entry = 'DreamFX'
+    )
 
-    $commandlet = if ($RequireSafeBuild) { 'DreamFXSafeBuildCommandlet' } else { 'DreamFXCommandlet' }
+    if ($RequireSafeBuild) { $Entry = 'DreamFXSafeBuild' }
+    $commandlet = $Entry + 'Commandlet'
     $reported = @($LogLines | Select-String -Pattern ("Commandlet " + $commandlet + '_\d+ finished execution \(result (-?\d+)\)'))
     if ($reported.Count -eq 0) {
-        if ($RequireSafeBuild -and $ProcessExit -eq 0) { return 1 }
+        if ($Entry -ne 'DreamFX' -and $ProcessExit -eq 0) { return 1 }
         return $ProcessExit
     }
     $result = [int]$reported[-1].Matches[0].Groups[1].Value
@@ -18,6 +22,168 @@ function Get-DreamFXExitCode {
     $fatal = @($LogLines | Where-Object { $_ -match 'Fatal error:|Unhandled Exception:|Assertion failed:' }).Count -gt 0
     if ($ProcessExit -eq 3 -and $cleanShutdown -and -not $fatal) { return 0 }
     return $ProcessExit
+}
+
+# Two descriptors under the same directory share Content. Resolve junctions
+# before comparing, but allow independent hosts with the same descriptor name.
+function Get-DreamFXProjectDirectory {
+    param([string]$ProjectFile)
+
+    $file = Get-Item -LiteralPath $ProjectFile -Force
+    if ($file -isnot [IO.FileInfo] -or $file.Extension -ine '.uproject' -or
+        ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Expected a regular .uproject descriptor.'
+    }
+
+    $dir = $file.Directory
+    $suffix = ''
+    $links = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    while ($dir.Parent) {
+        if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            if (!$links.Add($dir.FullName)) { throw 'Loop in project directory links.' }
+            $dir = $dir.ResolveLinkTarget($true)
+            if (!$dir) { throw 'Could not resolve project directory link.' }
+        } else {
+            $suffix = [IO.Path]::Combine($dir.Name, $suffix)
+            $dir = $dir.Parent
+        }
+    }
+    return [IO.Path]::Combine($dir.FullName, $suffix)
+}
+
+# Fail closed if a running Unreal process does not identify its project.
+function Assert-DreamFXOffline {
+    param([string]$ProjectFile)
+
+    if (!$IsWindows) { throw 'Checking active Unreal projects requires Windows.' }
+    $projectPath = Get-DreamFXProjectDirectory $ProjectFile
+    foreach ($proc in Get-CimInstance Win32_Process -Filter "Name LIKE 'UnrealEditor%.exe'" -ErrorAction Stop) {
+        $projects = [regex]::Matches([string]$proc.CommandLine,
+            '(?i)(?:^|\s)(?:-Project=)?(?:"(?:-Project=)?([^"]+\.uproject)"|([^\s"]+\.uproject))(?=\s|$)')
+        $other = if ($projects.Count -eq 1) { $projects[0].Groups[1].Value + $projects[0].Groups[2].Value }
+        if (!$other -or ![IO.Path]::IsPathFullyQualified($other) -or
+            !(Test-Path -LiteralPath $other -PathType Leaf) -or
+            (Get-DreamFXProjectDirectory $other) -eq $projectPath) {
+            throw 'Close this project and stop its Unreal commandlets first. An active Unreal process uses this project or could not be identified.'
+        }
+    }
+}
+
+# The process inventory alone has a race before the second Unreal process starts.
+# Hold this session-local object through reporting and any first-build cleanup.
+function Enter-DreamFXWriter {
+    param([Parameter(Mandatory)][string]$ProjectFile)
+    if (!$IsWindows) { throw 'Offline DreamFX writes require the Windows host.' }
+    $path = (Get-DreamFXProjectDirectory $ProjectFile).ToUpperInvariant()
+    $id = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($path)))
+    $created = $false
+    $guard = [Threading.Mutex]::new($true, "Local\DreamFX.Writer.$id", [ref]$created)
+    if (!$created) {
+        $guard.Dispose()
+        throw 'An offline DreamFX operation already owns this project. Wait for it to finish.'
+    }
+    try {
+        Assert-DreamFXOffline -ProjectFile $ProjectFile
+        return $guard
+    } catch {
+        $guard.ReleaseMutex()
+        $guard.Dispose()
+        throw
+    }
+}
+
+function Exit-DreamFXWriter {
+    param([Threading.Mutex]$Guard)
+    if ($Guard) {
+        try { $Guard.ReleaseMutex() } finally { $Guard.Dispose() }
+    }
+}
+
+function Assert-DreamFXStrictGpuResult {
+    param([string[]]$LogLines)
+
+    # Binding refresh can trigger a second compile. Only the final report counts.
+    $reports = @($LogLines | Select-String -Pattern 'LogDreamFX: Display: DreamFXValidation (.*)$')
+    if (!$reports.Count) { throw 'Missing DreamFXValidation in the strict GPU build log.' }
+    $report = $reports[-1].Matches[0].Groups[1].Value | ConvertFrom-Json -AsHashtable -NoEnumerate
+    if ($report -isnot [Collections.IDictionary] -or $report.strictGpu -isnot [bool] -or !$report.strictGpu -or
+        $report.succeeded -isnot [bool] -or !$report.succeeded -or
+        $report.rhi -isnot [string] -or $report.rhi -cne 'D3D12' -or
+        $report.shaderMap -isnot [string] -or $report.shaderMap -cne 'Passed') {
+        throw 'Strict GPU validation did not confirm a passing D3D12 ShaderMap.'
+    }
+}
+
+# Accept one complete invocation only. UE can exit successfully on a failed or incomplete run.
+function Assert-DreamFXAutomationRun {
+    param([Parameter(Mandatory)][AllowEmptyString()][string[]]$Lines)
+    $found = -1
+    $drains = 0
+    $planned = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $started = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $passed = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($line in $Lines) {
+        if ($line -notmatch 'LogAutomation(CommandLine|Controller):\s*(?:(Display|Warning|Error|Log):\s*)?(.+?)\s*$') { continue }
+        $category, $severity, $message = $Matches[1], $Matches[2], $Matches[3]
+        if ($severity -eq 'Error') { throw "Automation error: $message" }
+        if ($category -eq 'CommandLine') {
+            if ($message -match '^Found (\d+) automation tests based on .+') {
+                if ($found -ne -1) { throw 'Unexpected second discovery list.' }
+                $found = [int]$Matches[1]
+            } elseif ($message -match 'Automation Test Queue Empty (\d+) tests performed') {
+                if (++$drains -ne 1 -or [int]$Matches[1] -ne $found -or $passed.Count -ne $found) {
+                    throw 'Unexpected queue drain or missing results.'
+                }
+            } elseif ($found -gt $planned.Count -and !$started.Count) {
+                if (!$planned.Add($message.Trim())) { throw "Duplicate test path: $message" }
+            }
+        } elseif ($message -match '^Test Started\. Name=\{.*\} Path=\{(.+)\}$') {
+            $path = $Matches[1]
+            if (!$planned.Contains($path) -or !$started.Add($path) -or $drains) { throw "Unexpected test start: $path" }
+        } elseif ($message -match '^Test Completed\. Result=\{(\w+)\} Name=\{.*\} Path=\{(.+)\}$') {
+            $state, $path = $Matches[1], $Matches[2]
+            if ($state -ne 'Success' -or !$started.Contains($path) -or !$passed.Add($path) -or $drains) {
+                throw "Unexpected test result for $path ($state)."
+            }
+        } elseif ($message -match '\b(?:skipped|skipping)\b|^\s*(?:\[skip\]|skip:)') {
+            throw "Automation reported a skip: $message"
+        }
+    }
+    if ($found -lt 1 -or $drains -ne 1 -or $planned.Count -ne $found -or $passed.Count -ne $found) {
+        throw "Incomplete automation run: $found discovered, $($started.Count) started, $($passed.Count) succeeded, $drains queue completions."
+    }
+}
+
+function Test-DreamFXNativeResult {
+    param([string]$Path)
+
+    # Keep the original envelope available even after a commandlet failure.
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) {
+        Write-Warning "Missing native result: $Path"
+        return $false
+    }
+    Write-Host "Native result: $Path"
+    $document = $null
+    try {
+        $document = [Text.Json.JsonDocument]::Parse([string](Get-Content -LiteralPath $Path -Raw -Encoding utf8))
+        $reply = $document.RootElement
+        if ($reply.ValueKind -ne 'Object' -or @($reply.EnumerateObject() | Where-Object Name -eq 'ok').Count -ne 1) {
+            throw 'Expected a single ok flag.'
+        }
+        if ($reply.GetProperty('ok').ValueKind -eq 'False') {
+            Write-Warning "Native request failed: $($reply.GetProperty('error').GetString())"
+            return $false
+        }
+        if ($reply.GetProperty('ok').ValueKind -ne 'True' -or $reply.GetProperty('result').ValueKind -ne 'Object') {
+            throw 'Expected boolean ok and a result object.'
+        }
+        return $true
+    } catch {
+        Write-Warning "Invalid native result at $Path. $($_.Exception.Message)"
+        return $false
+    } finally {
+        if ($document) { $document.Dispose() }
+    }
 }
 
 function Get-DreamFXAssetChanges {

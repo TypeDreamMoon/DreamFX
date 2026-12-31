@@ -3,6 +3,16 @@
 #if WITH_AUTOMATION_TESTS
 
 #include "Adapter/DreamFXNiagaraAdapter.h"
+#include "DreamFXParser.h"
+#include "Generation/DreamFXGenerator.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/EngineVersionComparison.h"
+#include "NiagaraShared.h"
+#include "NiagaraEmitter.h"
+#include "NiagaraEmitterHandle.h"
+#include "NiagaraGraph.h"
+#include "NiagaraNodeOutput.h"
+#include "NiagaraScriptSource.h"
 #include "NiagaraSystem.h"
 #include "Schema/DreamFXModuleLibrary.h"
 #include "UObject/GCObjectScopeGuard.h"
@@ -165,6 +175,22 @@ bool FDreamFXSimStageZeroUsageIdProbe::RunTest(const FString& Parameters)
 		TestTrue(TEXT("StageB off the zero id"), Stages[1].ScriptUsageId != FGuid());
 		TestNotEqual(TEXT("distinct durable ids"), Stages[0].ScriptUsageId, Stages[1].ScriptUsageId);
 		TestEqual(TEXT("StageB iteration count"), Stages[1].NumIterationsText, FString(TEXT("4")));
+
+		const FGuid FirstId = Stages[0].ScriptUsageId;
+		const FGuid SecondId = Stages[1].ScriptUsageId;
+		const FName A(*SpecA.Name), B(*SpecB.Name);
+		TArray<FString> Refusal;
+		TestFalse(TEXT("duplicate stage addresses refused"),
+			FNiagaraAdapter::ReorderSimulationStages(Emitter, { A, A }, Refusal));
+		TestFalse(TEXT("ambiguous order explained"), Refusal.IsEmpty());
+		if (!TestTrue(TEXT("valid reorder after refusal"), FNiagaraAdapter::ReorderSimulationStages(Emitter, { B, A }, Errors))
+			|| !TestTrue(TEXT("read reordered stages"), FNiagaraAdapter::GetEmitterSimulationStages(Emitter, Stages, Errors))
+			|| !TestEqual(TEXT("still two stages after reorder"), Stages.Num(), 2)) { return false; }
+		TestEqual(TEXT("B keeps script id"), Stages[0].ScriptUsageId, SecondId);
+		TestEqual(TEXT("B keeps iterations"), Stages[0].NumIterationsText, FString(TEXT("4")));
+		TestEqual(TEXT("A keeps script id"), Stages[1].ScriptUsageId, FirstId);
+		if (!TestTrue(TEXT("restore stage order"),
+			FNiagaraAdapter::ReorderSimulationStages(Emitter, { A, B }, Errors))) { return false; }
 	}
 
 	// Risk: a re-idded stage script must survive the compiler (VM half; GPU shaders are an
@@ -264,5 +290,152 @@ bool FDreamFXSimStageZeroUsageIdProbe::RunTest(const FString& Parameters)
 
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXStageRecoveryTest,
+	"DreamFX.Reorder.StageRecovery", EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXStageRecoveryTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX;
+	using namespace UE::DreamFX::Editor;
+	const FString Name = TEXT("DreamFXAutomation/NS_StageRetry_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	FDiagnosticSink Diagnostics;
+	auto Build = [&](const FString& Mode)
+	{
+		const FString Text = FString::Printf(TEXT(R"(
+			System(Name="%s",Root="Game") {
+				Emitter Sim {
+					Settings={SimTarget=GPU; FixedBounds=box(-50,-50,-50,50,50,50);}
+					ParticleSpawn={V2/InitializeParticle();}
+					ParticleUpdate={SolveForcesAndVelocity();}
+					Stage First={ScaleColor();}
+					Stage Second(ExecuteBehavior=%s, NumIterations=3)={ScaleColor();}
+				}
+			})"), *Name, *Mode);
+		FDocument Document;
+		Diagnostics.Reset();
+		if (!FParser::ParseText(Text, TEXT("StageRetry.dfs"), Document, Diagnostics))
+		{
+			AddError(Diagnostics.FormatAll());
+			return FGenerateResult();
+		}
+		FGenerateOptions Options;
+		Options.bForce = true;
+		Options.bSave = false;
+		return FGenerator::Generate(Document, Options, Diagnostics);
+	};
+	const auto Initial = Build(TEXT("Always"));
+	if (!Initial.bSucceeded || !Initial.System) { AddError(Diagnostics.FormatAll()); return false; }
+	FGCObjectScopeGuard Guard(Initial.System);
+	const FStackAddress Emitter = FStackAddress(Initial.System).WithEmitter(TEXT("Sim"));
+	TArray<FNiagaraAdapter::FSimulationStageSummary> Stages;
+	TArray<FString> Errors;
+	if (!FNiagaraAdapter::GetEmitterSimulationStages(Emitter, Stages, Errors)
+		|| !TestEqual(TEXT("two stages initially"), Stages.Num(), 2)) { return false; }
+	const FGuid First = Stages[0].ScriptUsageId;
+	const FGuid Second = Stages[1].ScriptUsageId;
+	auto CheckIdentities = [&]()
+	{
+		Stages.Reset();
+		if (!FNiagaraAdapter::GetEmitterSimulationStages(Emitter, Stages, Errors)
+			|| !TestEqual(TEXT("two stages remain"), Stages.Num(), 2)
+			|| !TestEqual(TEXT("first id"), Stages[0].ScriptUsageId, First)
+			|| !TestEqual(TEXT("second id"), Stages[1].ScriptUsageId, Second)) { return false; }
+		const auto* Data = Initial.System->GetEmitterHandles()[0].GetEmitterData();
+		const auto* Source = Data ? Cast<UNiagaraScriptSource>(Data->GraphSource) : nullptr;
+		if (!Source || !Source->NodeGraph) { AddError(TEXT("Missing stage graph.")); return false; }
+		TSet<FGuid> Expected = { First, Second };
+		for (const UEdGraphNode* Node : Source->NodeGraph->Nodes)
+		{
+			const auto* Output = Cast<UNiagaraNodeOutput>(Node);
+			if (Output && Output->GetUsage() == ENiagaraScriptUsage::ParticleSimulationStageScript)
+			{
+				if (!TestTrue(TEXT("durable stage output"), Output->GetUsageId().IsValid() && Expected.Remove(Output->GetUsageId()) == 1))
+				{
+					return false;
+				}
+			}
+		}
+		return TestTrue(TEXT("both scripts still have outputs"), Expected.IsEmpty());
+	};
+
+	// An early write failure closes the slot without applying configuration.
+	FSimulationStageSpec Aborted;
+	Aborted.Name = TEXT("Second");
+	Aborted.NumIterations = 8;
+	FGuid RestoreId;
+	if (!TestTrue(TEXT("begin simulated aborted write"),
+			FNiagaraAdapter::BeginSimulationStageEdit(Emitter, Aborted, 1, Errors, &RestoreId))
+		|| !TestTrue(TEXT("release after aborted write"),
+			FNiagaraAdapter::EndSimulationStageEdit(Emitter, Aborted, Errors, RestoreId, false))
+		|| !CheckIdentities()) { return false; }
+	TestEqual(TEXT("skipped configuration after abort"), Stages[1].NumIterationsText, FString(TEXT("3")));
+
+	// Also fail the real generation path after the second stack's modules have been written.
+	const auto Failed = Build(TEXT("InvalidExecuteBehavior"));
+	if (!TestFalse(TEXT("invalid second stage refused"), Failed.bSucceeded)
+		|| !TestTrue(TEXT("failure reached stage configuration"), Diagnostics.FormatAll().Contains(TEXT("InvalidExecuteBehavior"))
+			&& Diagnostics.FormatAll().Contains(TEXT("DFX5032")))
+		|| !CheckIdentities()) { return false; }
+	const auto Recovered = Build(TEXT("Always"));
+	if (!Recovered.bSucceeded || Recovered.bSkipped || Recovered.System != Initial.System)
+	{
+		AddError(TEXT("Failed to rebuild both stages after fixing the source. ") + Diagnostics.FormatAll());
+		return false;
+	}
+	return CheckIdentities() && TestEqual(TEXT("corrected stage applied"), Stages[1].NumIterationsText, FString(TEXT("3")));
+}
+
+#if !UE_VERSION_OLDER_THAN(5, 7, 0)
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXTraversalScopeTest,
+	"DreamFX.Reorder.TraversalScope", EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXTraversalScopeTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	auto* Variable = IConsoleManager::Get().FindConsoleVariable(TEXT("fx.Niagara.EnableTraversalCache"), false);
+	if (!TestNotNull(TEXT("registered Niagara traversal switch"), Variable)) { return false; }
+	auto Priority = [Variable]() { return uint32(Variable->GetFlags() & ECVF_SetByMask); };
+	auto Check = [&]()
+	{
+		const int32 Before = Variable->GetInt();
+		const uint32 Original = Priority();
+		const FString Default = Variable->GetDefaultValue();
+		uint32 Active = 0;
+		{
+			FNiagaraAdapter::FTraversalCacheOffScope Outer;
+			Active = Priority();
+			TestEqual(TEXT("cache disabled in outer scope"), Variable->GetInt(), 0);
+			{
+				FNiagaraAdapter::FTraversalCacheOffScope Inner;
+				TestEqual(TEXT("Niagara sees the nested override"), GbNiagaraEnableTraversalCache, 0);
+			}
+			TestEqual(TEXT("inner scope did not release outer override"), Variable->GetInt(), 0);
+			TestEqual(TEXT("nested priority"), Priority(), Active);
+		}
+		AddInfo(FString::Printf(TEXT("Traversal value %d -> 0 -> %d, priority %08x -> %08x -> %08x"),
+			Before, Variable->GetInt(), Original, Active, Priority()));
+		return TestEqual(TEXT("restored effective value"), Variable->GetInt(), Before)
+			&& TestEqual(TEXT("restored Niagara reference"), GbNiagaraEnableTraversalCache, Before)
+			&& TestEqual(TEXT("restored original priority"), Priority(), Original)
+			&& TestEqual(TEXT("constructor value unchanged"), Variable->GetDefaultValue(), Default);
+	};
+	if (!Check()) { return false; }
+	if (Priority() < uint32(ECVF_SetByPluginHighPriority))
+	{
+		const int32 Initial = Variable->GetInt();
+		const uint32 Original = Priority();
+		const FName Other(TEXT("DreamFX.Test.ExistingTraversalSetting"));
+		Variable->Set(1, ECVF_SetByPluginHighPriority, Other);
+		const bool bRestored = Check();
+		Variable->Unset(ECVF_SetByPluginHighPriority, Other);
+		if (!bRestored || !TestEqual(TEXT("previous override released independently"), Priority(), Original)
+			|| !TestEqual(TEXT("initial setting intact"), Variable->GetInt(), Initial)) { return false; }
+	}
+	return true;
+}
+
+#endif
 
 #endif // WITH_AUTOMATION_TESTS

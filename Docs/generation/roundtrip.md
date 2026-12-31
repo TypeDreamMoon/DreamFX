@@ -22,8 +22,11 @@ selected parent version, but complete overrides, event/stage snapshots and unava
 baselines still have limits. Standalone `.dfe` exports flatten the relationship. See
 [native emitter inheritance](../language/native-emitter-inheritance.md) for the exact contract.
 
-**[DFX8015](../diagnostics/DFX8xxx.md#dfx8015):** More than one event handler on an emitter cannot be carried, and the export names what the rebuilt
-emitter will no longer receive.
+**[DFX8015](../diagnostics/DFX8xxx.md#dfx8015)** marks an event group that could not be
+read or identified safely, or that a standalone emitter cannot bind without its system.
+[Multiple handlers](../language/events-and-stages.md#distinguishing-handlers) retain their
+declaration order, source and event. The asset comparison checks each handler's configuration,
+rapid iteration parameters and compiler facts by position.
 
 **[DFX8016](../diagnostics/DFX8xxx.md#dfx8016):** A stage of a custom C++ stage class — not the engine's generic stage — has no DreamFXLang form.
 
@@ -57,6 +60,15 @@ including the compiler's own view (the `compiled` fact family), and never touche
 On top of that, the 55-case corpus compares "the asset built from a fixture" against "the asset
 rebuilt from its export". That catches **symmetric loss**: something dropped identically on both
 sides of a text comparison, and therefore invisible to it.
+
+## SimCache coverage
+
+A valid cache can contain zero observed positions throughout the window. L3 reports
+such a pair as `unobservable` and counts it as undecidable. A missing capture, a
+partially recorded emitter or two emitters sharing a series invalidates the run.
+If only one side produces particles, the discrepancy remains visible. For mixed CPU
+and GPU effects an exact L3 verdict covers the observed channels only. Use the
+[frame comparison](../tools/visual-regression.md) to check GPU and material output.
 
 ## Three measurement lessons
 

@@ -4,6 +4,8 @@
 #include "DreamFXModule.h"
 #include "Generation/DreamFXValueLowering.h"
 #include "Schema/DreamFXModuleLibrary.h"
+#include "Schema/DreamFXSettings.h"
+#include "Schema/DreamFXSettingsRecords.h"
 #include "SourceFiles/DreamFXPaths.h"
 #include "WriteBack/DreamFXSourceValue.h"
 
@@ -17,9 +19,9 @@
 #include "NiagaraEmitter.h"
 #include "NiagaraScript.h"
 #include "NiagaraSystem.h"
+#include "NiagaraEffectType.h"
 #include "NiagaraTypes.h"
 #include "Misc/Paths.h"
-#include "Misc/ScopeExit.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
@@ -27,6 +29,7 @@
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/UnrealType.h"
 
 namespace UE::DreamFX::Editor
 {
@@ -651,41 +654,9 @@ namespace UE::DreamFX::Editor
 		 * Only fields DreamFX knows how to write back are considered, so an export never contains a
 		 * setting the compiler would reject.
 		 */
-		/**
-		 * Reads a dotted property path out of Object, or an invalid pointer if any segment is missing.
-		 *
-		 * The mirror of the generator's SetJsonFieldByPath: a setting whose property lives inside a
-		 * struct, such as `Platforms.QualityLevelMask`, arrives as a nested object here too.
-		 */
-		TSharedPtr<FJsonValue> FindJsonValueByPath(const TSharedPtr<FJsonObject>& Object, const FString& Path)
-		{
-			if (!Object.IsValid())
-			{
-				return nullptr;
-			}
-
-			TArray<FString> Segments;
-			Path.ParseIntoArray(Segments, TEXT("."));
-			if (Segments.Num() <= 1)
-			{
-				return Object->TryGetField(Path);
-			}
-
-			TSharedPtr<FJsonObject> Current = Object;
-			for (int32 Index = 0; Index < Segments.Num() - 1; ++Index)
-			{
-				const TSharedPtr<FJsonObject>* Child = nullptr;
-				if (!Current->TryGetObjectField(Segments[Index], Child) || Child == nullptr || !Child->IsValid())
-				{
-					return nullptr;
-				}
-				Current = *Child;
-			}
-			return Current->TryGetField(Segments.Last());
-		}
-
 		void WriteChangedSettings(FWriter& Writer, const FString& Json, const FString& DefaultsJson,
-			TArrayView<const TPair<const TCHAR*, const TCHAR*>> Mappings, TArray<FString>& OutLines)
+			TArrayView<const FSettingMapping> Mappings, TArray<FString>& OutLines, TArray<FString>& OutGaps,
+			const UNiagaraSystem* System = nullptr)
 		{
 			TSharedPtr<FJsonObject> Current;
 			TSharedPtr<FJsonObject> Defaults;
@@ -699,112 +670,97 @@ namespace UE::DreamFX::Editor
 			}
 			if (!Current.IsValid())
 			{
+				OutGaps.AddUnique(TEXT("invalid settings JSON from Niagara"));
 				return;
 			}
 
-			bool bWroteBox = false;
-			bool bWroteFixedBoundsFlag = false;
-			const bool bHasFixedBoundsFlag = Mappings.ContainsByPredicate(
-				[](const TPair<const TCHAR*, const TCHAR*>& Mapping) { return FCString::Strcmp(Mapping.Key, TEXT("UseFixedBounds")) == 0; });
-			ON_SCOPE_EXIT
+			const bool bFullPlatform = Mappings.ContainsByPredicate([](const FSettingMapping& Field)
+				{ return Field.Kind == ESettingKind::PlatformSet; })
+				&& (SettingsRecords::NeedsFullPlatform(Current) || SettingsRecords::NeedsFullPlatform(Defaults));
+			TSet<FString> Emitted;
+			TArray<const TCHAR*> Companions;
+			for (const FSettingMapping& Mapping : Mappings)
 			{
-				// The generator turns the override on for a declared box unless the source says
-				// otherwise, so a box held with the flag off must say so or the rebuild makes it live.
-				bool bFlag = false;
-				if (bHasFixedBoundsFlag && bWroteBox && !bWroteFixedBoundsFlag
-					&& (!Current->TryGetBoolField(TEXT("bFixedBounds"), bFlag) || !bFlag))
+				if (!Mapping.CanExport() || (Mapping.IsPlatform() && bFullPlatform != (Mapping.Kind == ESettingKind::PlatformSet))) { continue; }
+				const TSharedPtr<FJsonValue> Value = Mapping.Read(Current);
+				if (Mapping.Kind == ESettingKind::EffectType && System)
 				{
-					OutLines.Add(TEXT("UseFixedBounds = false;"));
+					// The native property is authoritative even when a provider filters object fields.
+					const UNiagaraEffectType* Type = System->GetEffectType();
+					if (!Type) { continue; }
+					const FString Path = Type->GetPathName();
+					const FString Package = Type->GetOutermost()->GetName();
+					if (!Type->IsAsset() || !FPackageName::DoesPackageExist(Package)
+						|| Path != Package + TEXT(".") + FPackageName::GetShortName(Package))
+					{
+						OutGaps.AddUnique(FString::Printf(TEXT("system EffectType '%s' is not a saved top-level asset matching its package"), *Path));
+						continue;
+					}
+					OutLines.Add(FString::Printf(TEXT("%s = \"%s\";"), Mapping.SourceName, *Path));
+					continue;
 				}
-			};
-
-			for (const TPair<const TCHAR*, const TCHAR*>& Mapping : Mappings)
-			{
-				const TSharedPtr<FJsonValue> Value = FindJsonValueByPath(Current, Mapping.Value);
 				if (!Value.IsValid() || Value->IsNull())
 				{
+					if (Mapping.Kind != ESettingKind::EffectType)
+					{
+						OutGaps.AddUnique(FString::Printf(TEXT("missing setting '%s' in Niagara properties"), Mapping.PropertyName));
+					}
 					continue;
 				}
 
 				if (Defaults.IsValid())
 				{
-					const TSharedPtr<FJsonValue> Default = FindJsonValueByPath(Defaults, Mapping.Value);
+					const TSharedPtr<FJsonValue> Default = Mapping.Read(Defaults);
 					if (Default.IsValid() && FJsonValue::CompareEqual(*Value, *Default))
 					{
 						continue;
 					}
 				}
 
-				FString Text;
-				switch (Value->Type)
+				// Preserve historical spellings while omitting added system settings equal to
+				// their class default. A mask reads the same nested leaf as the write planner.
+				if (Mapping.bReviewImplicitReset && Mapping.Owner == ESettingOwner::System)
 				{
-				case EJson::Object:
-				{
-					// The one struct with a DSL spelling: an FBox as `box(min..., max...)`.
-					// A system retains its authored box while fixed bounds are disabled; preserve
-					// that non-default configuration for a later re-enable. Emitters still require
-					// CalculateBoundsMode=Fixed. Other object-shaped settings have no spelling.
-					//
-					// This closes what the field table's old comment called deliberate: the box was
-					// left out because this function only wrote scalars, and the cost surfaced as
-					// every rebuilt GPU mirror running with the freshly-created +/-100 default --
-					// NS_Spawn_Ninja_Root's fluid volume is 2000 units wide -- while DFX7101 warned
-					// about a FixedBounds the source really did declare, one export earlier.
-					const TSharedPtr<FJsonObject>* Box = nullptr;
-					const TSharedPtr<FJsonObject>* Min = nullptr;
-					const TSharedPtr<FJsonObject>* Max = nullptr;
-					if (!Value->TryGetObject(Box)
-						|| !(*Box)->TryGetObjectField(TEXT("Min"), Min)
-						|| !(*Box)->TryGetObjectField(TEXT("Max"), Max))
+					const TCHAR* Root = Mapping.IsPlatform() ? TEXT("Platforms") : Mapping.PropertyName;
+					FProperty* Property = UNiagaraSystem::StaticClass()->FindPropertyByName(Root);
+					if (Property)
 					{
-						continue;
+						const auto ClassDefaults = MakeShared<FJsonObject>();
+						ClassDefaults->SetField(Root, FJsonObjectConverter::UPropertyToJsonValue(Property,
+							Property->ContainerPtrToValuePtr<void>(GetDefault<UNiagaraSystem>())));
+						const auto Default = Mapping.Read(ClassDefaults);
+						if (Default && FJsonValue::CompareEqual(*Value, *Default)) { continue; }
 					}
-					FString BoundsMode;
-					if (Current->TryGetStringField(TEXT("CalculateBoundsMode"), BoundsMode)
-						&& BoundsMode != TEXT("Fixed"))
-					{
-						continue;
-					}
-					const auto Axis = [](const TSharedPtr<FJsonObject>& Corner, const TCHAR* Name)
-					{
-						return FormatFloat(static_cast<float>(Corner->GetNumberField(Name)));
-					};
-					Text = FString::Printf(TEXT("box(%s, %s, %s, %s, %s, %s)"),
-						*Axis(*Min, TEXT("X")), *Axis(*Min, TEXT("Y")), *Axis(*Min, TEXT("Z")),
-						*Axis(*Max, TEXT("X")), *Axis(*Max, TEXT("Y")), *Axis(*Max, TEXT("Z")));
-					break;
-				}
-				case EJson::Boolean:
-					Text = Value->AsBool() ? TEXT("true") : TEXT("false");
-					break;
-				case EJson::Number:
-				{
-					// JSON has one number type, so an int32 property comes back as 1337.0 and would
-					// re-import as a float -- which L7 then rejects. Integral values print as integers.
-					const double Number = Value->AsNumber();
-					Text = FMath::IsNearlyEqual(Number, FMath::RoundToDouble(Number))
-						? FString::Printf(TEXT("%lld"), static_cast<int64>(FMath::RoundToDouble(Number)))
-						: FormatFloat(static_cast<float>(Number));
-					break;
-				}
-				case EJson::String:
-				{
-					const FString Raw = Value->AsString();
-					// Enumerator names come back in their C++ spelling; the DSL aliases read better.
-					if (Raw == TEXT("CPUSim"))            { Text = TEXT("CPU"); }
-					else if (Raw == TEXT("GPUComputeSim")) { Text = TEXT("GPU"); }
-					else if (Raw == TEXT("FixedCount"))    { Text = TEXT("Fixed"); }
-					else if (Raw.StartsWith(TEXT("/")))    { Text = FString::Printf(TEXT("\"%s\""), *Raw); }
-					else                                   { Text = Raw; }
-					break;
-				}
-				default:
-					continue; // structs and arrays have no settled DSL spelling yet
 				}
 
-				OutLines.Add(FString::Printf(TEXT("%s = %s;"), Mapping.Key, *Text));
-				bWroteBox |= Value->Type == EJson::Object && FCString::Strcmp(Mapping.Key, TEXT("FixedBounds")) == 0;
-				bWroteFixedBoundsFlag |= FCString::Strcmp(Mapping.Key, TEXT("UseFixedBounds")) == 0;
+				// A disabled control still owns its value. In particular, an emitter may retain
+				// a custom box while its CalculateBoundsMode is Dynamic.
+				FString Text, Why;
+				if (!Mapping.CanGenerate() || !Mapping.RenderValue(Value, Text, Why))
+				{
+					OutGaps.AddUnique(FString::Printf(TEXT("setting '%s' cannot be rebuilt (%s)"),
+						Mapping.PropertyName, Mapping.CanGenerate() ? *Why : TEXT("read only")));
+					continue;
+				}
+				OutLines.Add(FString::Printf(TEXT("%s = %s;"), Mapping.SourceName, *Text));
+				Emitted.Add(Mapping.PropertyName);
+				if (Mapping.CompanionBool) { Companions.AddUnique(Mapping.CompanionBool); }
+			}
+
+			// An implied true must not activate a retained value whose flag equals a false default.
+			for (const TCHAR* Companion : Companions)
+			{
+				if (Emitted.Contains(Companion)) { continue; }
+				bool bFlag = false;
+				const FSettingMapping* Toggle = Mappings.FindByPredicate([Companion](const FSettingMapping& Candidate)
+				{
+					return Candidate.CanExport() && Candidate.CanGenerate()
+						&& FCString::Strcmp(Candidate.PropertyName, Companion) == 0;
+				});
+				if (Toggle && Current->TryGetBoolField(Companion, bFlag) && !bFlag)
+				{
+					OutLines.Add(FString::Printf(TEXT("%s = false;"), Toggle->SourceName));
+				}
 			}
 			(void)Writer;
 		}
@@ -895,62 +851,6 @@ namespace UE::DreamFX::Editor
 				OutLines.Add(FString::Printf(TEXT("%s = %s;"), *Key, *Source));
 			}
 		}
-
-		/**
-		 * Must stay in step with `EmitterSettings` on the generator side -- the two tables are the two
-		 * halves of one contract, and a setting present in only one of them is a silent loss.
-		 *
-		 * That is not hypothetical: the writer knew `InterpolatedSpawning` and `Enabled` and the reader
-		 * did not, so a disabled emitter came back enabled and an interpolated one came back stepped,
-		 * with nothing anywhere saying so. `RequiresPersistentIDs` was in neither, and Niagara refuses
-		 * to compile a system that reads `Particles.ID` without it -- 8 of the 63 remaining rebuild
-		 * errors were that one missing checkbox (plan-v5, item A).
-		 *
-		 * `FixedBounds` earned its row the hard way: it was left out while WriteChangedSettings
-		 * only wrote scalars, and every rebuilt GPU mirror ran with the fresh-emitter +/-100
-		 * default while DFX7101 warned into a log nobody reads twice. The writer grew a box
-		 * spelling (gated on CalculateBoundsMode) and the row went in.
-		 */
-		const TPair<const TCHAR*, const TCHAR*> EmitterSettingFields[] =
-		{
-			{ TEXT("SimTarget"),            TEXT("SimTarget") },
-			{ TEXT("LocalSpace"),           TEXT("bLocalSpace") },
-			{ TEXT("Determinism"),          TEXT("bDeterminism") },
-			{ TEXT("RandomSeed"),           TEXT("RandomSeed") },
-			{ TEXT("AllocationMode"),       TEXT("AllocationMode") },
-			{ TEXT("PreAllocationCount"),   TEXT("PreAllocationCount") },
-			{ TEXT("InterpolatedSpawning"), TEXT("InterpolatedSpawnMode") },
-			{ TEXT("CalculateBoundsMode"),  TEXT("CalculateBoundsMode") },
-			{ TEXT("FixedBounds"),          TEXT("FixedBounds") },
-			{ TEXT("RequiresPersistentIDs"),TEXT("bRequiresPersistentIDs") },
-			{ TEXT("Enabled"),              TEXT("bIsEnabled") },
-			// Found by diffing all 112 properties of one emitter against its mirror: 31 in the asset,
-			// -1 in the export. Behaviourally the same while five quality levels exist, which is
-			// exactly why it would never have shown up as a build failure.
-			{ TEXT("QualityLevelMask"),     TEXT("Platforms.QualityLevelMask") },
-		};
-
-		const TPair<const TCHAR*, const TCHAR*> SystemSettingFields[] =
-		{
-			{ TEXT("WarmupTime"), TEXT("WarmupTime") },
-			// A system on a fixed tick substeps: at 1/60 against a 30Hz frame every emitter runs its
-			// update twice per frame with half the dt. Losing the flag does not break a single build
-			// and no text-level check can see it -- what it does is double every per-tick velocity
-			// contribution and halve how often drag compounds, which on NS_Spawn_Up_Root's NE_Rotate
-			// widened the whole spiral 3x and dragged the event-spawned ribbons with it. Measured:
-			// birth velocity 2273 (=136500 * 1/60) original vs 4529 (=136500 * 1/30) mirror.
-			{ TEXT("FixedTickDelta"),     TEXT("bFixedTickDelta") },
-			{ TEXT("FixedTickDeltaTime"), TEXT("FixedTickDeltaTime") },
-			// UNiagaraSystem carries its own seed and owner-velocity switch, separate from each emitter's;
-			// missing from both tables they came back as engine defaults with no fact difference anywhere but asset-diff.
-			{ TEXT("Determinism"),        TEXT("bDeterminism") },
-			{ TEXT("RandomSeed"),         TEXT("RandomSeed") },
-			{ TEXT("InitialOwnerVelocityFromActor"), TEXT("bInitialOwnerVelocityFromActor") },
-			// Preserve non-default authored bounds even while the system flag is disabled; the flag
-			// then has to be written too, because a declared box turns it on (WriteChangedSettings).
-			{ TEXT("UseFixedBounds"),     TEXT("bFixedBounds") },
-			{ TEXT("FixedBounds"),        TEXT("FixedBounds") },
-		};
 
 		/**
 		 * Names the content roots this asset depends on that are not mounted in this process.
@@ -1084,55 +984,25 @@ namespace UE::DreamFX::Editor
 					*EmitterName.ToString(), *ParentPath));
 		}
 
-		/**
-		 * Records an emitter's event handlers as gaps. They are not represented at all: the external
-		 * edit API has no event surface (its stack references hard-code the invalid usage id only the
-		 * four main stacks carry), so neither the handler properties nor the event stack's modules
-		 * reach the export, and the rebuilt emitter receives nothing -- which on an event-spawned
-		 * emitter is an effect that never appears.
-		 *
-		 * This existed as a silent loss until 2026-08-11, when the Descend/Up ribbons and sparks --
-		 * all LocationEvent receivers -- came back empty and nothing in any header said why. The
-		 * "events had zero corpus hits" ruling that justified not building support predated the packs
-		 * that use them. Representation is designed (source carried by emitter NAME, the handle guid
-		 * being unreproducible) and tracked in the plan; until it lands, this line is the difference
-		 * between a named gap and a mystery.
-		 */
-		/**
-		 * @param bSingleIsRepresented  true on the system path, where one handler round-trips as an
-		 *                              `OnEvent(...)` block since plan-events V2. A standalone .dfe
-		 *                              has no sibling emitter for `Source` to name, so the emitter
-		 *                              path keeps the full gap.
-		 */
-		void NoteEventHandlers(const FStackAddress& EmitterAddress, FName EmitterName,
-			FDecompileResult& Result, FDiagnosticSink& Diagnostics, bool bSingleIsRepresented)
+		/** A standalone emitter has no sibling source context. Never emit a dangling binding. */
+		void NoteStandaloneEvents(const FStackAddress& EmitterAddress, FName EmitterName,
+			FDecompileResult& Result, FDiagnosticSink& Diagnostics)
 		{
 			TArray<FNiagaraAdapter::FEventHandlerSummary> Handlers;
 			TArray<FString> Errors;
-			if (!FNiagaraAdapter::GetEmitterEventHandlers(EmitterAddress, Handlers, Errors)
-				|| Handlers.Num() == 0 || (bSingleIsRepresented && Handlers.Num() == 1))
-			{
-				return;
-			}
-
-			for (const FNiagaraAdapter::FEventHandlerSummary& Handler : Handlers)
+			if (FNiagaraAdapter::GetEmitterEventHandlers(EmitterAddress, Handlers, Errors) && Handlers.IsEmpty()) { return; }
+			for (const auto& Handler : Handlers)
 			{
 				Result.UnsupportedFeatures.AddUnique(FString::Printf(
-					TEXT("emitter '%s' has an event handler (event '%s' from emitter '%s', %s x%d) -- ")
-					TEXT("%s, so the rebuilt emitter receives nothing"),
-					*EmitterName.ToString(), *Handler.SourceEventName.ToString(),
-					*Handler.SourceEmitterName, *Handler.ExecutionMode, Handler.SpawnNumber,
-					bSingleIsRepresented
-						? TEXT("only one handler per emitter is representable and this emitter has several")
-						: TEXT("a standalone emitter document has no sibling emitter for its Source to name")));
+					TEXT("emitter '%s' event handler '%s' (event '%s' from emitter '%s') needs system source context"),
+					*EmitterName.ToString(), *Handler.UsageId.ToString(), *Handler.SourceEventName.ToString(),
+					*Handler.SourceEmitterName));
 			}
-
-			Diagnostics.Warning(TEXT("DFX8015"), FSourceLocation(),
-				FString::Printf(TEXT("Emitter '%s' carries %d event handler(s) this export cannot represent%s. The rebuilt emitter will receive no events -- an event-spawned emitter comes back permanently empty. The gap header names each handler's source emitter and event."),
-					*EmitterName.ToString(), Handlers.Num(),
-					bSingleIsRepresented
-						? TEXT(" (one OnEvent block per emitter is supported; this emitter has several)")
-						: TEXT(" (a standalone .dfe cannot name a sibling source emitter)")));
+			const FString Gap = FString::Printf(
+				TEXT("Emitter '%s' cannot export events to a standalone .dfe. Export its owning system to preserve bindings."),
+				*EmitterName.ToString());
+			Result.UnsupportedFeatures.AddUnique(Gap);
+			Diagnostics.Warning(TEXT("DFX8015"), FSourceLocation(), Gap);
 		}
 
 		/**
@@ -1681,13 +1551,102 @@ namespace UE::DreamFX::Editor
 			Diagnostics.Warning(TEXT("DFX8014"), FSourceLocation(), Message);
 		}
 
-		/**
-		 * A whole `Emitter ... { ... }` block, header line included.
-		 *
-		 * Split out so a .dfe export can reuse it verbatim (plan-v3 E2): a standalone emitter document
-		 * differs from an emitter inside a system only in that header line, and keeping two writers for
-		 * one body is how the two forms drift apart.
-		 */
+		/** Read configuration from the original. Only the host copy ever changes usage ids. */
+		void WriteEventBlocks(FWriter& Writer, const FContext& Context, FModuleLibrary& Modules,
+			const FStackAddress& Original, const FStackAddress& Host, FDecompileResult& Result, FDiagnosticSink& Diagnostics)
+		{
+			TArray<FNiagaraAdapter::FEventHandlerSummary> Handlers;
+			TArray<FString> Errors;
+			auto Gap = [&](const FString& Detail)
+			{
+				const FString Message = FString::Printf(TEXT("Emitter '%s' event export failed (%s): %s"),
+					*Original.EmitterName.ToString(), *Detail, *FString::Join(Errors, TEXT(" | ")));
+				Result.UnsupportedFeatures.AddUnique(Message);
+				Diagnostics.Warning(TEXT("DFX8015"), FSourceLocation(), Message);
+			};
+			if (!FNiagaraAdapter::GetEmitterEventHandlers(Original, Handlers, Errors))
+			{
+				Gap(TEXT("cannot enumerate handlers"));
+				return;
+			}
+			TSet<FGuid> Used;
+			for (const auto& Handler : Handlers)
+			{
+				if (Handler.bScriptMissing || Used.Contains(Handler.UsageId)
+					|| Handler.SpawnNumber < 0 || Handler.MinSpawnNumber < 0 || Handler.MaxEventsPerFrame < 0)
+				{
+					Gap(TEXT("missing or duplicate script or out-of-range event count for ") + Handler.UsageId.ToString());
+					return;
+				}
+				Used.Add(Handler.UsageId);
+			}
+			// A native group may combine one legacy zero with nonzero ids. Reserve a
+			// deterministic free id for that sibling before borrowing the zero slot.
+			if (Handlers.Num() > 1 && Used.Contains(FGuid()))
+			{
+				const FGuid Replacement = FNiagaraAdapter::MixedEventUsageId(Used);
+				if (!FNiagaraAdapter::RekeyEventHandler(Host, FGuid(), Replacement, Errors))
+				{
+					Gap(TEXT("cannot isolate the zero-id sibling"));
+					return;
+				}
+				for (auto& Handler : Handlers)
+				{
+					if (!Handler.UsageId.IsValid()) { Handler.UsageId = Replacement; }
+				}
+			}
+			const auto Kind = EStackKind::EventHandler;
+			const FName Script = FNiagaraAdapter::ScriptNameForStack(Kind);
+			for (const auto& Handler : Handlers)
+			{
+				const FGuid Id = Handler.UsageId;
+				if (!FNiagaraAdapter::RekeyEventHandler(Host, Id, FGuid(), Errors))
+				{
+					Gap(Id.ToString());
+					return;
+				}
+				FString Header = FString::Printf(TEXT("OnEvent(Source = %s, Event = %s, Mode = %s, SpawnNumber = %d"),
+					*ToNameToken(Handler.SourceEmitterName), *QuoteSourceString(Handler.SourceEventName.ToString()),
+					*Handler.ExecutionMode, Handler.SpawnNumber);
+				if (Id.IsValid())
+				{
+					Header += FString::Printf(TEXT(", Id = \"%s\""), *Id.ToString(EGuidFormats::Digits));
+				}
+				if (Handler.MaxEventsPerFrame != 0)
+				{
+					Header += FString::Printf(TEXT(", MaxEventsPerFrame = %d"), Handler.MaxEventsPerFrame);
+				}
+				if (!Handler.bUpdateAttributeInitialValues)
+				{
+					Header += TEXT(", UpdateAttributeInitialValues = false");
+				}
+				if (Handler.bRandomSpawnNumber)
+				{
+					Header += TEXT(", RandomSpawnNumber = true");
+				}
+				if (Handler.MinSpawnNumber != 0)
+				{
+					Header += FString::Printf(TEXT(", MinSpawnNumber = %d"), Handler.MinSpawnNumber);
+				}
+				{
+					FNiagaraAdapter::FReadScope Read(Host.System);
+					FScriptStackInfo Stack;
+					if (!FNiagaraAdapter::GetScriptStackInfo(Host.WithScript(Script), Stack, Errors))
+					{
+						Gap(Id.ToString());
+						return;
+					}
+					Writer.Line(Header + TEXT(") = {"));
+					WriteStackModules(Writer, Context, Modules, Host, Stack, Kind, Result);
+				}
+				if (!FNiagaraAdapter::RekeyEventHandler(Host, FGuid(), Id, Errors))
+				{
+					Gap(Id.ToString());
+					return;
+				}
+			}
+		}
+
 		/**
 		 * @param bSystemScope  write only the stacks, with no wrapper block, no Settings and no
 		 *                      renderers -- the shape the two system-scope stacks need.
@@ -1709,7 +1668,7 @@ namespace UE::DreamFX::Editor
 		void WriteEmitterBlock(FWriter& Writer, const FString& HeaderLine, const FContext& Context,
 			FModuleLibrary& Modules, const FStackAddress& EmitterAddress, const FEmitterInfo& Info,
 			FDecompileResult& Result, FDiagnosticSink& Diagnostics, bool bSystemScope = false,
-			const TMap<FName, FStackAddress>* StackAddressOverrides = nullptr,
+			const FStackAddress* EventHost = nullptr,
 			bool bLeaveOpen = false, const FInheritedEmitterExport* Inherited = nullptr)
 		{
 			TArray<FString> Errors;
@@ -1733,7 +1692,7 @@ namespace UE::DreamFX::Editor
 				TArray<FString> Lines;
 				WriteChangedSettings(Writer, Json, Inherited != nullptr ? Inherited->SettingsJson
 					: Defaults ? *Defaults : FString(),
-					EmitterSettingFields, Lines);
+					GetSettingMappings(false), Lines, Result.UnsupportedFeatures);
 				if (Lines.Num() > 0)
 				{
 					Writer.Line(TEXT("Settings = {"));
@@ -1830,57 +1789,12 @@ namespace UE::DreamFX::Editor
 				continue;
 			}
 
-			// The event stack is read off a /Temp copy whose usage ids were zeroed -- the original's
-			// random ids are unresolvable through the stack references -- so its module reads need
-			// the copy's address while everything else keeps the original's.
-			const FStackAddress StackOwner =
-				(StackAddressOverrides != nullptr && StackAddressOverrides->Contains(Stack.ScriptName))
-					? (*StackAddressOverrides)[Stack.ScriptName]
-					: EmitterAddress;
-
-			if (StackKind == EStackKind::EventHandler)
-			{
-				// The header speaks the handler's spec. Read from the ORIGINAL emitter -- the copy's
-				// host has no source emitter to resolve the name against.
-				TArray<FNiagaraAdapter::FEventHandlerSummary> Handlers;
-				TArray<FString> HandlerErrors;
-				FNiagaraAdapter::GetEmitterEventHandlers(EmitterAddress, Handlers, HandlerErrors);
-				if (Handlers.Num() != 1)
-				{
-					// Whatever put this stack here should have guaranteed exactly one; refusing to
-					// invent a header is better than writing one that rebuilds differently.
-					Result.UnsupportedFeatures.AddUnique(
-						TEXT("event stack whose handler count changed while it was being read"));
-					continue;
-				}
-				const FNiagaraAdapter::FEventHandlerSummary& Handler = Handlers[0];
-
-				FString Header = FString::Printf(TEXT("OnEvent(Source = %s, Event = \"%s\", Mode = %s, SpawnNumber = %d"),
-					*ToNameToken(Handler.SourceEmitterName), *Handler.SourceEventName.ToString(),
-					*Handler.ExecutionMode, Handler.SpawnNumber);
-				if (Handler.MaxEventsPerFrame != 0)
-				{
-					Header += FString::Printf(TEXT(", MaxEventsPerFrame = %d"), Handler.MaxEventsPerFrame);
-				}
-				if (!Handler.bUpdateAttributeInitialValues)
-				{
-					Header += TEXT(", UpdateAttributeInitialValues = false");
-				}
-				if (Handler.bRandomSpawnNumber)
-				{
-					Header += TEXT(", RandomSpawnNumber = true");
-				}
-				if (Handler.MinSpawnNumber != 0)
-				{
-					Header += FString::Printf(TEXT(", MinSpawnNumber = %d"), Handler.MinSpawnNumber);
-				}
-				Writer.Line(Header + TEXT(") = {"));
-			}
-			else
-			{
-				Writer.Line(FString::Printf(TEXT("%s = {"), LexStackKind(StackKind)));
-			}
-			WriteStackModules(Writer, Context, Modules, StackOwner, Stack, StackKind, Result);
+			Writer.Line(FString::Printf(TEXT("%s = {"), LexStackKind(StackKind)));
+			WriteStackModules(Writer, Context, Modules, EmitterAddress, Stack, StackKind, Result);
+		}
+		if (EventHost)
+		{
+			WriteEventBlocks(Writer, Context, Modules, EmitterAddress, *EventHost, Result, Diagnostics);
 		}
 
 		// A range-for over a ternary would bind a temporary array; the system scope simply has no
@@ -2326,6 +2240,22 @@ namespace UE::DreamFX::Editor
 		// commandlet loaded and is now reading is reachable from nowhere GC can see.
 		FGCObjectScopeGuard SystemGuard(System);
 
+		// Niagara builds all emitter views together and dereferences their event
+		// scripts while constructing each group. Refuse malformed data before that.
+		for (const FNiagaraEmitterHandle& Handle : System->GetEmitterHandles())
+		{
+			FString Reason;
+			const auto* Data = Handle.GetEmitterData();
+			if (Data && !FNiagaraAdapter::ValidateEventScripts(*Data, Reason))
+			{
+				const FString Gap = FString::Printf(TEXT("Cannot read the event group of '%s'. %s"),
+					*Handle.GetName().ToString(), *Reason);
+				Result.UnsupportedFeatures.AddUnique(Gap);
+				Diagnostics.Error(TEXT("DFX5204"), FSourceLocation(), Gap);
+				return Result;
+			}
+		}
+
 		// One edit context for the whole read instead of one per adapter call. Sound here because
 		// nothing below mutates this system -- the schema probe mutates a different one.
 		FNiagaraAdapter::FReadScope ReadScope(System);
@@ -2374,7 +2304,7 @@ namespace UE::DreamFX::Editor
 			if (FNiagaraAdapter::GetSystemProperties(System, Json, Errors))
 			{
 				TArray<FString> Lines;
-				WriteChangedSettings(Writer, Json, FString(), SystemSettingFields, Lines);
+				WriteChangedSettings(Writer, Json, FString(), GetSettingMappings(true), Lines, Result.UnsupportedFeatures, System);
 				if (Lines.Num() > 0)
 				{
 					Writer.Line(TEXT("Settings = {"));
@@ -2387,6 +2317,10 @@ namespace UE::DreamFX::Editor
 					Writer.Line(TEXT("}"));
 					Writer.Blank();
 				}
+			}
+			else
+			{
+				Result.UnsupportedFeatures.AddUnique(TEXT("cannot read system settings including EffectType: ") + FString::Join(Errors, TEXT(" | ")));
 			}
 		}
 
@@ -2550,18 +2484,10 @@ namespace UE::DreamFX::Editor
 				continue;
 			}
 
-			NoteEventHandlers(EmitterAddress, EmitterName, Result, Diagnostics, /*bSingleIsRepresented=*/true);
 			NoteSimulationStages(EmitterAddress, EmitterName, Result, Diagnostics);
 
-			// Event handlers and simulation stages both read through a /Temp copy: the original's
-			// off-stack scripts carry random usage ids, and the stack references can only resolve
-			// the zero one (the same fact the write side builds on). The copy is mutated so the
-			// original never is -- the event handler's id is zeroed once, stages are focused onto
-			// the zero id one at a time -- and only those stacks are read through it; everything
-			// else stays on the original.
-			TMap<FName, FStackAddress> StackOverrides;
+			// Only a temporary copy can lend its usage ids to the external edit API.
 			TOptional<FGCObjectScopeGuard> HostGuard;
-			TOptional<FNiagaraAdapter::FReadScope> HostReadScope;
 			FStackAddress HostEmitter;
 			bool bHostReady = false;
 
@@ -2574,75 +2500,33 @@ namespace UE::DreamFX::Editor
 				[](const FNiagaraAdapter::FSimulationStageSummary& Stage)
 				{ return Stage.bIsGeneric && !Stage.bScriptMissing; });
 
+			TArray<FNiagaraAdapter::FEventHandlerSummary> Handlers;
+			TArray<FString> HostErrors;
+			const bool bListed = FNiagaraAdapter::GetEmitterEventHandlers(EmitterAddress, Handlers, HostErrors);
+			const bool bWantEvents = !Handlers.IsEmpty();
+			if (bWantEvents || bWantStageBlocks)
 			{
-				TArray<FNiagaraAdapter::FEventHandlerSummary> Handlers;
-				TArray<FString> HandlerErrors;
-				FNiagaraAdapter::GetEmitterEventHandlers(EmitterAddress, Handlers, HandlerErrors);
-				const bool bWantEventStack = Handlers.Num() == 1;
-				if (bWantEventStack || bWantStageBlocks)
+				// Do not attach an emitter instance from the source as the parent of a
+				// standalone scratch asset. It would retain the source across unload and
+				// leave editor transactions for what should be a read operation.
+				auto* Host = DuplicateObject<UNiagaraSystem>(System, GetTransientPackage());
+				if (Host && Host != System)
 				{
-					const FName EventScriptName = FNiagaraAdapter::ScriptNameForStack(EStackKind::EventHandler);
-					bool bEventStackReady = false;
-
-					TArray<FString> HostErrors;
-					bool bHostCreated = false;
-					UNiagaraSystem* Host = FNiagaraAdapter::AcquireSystem(
-						TEXT("/Temp/DreamFX"), TEXT("DreamFXOffStackReadHost"), bHostCreated, HostErrors);
-					UNiagaraEmitter* Instance = FNiagaraAdapter::GetEmitterInstance(EmitterAddress);
-					if (Host != nullptr && Instance != nullptr)
-					{
-						HostGuard.Emplace(Host);
-
-						// A previous emitter's copy may still be in the host; start clean.
-						TArray<FName> Existing;
-						TArray<FString> ScratchErrors;
-						if (FNiagaraAdapter::GetEmitterNames(Host, Existing, ScratchErrors))
-						{
-							for (FName Name : Existing)
-							{
-								ScratchErrors.Reset();
-								FNiagaraAdapter::RemoveEmitter(
-									FStackAddress(Host).WithEmitter(Name), ScratchErrors);
-							}
-						}
-
-						HostEmitter = FStackAddress(Host).WithEmitter(EmitterName);
-						ScratchErrors.Reset();
-						if (FNiagaraAdapter::AddEmitterFromTemplate(Host, Instance, EmitterName, ScratchErrors))
-						{
-							bHostReady = true;
-							if (bWantEventStack
-								&& FNiagaraAdapter::ZeroEventHandlerUsageIds(HostEmitter, ScratchErrors))
-							{
-								HostReadScope.Emplace(Host);
-
-								FScriptStackInfo EventStack;
-								ScratchErrors.Reset();
-								if (FNiagaraAdapter::GetScriptStackInfo(
-									HostEmitter.WithScript(EventScriptName), EventStack, ScratchErrors))
-								{
-									Info.Stacks.Add(MoveTemp(EventStack));
-									StackOverrides.Add(EventScriptName, HostEmitter);
-									bEventStackReady = true;
-								}
-							}
-						}
-						if (bWantEventStack && !bEventStackReady)
-						{
-							UE_LOG(LogDreamFX, Warning,
-								TEXT("Could not read emitter '%s''s event stack through a host copy: %s"),
-								*EmitterName.ToString(), *FString::Join(ScratchErrors, TEXT(" | ")));
-						}
-					}
-
-					if (bWantEventStack && !bEventStackReady)
-					{
-						// The header would otherwise claim a handler the body does not carry.
-						Result.UnsupportedFeatures.AddUnique(FString::Printf(
-							TEXT("emitter '%s' has an event handler whose stack could not be read -- the rebuilt emitter receives nothing"),
-							*EmitterName.ToString()));
-					}
+					HostGuard.Emplace(Host);
+					Host->ClearFlags(RF_Public | RF_Standalone);
+					Host->SetFlags(RF_Transient);
+					HostEmitter = FStackAddress(Host).WithEmitter(EmitterName);
+					const UNiagaraEmitter* Isolated = FNiagaraAdapter::GetEmitterInstance(HostEmitter);
+					bHostReady = Isolated && Isolated->IsIn(Host)
+						&& Isolated != FNiagaraAdapter::GetEmitterInstance(EmitterAddress);
 				}
+			}
+			if (!bListed || (bWantEvents && !bHostReady))
+			{
+				const FString Gap = FString::Printf(TEXT("Emitter '%s' has unreadable event stacks. Cannot isolate a copy. %s"),
+					*EmitterName.ToString(), *FString::Join(HostErrors, TEXT(" | ")));
+				Result.UnsupportedFeatures.AddUnique(Gap);
+				Diagnostics.Warning(TEXT("DFX8015"), FSourceLocation(), Gap);
 			}
 
 			const bool bStagesToWrite = bWantStageBlocks && bHostReady;
@@ -2657,13 +2541,10 @@ namespace UE::DreamFX::Editor
 			PrepareInheritedEmitterExport(EmitterAddress, Info, Context, Modules, Inherited, Result, Diagnostics);
 			WriteEmitterBlock(Writer, FString::Printf(TEXT("Emitter %s"), *ToNameToken(EmitterName.ToString())) + Inherited.HeaderSuffix,
 				Context, Modules, EmitterAddress, Info, Result, Diagnostics, /*bSystemScope=*/false,
-				StackOverrides.Num() > 0 ? &StackOverrides : nullptr, /*bLeaveOpen=*/bStagesToWrite,
+				bWantEvents && bHostReady ? &HostEmitter : nullptr, /*bLeaveOpen=*/bStagesToWrite,
 				Inherited.HeaderSuffix.IsEmpty() ? nullptr : &Inherited);
 			if (bStagesToWrite)
 			{
-				// Focusing a stage mutates the host's usage ids; the shared read context must not
-				// survive that, so the scope closes here and each stage opens its own.
-				HostReadScope.Reset();
 				WriteSimulationStageBlocks(Writer, Context, Modules, HostEmitter, StageSummaries, Result);
 				Writer.Pop();
 				Writer.Line(TEXT("}"));
@@ -2690,6 +2571,15 @@ namespace UE::DreamFX::Editor
 		if (Emitter == nullptr)
 		{
 			Diagnostics.Error(TEXT("DFX8003"), FSourceLocation(), TEXT("Cannot decompile a null emitter."));
+			return Result;
+		}
+
+		FString EventError;
+		if (const auto* Data = Emitter->GetEmitterData(Emitter->GetExposedVersion().VersionGuid);
+			Data && !FNiagaraAdapter::ValidateEventScripts(*Data, EventError))
+		{
+			Result.UnsupportedFeatures.AddUnique(EventError);
+			Diagnostics.Error(TEXT("DFX5204"), FSourceLocation(), EventError);
 			return Result;
 		}
 
@@ -2759,7 +2649,7 @@ namespace UE::DreamFX::Editor
 		// system walk makes work here unchanged. Events stay a gap on this path: a standalone .dfe
 		// has no sibling emitter for an OnEvent Source to name.
 		NoteInheritedEmitter(EmitterAddress, EmitterName, Result, Diagnostics);
-		NoteEventHandlers(EmitterAddress, EmitterName, Result, Diagnostics, /*bSingleIsRepresented=*/false);
+		NoteStandaloneEvents(EmitterAddress, EmitterName, Result, Diagnostics);
 		NoteSimulationStages(EmitterAddress, EmitterName, Result, Diagnostics);
 
 		FModuleLibrary Modules;
@@ -2802,7 +2692,7 @@ namespace UE::DreamFX::Editor
 			FString::Printf(TEXT("Emitter(Name=\"%s\", Root=\"%s\")"),
 				*DocumentName, *RootToken),
 			Context, Modules, EmitterAddress, Info, Result, Diagnostics, /*bSystemScope=*/false,
-			/*StackAddressOverrides=*/nullptr, /*bLeaveOpen=*/bStagesToWrite);
+			/*EventHost=*/nullptr, /*bLeaveOpen=*/bStagesToWrite);
 		if (bStagesToWrite)
 		{
 			// Same rule as the system path: the focus slice mutates the host, so the shared read

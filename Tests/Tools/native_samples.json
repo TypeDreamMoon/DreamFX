@@ -1,0 +1,118 @@
+{
+  "sampleVersion": 4,
+  "requiredPlugins": ["DreamFX", "Niagara"],
+  "checks": {
+    "read": "Read the nominated fields or scopes on the actual input.",
+    "edit": "Apply the edit and compare unrelated values and identities.",
+    "coldRebuild": "Export and build into an empty target with only declared dependencies. Compare independent facts.",
+    "compile": "Compile the current Niagara system without errors.",
+    "runtime": "Check the specified effect during simulation on the target.",
+    "visual": "Compare candidate frames against two stable reference captures.",
+    "inPlace": "Round trip an isolated original in place and compare prior facts.",
+    "copy": "Edit a duplicate and verify the original stayed untouched.",
+    "reload": "Save, unload and read back the nominated values.",
+    "reExport": "Compare a second canonical export to the first."
+  },
+  "samples": {
+    "S01": {
+      "input": "Construct default, referenced and explicitly cleared EffectType systems in isolated packages.",
+      "procedure": "Compare the exported reference to the original, rebuild, reload and export again. Omit a reference and try missing and wrong-class assets.",
+      "expected": "Exact object path or null, clean original and independent fact differences for omissions. Invalid references cannot be saved.",
+      "assets": {
+        "default": {"tests": {"DreamFX.Native.Settings.EffectTypeRoundTrip": ["read"]}},
+        "reference": {"tests": {"DreamFX.Native.Settings.EffectTypeRoundTrip": ["read", "coldRebuild", "reload", "reExport"], "DreamFX.Native.Settings.EffectTypeOmission": ["edit"]}},
+        "clear": {"extra": ["clearAndRejectInvalid"], "tests": {"DreamFX.Native.Settings.EffectTypeInvalid": ["clearAndRejectInvalid"]}}
+      }
+    },
+    "S02": {
+      "input": "DreamSource/FX/CheatSheet/NS_CheatSheetSparks.dfs",
+      "procedure": "Read SparkCount and Gravity. On a duplicate, add a second GravityForce and renderer. Edit one gravity component, undo and reopen.",
+      "expected": "Ambiguous scopes list candidates. Only the selected value changes. Preserve comments, renderer order, curves and other nodes.",
+      "assets": {
+        "sparks": {"tests": {"DreamFX.Native.SourceScopes.Read": ["read"], "DreamFX.Native.Scopes.Transaction": ["edit"], "DreamFX.Native.Observe.Frames": ["visual"]}},
+        "duplicate": {"tests": {"DreamFX.Native.Scopes.Conflicts": ["read"]}}
+      }
+    },
+    "S03": {
+      "input": "DreamSource/FX/Samples/NS_DreamFXGpuSmoke.dfs",
+      "procedure": "Validate a good copy, fail twice with a GPU symbol, change the error at constant count, repair and compare saved packages.",
+      "expected": "Reject strict checks without a shader map. Identify the new error and protect the previous good package and stamp.",
+      "assets": {
+        "smoke": {
+          "extra": ["gpuTranslation", "gpuShaderMap", "gpuRecovery"],
+          "visual": {"baseline": "/DreamFX/Samples/NS_DreamFXGpuSmoke", "gpuEmitters": true},
+          "tests": {"Test-GpuValidation.ps1": ["gpuTranslation", "gpuShaderMap", "gpuRecovery", "compile"], "visual.S03.smoke": ["visual"]}
+        }
+      }
+    },
+    "S04": {
+      "input": "DreamSource/FX/Samples/NS_DreamFXDynamicMesh.dfs and Examples/Combat/set.json",
+      "procedure": "Build mesh geometry and the Astral Iris combo separately. Rebuild after changing one shared emitter. Sample the combo at 1.87 s.",
+      "expected": "Preserve mesh streams, dependency edges, four materials and attack timing. Missing content must be reported.",
+      "assets": {
+        "mesh": {
+          "extra": ["gpuTranslation", "gpuShaderMap"],
+          "visual": {"baseline": "/DreamFX/Samples/NS_DreamFXDynamicMesh", "gpuEmitters": true},
+          "tests": {"visual.S04.mesh": ["visual"]}
+        },
+        "combo": {
+          "plugins": ["DreamShader"],
+          "visual": {"baseline": "/Game/DreamFXCombat/NS_IrisCombo", "gpuEmitters": false},
+          "tests": {"visual.S04.combo": ["visual"]}
+        }
+      }
+    },
+    "S05": {
+      "input": "Tests/Tools/native_s05.py generate <new-directory>",
+      "procedure": "Build parent then child. Measure each outline page against a full same-session read. Change buffer, parent, shared emitter and session separately.",
+      "expected": "Preserve the complete revision across pages, enforce a 16384 byte page budget and reject stale edits without changing files.",
+      "assets": {"child": {"extra": ["outlineBudget", "conflicts"], "tests": {"native_s05.jobs": ["read", "outlineBudget"]}}}
+    },
+    "S06": {
+      "input": "Give one system and two emitters identically named private scripts and a dynamic input with a custom expression.",
+      "procedure": "Change one connection and one private body. Rebuild into fresh targets for four generations and test a broken expression.",
+      "expected": "Stable ownership, edges and script counts without externalization. Refuse unknown nodes and report the offending pin.",
+      "assets": {"privateGraphs": {"extra": ["fourGenerations"], "tests": {"DreamFX.Native.Graphs.FourColdGenerations": ["read", "coldRebuild", "reload", "reExport", "fourGenerations"], "DreamFX.Native.Graphs.ConsumerSystem": ["compile"], "DreamFX.Native.Graphs.ConsumerRuntime": ["runtime"]}}}
+    },
+    "S07": {
+      "input": "Tests/Corpus/RoundTrip/EventHandler.dfs and Tests/Corpus/RoundTrip/SimulationStage.dfs",
+      "procedure": "Keep the two existing fixtures as controls. Build a self-event and a second handler for the same cross-emitter source. Change its count, reorder, delete and reload.",
+      "expected": "Stable payload and stage order. Preserve the first handler and reject dangling sources.",
+      "assets": {
+        "cross": {"tests": {"DreamFX.Corpus.RoundTrip.RoundTrip.EventHandler_dfs": ["read", "compile", "reExport"]}},
+        "stages": {
+          "extra": ["gpuTranslation", "gpuShaderMap"],
+          "tests": {
+            "DreamFX.Corpus.RoundTrip.RoundTrip.SimulationStage_dfs": ["read", "compile", "reExport"],
+            "DreamFX.Reorder.StageShaderMap": ["edit", "gpuTranslation", "gpuShaderMap"]
+          }
+        },
+        "multiple": {"tests": {"DreamFX.Events.Pair": ["read", "edit", "compile"], "DreamFX.Events.PairRuntime": ["runtime"], "DreamFX.Events.PersistedPair": ["reload", "inPlace"], "DreamFX.Corpus.RoundTrip.RoundTrip.EventHandlerPair_dfs": ["reExport"]}}
+      }
+    },
+    "S08": {
+      "input": "Pair a standard emitter with a Stateless spark emitter using rate and burst spawning, uniform lifetime, size and color.",
+      "procedure": "Toggle the platform mask and one module. Save and reload. Try an unsupported distribution.",
+      "expected": "Keep both modes and their order, spawn counts, materials and distributions. Block destructive replacement on unsupported backends.",
+      "assets": {
+        "mixed": {
+          "visual": {"prefix": "/Game/DreamFXStateless/NS_", "gpuEmitters": false},
+          "tests": {"DreamFX.Native.Stateless.MixedReload.Constant": ["read", "reload", "compile", "runtime"], "DreamFX.Native.Stateless.ReviewedCopy": ["copy"], "visual.S08.mixed": ["visual"]}
+        }
+      }
+    },
+    "S09": {
+      "input": "Give each supporting asset an isolated consumer. Include two systems sharing a native emitter and two sharing an Effect Type.",
+      "procedure": "Build dependencies first. Reset one instance override, test three cull distances, round trip a typed channel payload, then change a field type.",
+      "expected": "Preserve parent versions, function usage, platform budgets, defaults and explicit overrides across sessions. Reject cycles and incompatible fields before writing.",
+      "assets": {
+        "emitter": {"tests": {"DreamFX.Native.Standalone.SharedParent": ["read", "reload"]}},
+        "function": {"tests": {"DreamFX.Native.Standalone.FunctionGraph": ["read", "reload"]}},
+        "effectType": {"tests": {"DreamFX.Native.Support.EffectType": ["read", "reload", "runtime"]}},
+        "collection": {"tests": {"DreamFX.Native.Support.Collection": ["read", "reload"]}},
+        "instance": {"tests": {"DreamFX.Native.Support.Instance": ["read", "reload"]}},
+        "channel": {"tests": {"DreamFX.Native.Channel.PersistentPair": ["read", "compile", "reload"], "DreamFX.Native.Channel.ParticleCPU": ["runtime"]}}
+      }
+    }
+  }
+}

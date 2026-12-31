@@ -1,9 +1,9 @@
 ---
 title: Events and simulation stages
-description: OnEvent handlers and named Stage blocks — how they are written, the hard limit on each, and why a DataInterface name is the whole contract.
+description: OnEvent handlers and named Stage blocks — their identities, declaration order, and why a DataInterface name is the whole contract.
 ---
 
-Beyond the six fixed stacks, an emitter may carry one **event handler** and any number of
+Beyond the six fixed stacks, an emitter may carry several **event handlers** and any number of
 **simulation stages**. Both are ordinary stacks: module calls, folded assignments, `disabled`, all of
 it.
 
@@ -39,11 +39,29 @@ emitter, or `` `<unresolved GUID>` `` for a stale source identifier. Both rebuil
 unresolved source reports `DFX5036` because the handler never fires. See the
 [system reference](dfs.md) for the full event-source contract.
 
-> **Warning:**
->
-> **One `OnEvent` block per emitter** ([DFX5031](../diagnostics/DFX5xxx.md#dfx5031)). DreamFX
-> addresses the event stack through the same rails as the other four, and those can reach exactly one
-> handler. An emitter that should react to two event streams becomes two emitters.
+### Distinguishing handlers
+
+Use a distinct `Id` for **each** handler when an emitter declares several. A single handler can
+omit `Id` for compatibility. Use an identifier such as `Id = Front` or `Id = Back`. Aliases are
+case-insensitive and scoped to the receiving emitter. Exports use the equivalent quoted 32-digit
+Niagara script usage GUID. Keep the id with the block when moving it or changing its source.
+A duplicate id, or mixing named and unnamed handlers, fails with `DFX5200`.
+
+A `from` or `Parent` override that declares any event handlers replaces the complete group in
+declaration order. Omitting all of them keeps the inherited group. The same rule applies to
+native `inherits`.
+
+Before a write, DreamFX checks every existing event group, including receivers that would
+be removed or reset by `inherits`. A matching id in the current source or in the previous
+build of that same source identifies an owned handler. An inherited event must match the
+actual parent version and its last merged snapshot. Naming a new parent cannot claim an
+unrelated event on the existing emitter.
+
+`DFX5203` blocks an unclaimed handler, including an unclaimed zero id. Review the original
+source and export the whole system. For a legacy singleton without an id, the same event
+name and source must identify it on first adoption. A mixed group uses the exported id
+for the zero member. Previously built single-handler sources keep their existing ownership.
+A forced build still checks ownership and the save gate.
 
 An event *generator* usually needs `RequiresPersistentIDs = true` in the source emitter's `Settings`,
 because it reads `Particles.ID`; without it the build reports the engine's own stack issue
@@ -71,6 +89,15 @@ Emitter Fluid
 A stage is a particle stack that runs **after** `ParticleUpdate`, on a GPU emitter
 (`SimTarget = GPU`; a CPU emitter with a `Stage` block is
 [DFX5033](../diagnostics/DFX5xxx.md#dfx5033)). **Declaration order is run order.**
+Moving entire stages without changing their configuration or body lets an incremental build move
+the existing stages. The check includes static switches, disabled modules, script versions and
+input values. A missing or ambiguous live script or graph output disqualifies that shortcut.
+Native children return to the parent baseline before applying stage overrides.
+
+A failed stack write or invalid stage setting releases the temporary edit id on both the script
+and its output. Correct the source and rebuild the same system. `DreamFX.Reorder.StageRecovery`
+checks an aborted write and an invalid second stage followed by a successful retry. Releasing
+the id does not roll back earlier in-memory edits.
 
 | Header argument | Meaning |
 | --- | --- |
@@ -123,16 +150,46 @@ binding overrides.
 **[DFX8016](../diagnostics/DFX8xxx.md#dfx8016):** A stage of a custom C++ stage class — anything that is not the engine's generic stage — has no
 DreamFXLang form, and is written into the exported file's header as a gap.
 
-**[DFX8015](../diagnostics/DFX8xxx.md#dfx8015):** More than one event handler on an emitter cannot be carried either; the export names what the rebuilt
-emitter will no longer receive.
+A missing or duplicate script id or an ambiguous output blocks the operation before Niagara
+opens its stack views (`DFX5204`). Repair the event group in Niagara before retrying.
+
+**[DFX8015](../diagnostics/DFX8xxx.md#dfx8015)** marks an unreadable event stack or a
+standalone emitter export with no source context.
+Export the owning system to preserve the connections. An empty event stack still carries its
+configuration and is exported. If a native group combines a zero id with numbered siblings, the
+export assigns the zero member the first free positive id on a temporary copy.
 
 Both belong to the "declared, never dropped" contract — see
 [round trip and equivalence](../generation/roundtrip.md).
 
-## Both families are measured
+## Verification
 
-Events and stages have both been round-tripped over the whole library: all 27 real stages in this
-project go through the corpus, `mirror-diff` and the stage fact family of `asset-diff`, with
-`DFX8016` at zero. Stacks with a zero usage id need special handling on both the read and the write
-side — that part is implementation — but the conclusion for a user is direct: **these two families
-are not "probably fine", they are measured.**
+The [multi-handler fixture](../../Tests/Corpus/RoundTrip/EventHandlerPair.dfs) declares the
+receiver first. Both stacks consume LocationEvent with different spawn counts and velocity
+scales. Asset facts include the native configuration and separate rapid iteration and compiled
+facts by script order. `DreamFX.Events.Pair` checks the assets, editing and failure recovery.
+Run `DreamFX.Events.PairRuntime` on a rendering RHI for the actual CPU simulation.
+Unreal 5.8 refuses Niagara activation with `-NullRHI` even for CPU scripts. Each measurement
+activates a solo `UNiagaraComponent` in a private preview world and advances it at 60 Hz.
+The receiver has no independent spawner. The test expects the first
+batch of three events to spawn nine particles, then twelve after changing and reordering the
+second handler, then three after removing it. `DreamFX.Incremental.Equivalence.Relay` adds
+saved-package reloads and compares incremental writes to full builds. `DreamFX.Events.Routes`
+covers the self token, two emitters raising the same event, a renamed source, a disabled module
+and the standalone export gap. Disabling a module only skips that call. A handler configured
+to spawn particles can still spawn them even when its module is disabled.
+
+During event and stage probes DreamFX temporarily disables Niagara's usage-ID
+traversal cache. It removes its own tagged override on exit. A higher, explicit
+console priority is restored only if the temporary value is still present.
+`DreamFX.Reorder.TraversalScope` checks nested scopes, the live Niagara setting
+and the priority that remains after the operation.
+
+Run `DreamFX.Reorder.StageShaderMap` with a graphics RHI on UE 5.8 or later.
+It builds the [two-stage fixture](../../Tests/Corpus/RoundTrip/SimulationStage.dfs)
+in memory. The compiler emits its built-in particle dispatch followed by Settle.
+Enabling Sharpen and moving it first puts its four iterations ahead of Settle.
+Restoring the order and disabling Sharpen removes it from the compiled list.
+Each step checks the live compute ShaderMap, script identity, native usage IDs and
+compiled metadata. This test covers the dispatch plan. Check the rendered result
+separately for effects that depend on the simulated output.

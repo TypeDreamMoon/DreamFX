@@ -1,16 +1,18 @@
 ---
 title: Engines and backends
-description: How one plugin source tree runs on a source build and on the installed engine — zero #if forks, three outcomes for .dfm generation, and the drift policy for an experimental API.
+description: Choose a Niagara backend, understand version-specific limits and verify a new engine with the same test inputs.
 ---
 
-## One source tree, two homes
+## One source tree for both UE 5.8 builds
 
-DreamFX builds and is verified on a **source-built engine** (MoonEngine, 5.8.1) and on the
-**installed engine** (stock 5.8.1) — from **one plugin source tree with zero `#if` forks**.
+UE 5.8 remains the release baseline. Build the same commit on the installed engine
+and the source engine. Build rules check which Niagara calls can link. At runtime
+DreamFX checks the corresponding types and selects the available graph backend.
+Compare both the resulting schema and the independent asset facts.
 
-That is a constraint, not a slogan, and it drives a concrete design choice: capability differences
-are not forked in the preprocessor, they **select a backend at runtime**, and the two backends are
-diffed against each other.
+Use the [capability report](../tools/capabilities.md) for the running editor and
+the [evidence matrix](../tools/native-baseline.md) for actual test results. Capture
+the commit, engine changelist and enabled plugins separately for each host.
 
 ## Three outcomes for `.dfm`
 
@@ -70,16 +72,35 @@ source that is wrong.** This is an environment requirement, not a defect.
 
 ## Older engines (5.6 / 5.7)
 
-The external edit API arrived in 5.8. Older engines go through a `Compat/` layer that supplies the
-same API by another route, so the adapter needs no changes at all. That work is **unreleased** — the
-1.0.0 release round was verified on 5.8 — and the two fixes so far are in
-[the changelog](../changelog/index.md).
+UE 5.6 and 5.7 use the experimental `Compat/` adapter. The module reader follows
+the input hierarchy, including children revealed by static switches. Renderer
+merge IDs and parent versions are engine-owned. Keep them out of generated source.
 
-One of them is worth knowing about. The compat layer enumerated module inputs and stopped at the
-first one, but module inputs are a **hierarchy**: an input revealed by a switch is that switch's
-**child**, not its sibling. So a static switch looked like it had no effect, and every argument it
-revealed was reported as a typo (DFX3003). 5.8 and MoonEngine use the engine's own API and never take
-that path.
+The Win64 installed 5.6.1 and 5.7.4 probes covered scoped reads, source changes and
+undo, the Effect Type reference round trip, private graphs, multiple events,
+reordering and standalone parent/consumer reload. The old engines reject native
+support-asset creation, batch saves, the Data Channel pair and lightweight writes.
+These are targeted editor checks. Full CI and target-platform packaging need
+independent runs.
+
+Use version-matched packages. A shared test project can contain 5.8 assets rejected
+during older registry scans. Preserve those files, record the affected paths and
+verify scratch samples under new names. Never resave a later version's package in
+the older editor. If Intel NPU initialization prevents 5.7 startup in an isolated
+test host, one local run used `-DisablePlugins=NNEDenoiser,NNERuntimeORT`. This
+process-only option excludes both optional features from that run.
+
+## UE 5.9 checks
+
+The 5.9.0 installed build exercised the reflection backend, GPU shader failure
+and recovery, a consumer graph, event delivery and the typed channel pair on
+D3D12. Conditional platform and scalability records stay read-only when the new
+editor API checks the old value of the enabling switch before applying the record.
+Use the live inventory to check access per field. The mixed lightweight creator
+remains gated to the recognized 5.8 template.
+
+For UE 5.3–5.5, run the [offline installation inventory](../tools/capabilities.md)
+before attempting a build. No editor or runtime support is claimed for these versions.
 
 ## Release verification snapshot
 

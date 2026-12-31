@@ -18,12 +18,15 @@
     Exit code is the commandlet's own: 0 when there were no errors, otherwise the error count.
 
     Any command that writes assets -- `build` above all -- wants the editor CLOSED. Both processes
-    save the same packages otherwise, and the one that saves second silently wins. The run warns when
-    it sees an editor running; it cannot tell which project that editor has open, so it is a warning
-    and not a refusal.
+    save the same packages otherwise. Writers and native requests require exclusive access
+    to this project. Use the Bridge for a running editor.
 
 .EXAMPLE
     ./dfx.ps1 build DreamSource/FX/Samples/NS_Spark.dfs -Force
+
+.EXAMPLE
+    ./dfx.ps1 native request.json -Out result.json
+    Run a read-only native request on a closed project. Choose a fresh result path for every run.
 
 .EXAMPLE
     ./dfx.ps1 build DreamSource/FX/Samples/NS_Spark.dfs -Incremental
@@ -74,9 +77,10 @@ param(
     # schema — print one module's input signature
     # list   — print every module (or, with -DynamicInputs, every dynamic input) on the search paths
     # pull   — write the asset's stored values back into the literals a text already has
+    # native — run an offline native request, with writes gated by -Apply
     # info   — print the plugin, engine and OS versions for a bug report; launches nothing
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('build', 'verify', 'lint', 'decompile', 'decompile-all', 'mirror-diff', 'asset-diff', 'coverage', 'rename', 'graph', 'schema', 'list', 'index', 'corpus', 'pull', 'info', 'preview', 'visual-diff', 'restore')]
+    [ValidateSet('build', 'verify', 'lint', 'decompile', 'decompile-all', 'mirror-diff', 'asset-diff', 'coverage', 'rename', 'graph', 'schema', 'list', 'index', 'corpus', 'pull', 'info', 'preview', 'visual-diff', 'restore', 'native')]
     [string]$Command,
 
     # build/verify: path to a .dfs (absolute, or relative to the working directory).
@@ -89,6 +93,12 @@ param(
 
     # Bypass the provenance-hash skip. Without it an unchanged source reports "up to date".
     [switch]$Force,
+
+    # Require a current GPU ShaderMap for one .dfs on a D3D12 worker.
+    [switch]$StrictGpu,
+
+    # Online-quality D3D12 validation or capture for a native request in a closed project.
+    [switch]$RenderNative,
 
     # Single .dfs build only, after a human reviewed DFX8018's report.
     [string]$AllowLossyRebuild,
@@ -174,6 +184,7 @@ param(
     [double]$MinOverlap,
 
     # preview / visual-diff: a new output directory.
+    # native: a new result .json file.
     # decompile: write the source here instead of printing it.
     [string]$Out,
 
@@ -216,6 +227,7 @@ param(
     # Echo the full commandlet output instead of just the DreamFX lines.
     [switch]$Raw,
 
+    # native: permit the requested write, subject to the operation's own checks.
     # pull: write the values into the source file. Without it pull is a dry run that prints the lines
     # it would change and touches nothing.
     [switch]$Apply,
@@ -247,6 +259,38 @@ if ($PSBoundParameters.ContainsKey('AllowLossyRebuild')) {
         $AllowLossyRebuild -notmatch '\A[0-9a-fA-F]{40}\z') {
         throw 'Use -AllowLossyRebuild <40-hex LossId> only with build <one.dfs> -Force. Incompatible with -All, -NoSave and -Incremental.'
     }
+}
+
+if ($StrictGpu) {
+    if ($Command -ne 'build' -or !$Target -or [IO.Path]::GetExtension($Target) -ine '.dfs') {
+        throw 'Use -StrictGpu only with build <one.dfs>.'
+    }
+    foreach ($key in $PSBoundParameters.Keys) {
+        if ($key -notin 'Command','Target','Project','Engine','StrictGpu','Force','NoSave','Raw') {
+            throw "Unexpected option -$key for build -StrictGpu."
+        }
+    }
+    if (!(Test-Path -LiteralPath $Target -PathType Leaf)) { throw "Expected one existing .dfs file for -StrictGpu." }
+}
+
+$nativeMode = $Command -eq 'native'
+if ($RenderNative -and !$nativeMode) { throw 'Use -RenderNative only with native.' }
+if ($nativeMode) {
+    foreach ($key in $PSBoundParameters.Keys) {
+        if ($key -notin 'Command','Target','Out','Apply','Project','Engine','Raw','RenderNative') {
+            throw "Unexpected option -$key for native."
+        }
+    }
+    if (!$Target -or !$Out -or [IO.Path]::GetExtension($Target) -ine '.json' -or [IO.Path]::GetExtension($Out) -ine '.json') {
+        throw 'Use native <request.json> -Out <new-result.json> [-Apply].'
+    }
+    if (!(Test-Path -LiteralPath $Target -PathType Leaf)) { throw 'Expected a request JSON file.' }
+    $requestFile = (Get-Item -LiteralPath $Target -Force).FullName
+    $resultFile = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
+    if (!(Test-Path -LiteralPath (Split-Path -Parent $resultFile) -PathType Container)) {
+        throw 'Choose an existing directory for the native result.'
+    }
+    if (Test-Path -LiteralPath $resultFile) { throw "Choose a new result file: $resultFile" }
 }
 
 if ($Video -and ($CaptureOnly -or !($Preview -or $Command -in 'preview','visual-diff'))) {
@@ -284,6 +328,7 @@ function Resolve-Uproject {
         $dir = $root
         while ($dir) {
             $found = @(Get-ChildItem -LiteralPath $dir -Filter '*.uproject' -File -ErrorAction SilentlyContinue)
+            if ($found.Count -gt 1 -and ($nativeMode -or $StrictGpu)) { throw 'Multiple projects found. Pass -Project.' }
             if ($found.Count -gt 0) { return $found[0].FullName }
             $dir = Split-Path -Parent $dir
         }
@@ -408,16 +453,21 @@ if ($Command -eq 'corpus') {
     # -stdout and -FullStdOutLogOutput are load-bearing: without them UnrealEditor-Cmd writes only to
     # the log file, this script reads an empty stream, and a run that failed looks exactly like a run
     # that passed. -TestExit is what makes the process leave once the queue drains.
+    # Earlier controllers print localized result tokens. Keep this worker's
+    # machine-readable lifecycle in English regardless of the desktop language.
     $corpusArguments = @(
-        $uproject,
+        $uproject, '-culture=en',
         "-ExecCmds=Automation RunTests $filter",
         '-TestExit=Automation Test Queue Empty',
         '-unattended', '-nopause', '-nosplash', '-nullrhi', '-NoLiveCoding',
         '-stdout', '-FullStdOutLogOutput'
     )
 
-    $output = & $editorCmd @corpusArguments 2>&1
-    $editorExit = $LASTEXITCODE
+    $writer = Enter-DreamFXWriter -ProjectFile $uproject
+    try {
+        $output = & $editorCmd @corpusArguments 2>&1
+        $editorExit = $LASTEXITCODE
+    } finally { Exit-DreamFXWriter $writer }
     $lines = @($output | ForEach-Object { "$_" })
 
     # The controller writes Result={Success} / Result={Fail}; the process exit code says nothing about
@@ -453,6 +503,7 @@ if ($Command -eq 'corpus') {
         Write-Host "dfx: corpus FAILED ($failed failed, $passed passed)" -ForegroundColor Red
         exit $failed
     }
+    Assert-DreamFXAutomationRun -Lines $lines
     Write-Host "dfx: corpus OK ($passed passed)" -ForegroundColor Green
     exit 0
 }
@@ -510,19 +561,35 @@ if ($Command -eq 'index') {
 
 # An obsolete DLL cannot claim the reviewed build route. Never retry on its legacy -Force path.
 $buildMode = $Command -eq 'build'
-$entry = if ($buildMode) { '-run=DreamFXSafeBuild' } else { '-run=DreamFX' }
-$arguments = @($uproject, $entry)
+$entry = if ($nativeMode) { 'DreamFXNative' }
+         elseif ($StrictGpu) { 'DreamFXStrictGpuBuild' }
+         elseif ($buildMode) { 'DreamFXSafeBuild' }
+         else { 'DreamFX' }
+$arguments = @($uproject, "-run=$entry")
 
 # Read by FGraphSurgeon::Create, not by the commandlet, so it is not part of any one command.
 if ($ForceReflectionBackend) { $arguments += '-DreamFXForceReflectionBackend' }
 
 switch ($Command) {
+    'native' {
+        # Unreal may find switches inside quoted paths. Only the explicit driver
+        # switch may grant write access. Reject alternate streams as well.
+        foreach ($file in $requestFile, $resultFile, $uproject) {
+            if (![IO.Path]::IsPathFullyQualified($file) -or $file -match '\s[-/]NativeApply(?:\s|$)' -or
+                $file.Substring([IO.Path]::GetPathRoot($file).Length) -match '[:\x00-\x1f]') {
+                throw "Ambiguous native path: $file"
+            }
+        }
+        $arguments += @("-RequestFile=$requestFile", "-ResultFile=$resultFile")
+        if ($Apply) { $arguments += '-NativeApply' }
+    }
     'build' {
         if (-not $All) {
             if (-not $Target) { throw "build needs a source file, or -All." }
             $arguments += "-File=$((Resolve-Path -LiteralPath $Target).Path)"
         }
         if ($Force) { $arguments += '-Force' }
+        if ($StrictGpu) { $arguments += '-StrictGpu' }
         if ($Preview) { $arguments += '-ReportPreviewTarget' }
         if ($AllowLossyRebuild) { $arguments += "-AllowLossyRebuild=$AllowLossyRebuild" }
         if ($NoSave) { $arguments += '-NoSave' }
@@ -600,7 +667,12 @@ switch ($Command) {
     }
 }
 
-$arguments += @('-unattended', '-nopause', '-nosplash', '-nullrhi')
+$arguments += @('-unattended', '-nopause', '-nosplash')
+if ($StrictGpu -or $RenderNative) {
+    $arguments += @('-AllowCommandletRendering', '-RenderOffscreen', '-d3d12')
+} else {
+    $arguments += '-nullrhi'
+}
 
 # ---------------------------------------------------------------- snapshot for -CleanNew
 
@@ -620,6 +692,12 @@ function Get-AssetSnapshot {
     return $map
 }
 
+$writer = $null
+if ($nativeMode -or $CleanNew -or $Command -in 'build','decompile','decompile-all','mirror-diff','rename','asset-diff' -or
+    ($Command -eq 'pull' -and $Apply)) {
+    $writer = Enter-DreamFXWriter -ProjectFile $uproject
+}
+try {
 $trackAssets = $CleanNew -or $Command -eq 'build'
 $before = if ($trackAssets) { Get-AssetSnapshot -Root $projectRoot -RequireComplete:$CleanNew } else { @{} }
 
@@ -636,9 +714,9 @@ $exit = $LASTEXITCODE
 # exit-3 anomaly after a clean shutdown. Keep the unique log for diagnosis.
 if (Test-Path -LiteralPath $engineLog) {
     $lines = @(Get-Content -LiteralPath $engineLog -Encoding utf8)
-    $resolvedExit = Get-DreamFXExitCode -ProcessExit $exit -LogLines $lines -RequireSafeBuild:$buildMode
-    if ($buildMode -and !($lines -match 'Commandlet DreamFXSafeBuildCommandlet_\d+ finished execution')) {
-        Write-Warning "Safe build did not finish. Check $engineLog and rebuild the DreamFX editor module if it predates this driver."
+    $resolvedExit = Get-DreamFXExitCode -ProcessExit $exit -LogLines $lines -Entry $entry
+    if (($buildMode -or $nativeMode) -and !($lines -match ("Commandlet " + $entry + 'Commandlet_\d+ finished execution'))) {
+        Write-Warning "$entry did not finish. Check $engineLog and rebuild the DreamFX editor module if it predates this driver."
     }
     if ($resolvedExit -ne $exit) {
         Write-Host "dfx: process exit $exit, DreamFX result $resolvedExit from $engineLog" -ForegroundColor DarkYellow
@@ -646,6 +724,9 @@ if (Test-Path -LiteralPath $engineLog) {
     $exit = $resolvedExit
 } elseif ($buildMode) {
     throw "Cannot verify safe build completion. No log at $engineLog."
+} elseif ($nativeMode) {
+    Write-Warning "Cannot verify native completion. No log at $engineLog."
+    if ($exit -eq 0) { $exit = 1 }
 }
 
 # Each run has its own log; keep the recent ones for diagnosis instead of letting them pile up.
@@ -703,6 +784,13 @@ else {
             Write-Host $outputLine -ForegroundColor $colour
         }
     }
+}
+
+if ($StrictGpu -and $exit -eq 0) { Assert-DreamFXStrictGpuResult -LogLines $lines }
+
+if ($nativeMode) {
+    $accepted = Test-DreamFXNativeResult -Path $resultFile
+    if (!$accepted -and $exit -eq 0) { $exit = 1 }
 }
 
 # ---------------------------------------------------------------- asset report
@@ -784,6 +872,8 @@ if ($trackAssets) {
         }
     }
 }
+
+} finally { Exit-DreamFXWriter $writer }
 
 if ($exit -eq 0 -and $Preview) {
     $outputs = @($lines | Select-String -Pattern 'LogDreamFX: Display: DFXPreviewAsset=(/\S+)\s*$' |

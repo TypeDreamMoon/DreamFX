@@ -26,8 +26,13 @@ notices**: someone edited a `.dfs`, did not rebuild, and committed both. Build a
 because build fixes it.
 
 ### `corpus`
-The `Tests/Corpus` suites: diagnostics by code and position, golden topologies, decompile
-idempotence. **It catches a behaviour changing rather than breaking.**
+The gate passes `DreamFX` as its filter. It runs every applicable headless suite, including
+the asset corpus and editor regressions. Each discovered path must occur once in the start list
+and once in the success list. Missing or duplicate paths, explicit skips, reported failures,
+an incomplete queue and process errors all fail the run. Keep the raw log to
+[audit the discovered paths and results](native-baseline.md). The driver requests
+English output in the corpus worker because older automation controllers translate
+the result names. This leaves the interactive editor's language unchanged.
 
 
 Exit code 0 means all four passed; anything else is the first failing step's code.

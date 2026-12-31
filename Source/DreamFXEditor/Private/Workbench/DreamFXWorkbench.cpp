@@ -4,6 +4,7 @@
 #include "Workbench/DreamFXTemplates.h"
 #include "Workbench/SDreamFXLibraryArt.h"
 #include "Workbench/SDreamFXPreview.h"
+#include "Workbench/SDreamFXReview.h"
 #include "AssetRegistry/AssetData.h"
 #include "ContentBrowserModule.h"
 #include "Framework/Application/SlateApplication.h"
@@ -107,6 +108,20 @@ namespace UE::DreamFX::Editor
 		bChinese = Workbench::ChineseOverride.Get(
 			FInternationalization::Get().GetCurrentLanguage()->GetTwoLetterISOLanguageName() == TEXT("zh"));
 		Preview = SNew(SDreamFXPreview).Tag("Preview");
+		Review = SNew(SDreamFXReview)
+			.OnClose(FSimpleDelegate::CreateSPLambda(this, [this]{ bReview = false; }))
+			.OnResult(SDreamFXReview::FOnReviewResult::CreateSPLambda(this, [this](UNiagaraSystem* Draft)
+			{
+				if (Draft)
+				{
+					const float Position = Preview->Position();
+					const bool bPlaying = Preview->Playing();
+					Preview->Load(Draft, EPreviewSource::ProjectAsset, Preview->PlaybackDuration());
+					Preview->Seek(Position);
+					Preview->Play(bPlaying);
+				}
+				RefreshState();
+			}));
 		Layout();
 		if (Args._InitialSystem) { Load(Args._InitialSystem); }
 		else { SelectTemplate(0); }
@@ -118,6 +133,7 @@ namespace UE::DreamFX::Editor
 		auto& T = Skin();
 		const FText SavedName = Name ? Name->GetText() : FText::GetEmpty();
 		ChildSlot[SNullWidget::NullWidget];
+		Review->SetLanguage(bChinese);
 		ChildSlot
 		[
 			SNew(SBorder).BorderImage(&T.Flat).BorderBackgroundColor(T.Canvas).Padding(0)
@@ -137,8 +153,14 @@ namespace UE::DreamFX::Editor
 					+ SHorizontalBox::Slot().AutoWidth()
 					[
 						SNew(SBox).WidthOverride(330).Padding(10, 0, 0, 0)
-						.Visibility_Lambda([this] { return bSolo ? EVisibility::Collapsed : EVisibility::Visible; })
+						.Visibility_Lambda([this] { return bSolo || bReview ? EVisibility::Collapsed : EVisibility::Visible; })
 						[Inspector()]
+					]
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						SNew(SBox).WidthOverride(402).Padding(10, 0, 0, 0)
+						.Visibility_Lambda([this] { return bSolo || !bReview ? EVisibility::Collapsed : EVisibility::Visible; })
+						[Review.ToSharedRef()]
 					]
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(18, 9, 18, 10)
@@ -184,6 +206,13 @@ namespace UE::DreamFX::Editor
 			if (Original && !bDraft) { FDreamFXCommands::OpenSource(Original.Get()); }
 		}, T.Subtle, TAttribute<bool>::CreateLambda([this]{ return Original && !bDraft && FDreamFXCommands::HasProvenance(Original.Get()); }));
 		Source->SetToolTipText(WB("打开此系统的 .dfs 原文件", "Open this system's .dfs file"));
+		auto ReviewButton = Press("Review", "Layers", WB("审查", "Review"), [this]
+		{
+			bReview = bSolo || !bReview;
+			bSolo = false;
+			if (bReview) { Review->Open(); }
+		}, T.Subtle);
+		ReviewButton->SetToolTipText(WB("查看编辑器能力与系统检查结果", "Inspect editor capabilities and system checks"));
 		auto Language = Press("Language", "Globe", WB("EN", "中文"), [this]{ ToggleLanguage(); }, T.Plain);
 		Language->SetToolTipText(WB("切换工作台语言", "Switch workbench language"));
 		auto Toggle = Press("Library", "Collapse", FText::GetEmpty(), [this]
@@ -226,7 +255,8 @@ namespace UE::DreamFX::Editor
 				]
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8,0)[ Reload ]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0,0,12,0)[ Source ]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0,0,8,0)[ Source ]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0,0,8,0)[ ReviewButton ]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[ Language ]
 		];
 	}
@@ -340,6 +370,7 @@ namespace UE::DreamFX::Editor
 
 	bool SDreamFXWorkbench::ConfirmSwitch() const
 	{
+		if (!Review->ConfirmSwitch()) { return false; }
 		return Tuning->CountChanges() == 0 || FMessageDialog::Open(EAppMsgType::YesNo,
 			WB("放弃当前未应用的参数改动？", "Discard the unapplied preview changes?")) == EAppReturnType::Yes;
 	}
@@ -355,6 +386,7 @@ namespace UE::DreamFX::Editor
 		Original.Reset(System);
 		Tuning = Next;
 		bDraft = true;
+		Review->SetTarget(System, bDraft, Tuning);
 		const FString PriorName = Name->GetText().ToString();
 		const bool bAuto = PriorName.IsEmpty() || PriorName == AutoName;
 		AutoName = Workbench::SuggestedName(Index);
@@ -376,6 +408,7 @@ namespace UE::DreamFX::Editor
 		Preview->Load(System, EPreviewSource::ProjectAsset, PreviewSeconds);
 		Tuning = MakeShared<FWorkbenchTuning>();
 		Tuning->Read(System);
+		Review->SetTarget(System, bDraft, Tuning);
 		bChangedOnly = false;
 		Filter->SetText(FText::GetEmpty());
 		Query.Reset();

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "DreamFXTypes.h"
+#include "Adapter/DreamFXCompileValidation.h"
 #include "NiagaraTypes.h"
 
 class UNiagaraDataInterface;
@@ -9,6 +10,7 @@ class UNiagaraEmitter;
 class UNiagaraRendererProperties;
 class UNiagaraScript;
 class UNiagaraSystem;
+struct FVersionedNiagaraEmitterData;
 
 /**
  * The one and only place DreamFX talks to UNiagaraExternalEditUtilities.
@@ -300,6 +302,7 @@ namespace UE::DreamFX::Editor
 		bool bHasWarnings = false;
 		bool bIsStale = false;
 		TArray<FCompileEventInfo> Events;
+		FCompileValidationReport Validation;
 	};
 
 	struct FStackIssueInfo
@@ -380,8 +383,8 @@ namespace UE::DreamFX::Editor
 		 * NS_Spawn_Ninja_Root's 16 stages exported every module bare and the rebuilt fluid ran on
 		 * orphan grids: the reader saw no inputs to export, and the writer's refresh saw no inputs
 		 * to materialize. The legacy parameter-map-history path computes the same answer without the
-		 * cache, id-agnostic, so both scopes pin it on. The engine's own traversal-cache audit
-		 * commandlet toggles the very same cvar the same way. The six fixed stacks are unaffected
+		 * cache, id-agnostic, so both scopes pin it on. A tagged override keeps the
+		 * underlying setting and its priority intact. The six fixed stacks are unaffected
 		 * either way -- their zero usage id is the engine's own convention and IS in the cache.
 		 */
 		class FTraversalCacheOffScope
@@ -396,6 +399,7 @@ namespace UE::DreamFX::Editor
 		private:
 			class IConsoleVariable* Variable = nullptr;
 			int32 SavedValue = 0;
+			uint32 PriorSetBy = 0;
 		};
 
 		/**
@@ -610,6 +614,18 @@ namespace UE::DreamFX::Editor
 		 * time rebuilds the group n times to reach the same empty state.
 		 */
 		static bool ClearScriptStack(const FStackAddress& ScriptAddress, TArray<FString>& OutErrors);
+
+		struct FModuleMove
+		{
+			FName Name;
+			UNiagaraScript* Script;
+			FGuid PinnedVersion;
+			bool bEnabled;
+		};
+
+		/** Refuse before rewiring if the old chain or any of the named calls cannot be verified. */
+		static bool ReorderModules(const FStackAddress& Address, const TArray<FString>& Previous,
+			const TArray<FModuleMove>& Requested, TArray<FString>& OutErrors);
 
 		/**
 		 * Renames a freshly added module's function call node -- `Output.<node>.<value>` links
@@ -959,8 +975,10 @@ namespace UE::DreamFX::Editor
 
 		/** Settle dependent script stores before the generator records the output of this compilation. */
 		static void ReconcileCompiledInputs(UNiagaraSystem& System, const TMap<FName, TSet<FName>>& DynamicInputs);
+		/** Strict validation additionally requires at least one enabled, current compute ShaderMap. */
 		static bool WaitAndCollect(UNiagaraSystem* System, bool bIncludingGpuShaders,
-			FCompileStateInfo& OutState, TArray<FString>& OutErrors);
+			FCompileStateInfo& OutState, TArray<FString>& OutErrors, bool bStrictGpu = false,
+			double TimeoutSeconds = 120.0, const FCompileValidationReport* BeforeCompile = nullptr);
 
 		/**
 		 * Re-resolves renderer attribute bindings against the compiled emitter. Called by the two
@@ -1002,7 +1020,8 @@ namespace UE::DreamFX::Editor
 		 * write path -- the class of bug, not the one instance -- fails a build loudly instead of
 		 * shipping a stale simulation that only a human eye would catch.
 		 */
-		static bool VerifyCompiledStateCurrent(UNiagaraSystem* System, TArray<FString>& OutStaleScripts);
+		static bool VerifyCompiledStateCurrent(UNiagaraSystem* System, TArray<FString>& OutStaleScripts,
+			FCompileValidationReport* Report = nullptr);
 
 		/**
 		 * The parent asset an emitter inherits from, when it inherits at all.
@@ -1046,6 +1065,8 @@ namespace UE::DreamFX::Editor
 		 */
 		struct FEventHandlerSummary
 		{
+			FGuid UsageId;
+			bool bScriptMissing = false;
 			FString SourceEmitterName;
 			FName SourceEventName;
 			FString ExecutionMode;
@@ -1064,50 +1085,32 @@ namespace UE::DreamFX::Editor
 		static bool GetEmitterEventHandlers(const FStackAddress& EmitterAddress,
 			TArray<FEventHandlerSummary>& OutHandlers, TArray<FString>& OutErrors);
 
-		/**
-		 * Adds -- or regenerates -- THE event handler on an emitter. Singular by design: the event
-		 * script's usage id is set to the ZERO guid, because the external edit API's stack references
-		 * hard-code exactly that id, so a zero-id event stack is addressable as
-		 * `ScriptName = "ParticleEventScript"` through every existing rail (AddModule, SetInput,
-		 * GetScriptStackInfo) with no engine change at all. The price is one addressable event stack
-		 * per emitter, which covers every handler in this project's corpus; a second one is a
-		 * declared gap until the reference struct grows a usage id.
-		 *
-		 * The source emitter is named, not identified: the stored SourceEmitterID is the source's
-		 * HANDLE guid, which a rebuild cannot reproduce, so the caller speaks the one name that
-		 * survives the original/mirror boundary and this resolves it against the live system. The
-		 * source must therefore already exist -- callers add handlers after every AddEmitter.
-		 *
-		 * A native child replaces its entire inherited event group, including graph nodes used only
-		 * by that group. Its parent association and graph dependencies shared with other stacks stay.
-		 * Otherwise calling it again replaces the existing zero-id handler (engine RemoveEventHandlerByUsageId
-		 * plus reuse of the graph output node), which is what a rebuild-in-place wants.
-		 *
-		 * Takes the language-level spec: an unset optional keeps the engine default, an empty Mode
-		 * means EveryParticle (the engine's own default).
-		 */
+		/** Stable exported identity of the one zero-id sibling in a mixed native group. */
+		static FGuid MixedEventUsageId(const TSet<FGuid>& Used)
+		{
+			FGuid Replacement(0, 0, 0, 1);
+			while (Used.Contains(Replacement)) { ++Replacement.D; }
+			return Replacement;
+		}
+
+		/** Validate before opening Niagara views, which dereference every event script. */
+		static bool ValidateEventScripts(const FVersionedNiagaraEmitterData& Data, FString& OutError);
+
+		/** Single-handler convenience for the schema probe. */
 		static bool AddEventHandler(const FStackAddress& EmitterAddress,
 			const UE::DreamFX::FEventHandlerSpec& Spec, TArray<FString>& OutErrors);
 
 		/**
-		 * Removes the zero-id handler when the source no longer declares one, so a rebuild does not
-		 * carry a handler forward forever. Clears its stack first (the module nodes hang off the
-		 * reused output node and would otherwise survive as orphans), then removes the handler and
-		 * its output node. bOutRemoved distinguishes "removed" from "there was nothing to remove".
+		 * Resolve every source against the final handle set before changing this group.
+		 * KeepStacks is allowed only after validating the previous build and each surviving
+		 * stack digest. Otherwise replace all scripts and their exclusive graph dependencies.
 		 */
-		static bool RemoveZeroIdEventHandler(const FStackAddress& EmitterAddress, bool& bOutRemoved,
-			TArray<FString>& OutErrors);
+		static bool ReconcileEventHandlers(const FStackAddress& EmitterAddress,
+			const TArray<FEventHandlerSpec>& Specs, bool bKeepStacks, TArray<FString>& OutErrors);
 
-		/**
-		 * Rewrites every event handler's usage id to zero, graph output nodes included -- on a COPY.
-		 *
-		 * The read side's half of the zero-id trick: an original's event scripts carry random usage
-		 * ids, which the external API's references can never resolve. The decompiler copies the
-		 * emitter into a /Temp host, zeroes the copy's ids with this, and then every existing stack
-		 * read rail works on the copy. Never call it on an asset anyone keeps: the id rewrite is
-		 * exactly the kind of mutation the export promises not to make.
-		 */
-		static bool ZeroEventHandlerUsageIds(const FStackAddress& EmitterAddress, TArray<FString>& OutErrors);
+		/** Move exactly one script and its matching output onto or off the zero-id edit slot. */
+		static bool RekeyEventHandler(const FStackAddress& EmitterAddress, FGuid From, FGuid To,
+			TArray<FString>& OutErrors);
 
 		/**
 		 * One simulation stage on an emitter, in the fields that mean something across a rebuild.
@@ -1169,15 +1172,21 @@ namespace UE::DreamFX::Editor
 		 */
 		static bool BeginSimulationStageEdit(const FStackAddress& EmitterAddress,
 			const UE::DreamFX::FSimulationStageSpec& Spec, int32 DeclarationIndex,
-			TArray<FString>& OutErrors);
+			TArray<FString>& OutErrors, FGuid* OutRestoreId = nullptr);
 
 		/**
 		 * Applies the spec's configuration and ends the time slice: script and output node move to
 		 * the durable id in lockstep. Configuration lands HERE, after the stack, because the data
 		 * interface binding names a graph parameter that only exists once the stack wrote it.
+		 * On a failed stack write, pass false to release the slot without applying the spec.
 		 */
 		static bool EndSimulationStageEdit(const FStackAddress& EmitterAddress,
-			const UE::DreamFX::FSimulationStageSpec& Spec, TArray<FString>& OutErrors);
+			const UE::DreamFX::FSimulationStageSpec& Spec, TArray<FString>& OutErrors,
+			FGuid RestoreId = FGuid(), bool bApplyConfiguration = true);
+
+		/** Move existing stages only after matching all named scripts and outputs one-to-one. */
+		static bool ReorderSimulationStages(const FStackAddress& EmitterAddress, const TArray<FName>& Order,
+			TArray<FString>& OutErrors);
 
 		/**
 		 * Removes stages the source no longer declares, so a deleted Stage block actually deletes.

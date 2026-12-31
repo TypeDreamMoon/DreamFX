@@ -190,6 +190,15 @@ namespace
 
 	// ---- property JSON ------------------------------------------------------------------------
 
+	// Renderer bookkeeping (including MergeId and OuterEmitterVersion) belongs to
+	// the destination. Only serialize properties Niagara exposes for external editing.
+	static bool IsRendererField(const FProperty* Field)
+	{
+		return Field && !Field->HasAnyPropertyFlags(CPF_Deprecated | CPF_Transient)
+			&& (Field->HasAnyPropertyFlags(CPF_Edit | CPF_BlueprintVisible | CPF_BlueprintAssignable)
+				|| Field->HasMetaData(TEXT("EDAEdit")));
+	}
+
 	/**
 	 * The default property provider, which is all this layer ever needs.
 	 *
@@ -219,6 +228,7 @@ namespace
 				TSharedRef<FJsonObject> JsonObject = MakeShared<FJsonObject>();
 				for (TFieldIterator<FProperty> It(Object->GetClass()); It; ++It)
 				{
+					if (Object->IsA<UNiagaraRendererProperties>() && !IsRendererField(*It)) { continue; }
 					if (PropertyNames.Num() > 0 && !PropertyNames.Contains(It->GetFName()))
 					{
 						continue;
@@ -252,6 +262,13 @@ namespace
 					return false;
 				}
 
+				if (Object->IsA<UNiagaraRendererProperties>())
+				{
+					for (const auto& Pair : JsonObject->Values)
+					{
+						if (!IsRendererField(Object->GetClass()->FindPropertyByName(FName(*Pair.Key)))) { return false; }
+					}
+				}
 				Object->Modify();
 				const bool bApplied = FJsonObjectConverter::JsonObjectToUStruct(
 					JsonObject.ToSharedRef(), Object->GetClass(), Object, 0, 0);

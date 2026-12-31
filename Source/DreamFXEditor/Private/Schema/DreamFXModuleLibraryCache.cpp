@@ -1,6 +1,7 @@
 #include "Schema/DreamFXModuleLibraryCache.h"
 
 #include "DreamFXModule.h"
+#include "Native/DreamFXGraphs.h"
 #include "Schema/DreamFXModuleLibrary.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -11,7 +12,7 @@
 #include "UObject/Package.h"
 #include "UObject/PackageReload.h"
 #include "UObject/UObjectGlobals.h"
-#include "UObject/UObjectHash.h"
+#include "Compat/DreamFXObjectTraversal.h"
 
 #include <atomic>
 
@@ -85,7 +86,7 @@ namespace UE::DreamFX::Editor
 					return false;
 				}
 				return true;
-			}, EGetObjectsFlags::None);
+			}, ObjectTraversal::Direct);
 			return bFound;
 		}
 
@@ -262,6 +263,8 @@ namespace UE::DreamFX::Editor
 
 	TSharedRef<FModuleLibrary> FModuleLibraryCache::Get(const TArray<FString>& SearchPaths)
 	{
+		// A private script is valid only for the duration of the importing graph action.
+		if (UsesGraphScripts()) { return MakeShared<FModuleLibrary>(); }
 		FState& State = GetState();
 		EnsureHooked();
 

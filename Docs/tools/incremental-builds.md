@@ -82,9 +82,31 @@ so the whole emitter is rebuilt instead of risking a mismatch.
 | Change a literal or an expression | the argument | the edit — about a second on the system above, most of it the recompile |
 | Edit inside a dynamic-input chain so its shape changes | that argument, as a group | the chain |
 | Remove a line that set a literal argument; change a curve or other data interface | one stack | the stack |
-| Add, remove, reorder or re-version a module; toggle `disabled`; change a Set Parameters entry or static switch | one stack | the stack |
+| Reorder an unchanged, fully aliased linear emitter stack | links between existing calls | stack validation and compilation |
+| Add, remove, otherwise reorder or re-version a module; toggle `disabled`; change a Set Parameters entry or static switch | one stack | the stack |
 | Add an emitter; change `inherits` or `SimTarget` | one emitter | the emitter |
 | Reorder emitters; anything on the [fallback list](#when-it-falls-back-to-a-full-rebuild) | the whole system | the full rebuild |
+
+### Moving calls in place
+
+For a pure permutation in an ordinary emitter stack, give every call a unique `as` alias.
+An incremental build compares each alias, script version, enabled state, switch and input
+against the previous plan. It can then move each function call with its private literal
+overrides. Only the parameter-map links between groups change. This preserves node identity
+and rapid iteration values. For example, swap the first two calls in this block.
+
+```cpp
+ParticleUpdate = {
+    GravityForce(CoordinateSpace = Local, Gravity = (0,0,-680)) as Downward;
+    disabled Drag(Drag = 2.2) as Friction;
+    SolveForcesAndVelocity() as Integrate;
+}
+```
+
+A changed script, an unnamed call, a Set Parameters entry or an inherited emitter uses the
+normal rebuild path. A stale address, a shared map edge or a connected input subgraph discovered
+during a move triggers a full build with the reason in the incremental report. The save gate
+still applies. See also [ordered handlers and stages](../language/events-and-stages.md).
 
 ### Compile
 

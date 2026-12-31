@@ -22,6 +22,10 @@ class UDreamFXEditorLibrary : public UBlueprintFunctionLibrary
 	GENERATED_BODY()
 
 public:
+	/** Run one JSON Bridge request on the game thread. Inspect ok and message in the JSON response. */
+	UFUNCTION(BlueprintCallable, Category = "DreamFX")
+	static FString ExecuteRequest(const FString& RequestJson);
+
 	/** Tools > DreamFX > Rebuild DFX. Queues every source; the build runs on the next few ticks. */
 	UFUNCTION(BlueprintCallable, Category = "DreamFX")
 	static void RebuildAllSources();

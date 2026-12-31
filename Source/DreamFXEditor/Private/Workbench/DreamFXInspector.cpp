@@ -13,7 +13,6 @@
 #include "Widgets/SOverlay.h"
 #include "Workbench/DreamFXWorkbenchTheme.h"
 #include "Workbench/SDreamFXPreview.h"
-#include "Workspace/DreamFXSourceWatcher.h"
 
 #define WB(Chinese, English) Tr(TEXT(Chinese), TEXT(English))
 
@@ -354,9 +353,16 @@ namespace UE::DreamFX::Editor
 			FText::Format(WB("应用以下更改并重新构建 {0}？\n{1}\n\n原始文件将备份到 Saved/DreamFX/Workbench。",
 				"Apply these edits to {0} and rebuild?\n{1}\n\nA backup will be saved under Saved/DreamFX/Workbench."),
 				FText::FromString(Tuning->Source.Path), FText::FromString(Summary))) != EAppReturnType::Yes) { return; }
-		if (!Tuning->Apply(Original.Get(), Backup, Error)) { Message(Error, true); return; }
-		FSourceWatcher::QueueFile(Tuning->Source.Path, true);
-		Tuning->ReadOnlyReason = WB("源码已保存，构建后请重新加载。", "Source saved. Reload after the build.").ToString();
+		if (!Tuning->Apply(Original.Get(), Backup, Error))
+		{
+			if (!Tuning->Source.IsCurrent())
+			{
+				Tuning->ReadOnlyReason = WB("源码发生变化，请检查后重新加载。", "Source changed. Inspect it before reloading.").ToString();
+			}
+			Message(Error, true);
+			return;
+		}
+		Tuning->ReadOnlyReason = WB("源码和资产已保存，请重新加载。", "Source and asset saved. Reload to refresh.").ToString();
 		Message(Tuning->ReadOnlyReason + TEXT("    ") + Backup);
 	}
 }

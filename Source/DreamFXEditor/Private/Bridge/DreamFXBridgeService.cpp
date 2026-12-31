@@ -1,11 +1,13 @@
 #include "Bridge/DreamFXBridgeService.h"
 
+#include "Adapter/DreamFXCompileValidation.h"
 #include "Database/DreamFXDatabase.h"
 #include "Policies/CondensedJsonPrintPolicy.h"
 #include "DreamFXDiagnostics.h"
 #include "DreamFXModule.h"
 #include "DreamFXParser.h"
 #include "Generation/DreamFXGenerator.h"
+#include "Native/DreamFXNativeService.h"
 #include "Schema/DreamFXIndexExport.h"
 #include "SourceFiles/DreamFXPaths.h"
 #include "UI/DreamFXAssetCommands.h"
@@ -104,7 +106,8 @@ namespace UE::DreamFX::Editor
 			Writer->WriteObjectEnd();
 		}
 
-		void WriteDiagnosticsArray(const TSharedRef<TJsonWriter<>>& Writer, const FDiagnosticSink& Diagnostics)
+		template <typename PrintPolicy>
+		void WriteDiagnosticsArray(const TSharedRef<TJsonWriter<TCHAR, PrintPolicy>>& Writer, const FDiagnosticSink& Diagnostics)
 		{
 			Writer->WriteArrayStart(TEXT("diagnostics"));
 			for (const FDiagnostic& Diagnostic : Diagnostics.GetDiagnostics())
@@ -176,6 +179,7 @@ namespace UE::DreamFX::Editor
 			 */
 			FString PayloadField;
 			TSharedPtr<FJsonObject> Payload;
+			int32 OutlineBudget = 0;
 		};
 
 		FActionResult Fail(const FString& Message)
@@ -194,7 +198,7 @@ namespace UE::DreamFX::Editor
 			return Result;
 		}
 
-		FActionResult RunGenerate(const FString& SourceFile, bool bVerifyOnly)
+		FActionResult RunGenerate(const FString& SourceFile, bool bVerifyOnly, bool bStrictGpu)
 		{
 			if (SourceFile.IsEmpty() || !FPaths::FileExists(SourceFile))
 			{
@@ -226,7 +230,18 @@ namespace UE::DreamFX::Editor
 				return Result;
 			}
 
+			if (Kind == EDocumentKind::System && !bVerifyOnly)
+			{
+				Options.bStrictGpu = bStrictGpu;
+				Options.CompileReport = MakeShared<FCompileValidationReport>();
+				Options.CompileReport->bStrictGpu = bStrictGpu;
+			}
 			const FGenerateResult Generated = FEditorGeneration::GenerateFromFile(SourceFile, Options, Result.Diagnostics);
+			if (Options.CompileReport)
+			{
+				Result.PayloadField = TEXT("compile");
+				Result.Payload = Options.CompileReport->ToJson();
+			}
 			Result.bOk = Generated.bSucceeded;
 			Result.Message = Generated.bSkipped ? TEXT("Already up to date.")
 				: Generated.bDrifted ? TEXT("The asset has drifted from its source.")
@@ -374,16 +389,90 @@ namespace UE::DreamFX::Editor
 
 		FActionResult Dispatch(const TSharedPtr<FJsonObject>& Request)
 		{
-			FString Action;
-			if (!Request->TryGetStringField(TEXT("action"), Action) || Action.IsEmpty())
+			if (!IsInGameThread())
 			{
-				return Fail(TEXT("The request has no 'action'."));
+				return Fail(TEXT("Dispatch DreamFX requests on the editor game thread."));
+			}
+			static bool bDispatching = false;
+			if (bDispatching)
+			{
+				return Fail(TEXT("Another DreamFX request is running. Read the current state before retrying."));
+			}
+			TGuardValue<bool> Guard(bDispatching, true);
+
+			if (Request->HasField(TEXT("protocol")) && (!Request->HasTypedField<EJson::Number>(TEXT("protocol"))
+				|| Request->GetNumberField(TEXT("protocol")) != BridgeProtocolVersion))
+			{
+				return Fail(TEXT("Unsupported Bridge protocol. Use protocol 1."));
+			}
+			if (Request->HasField(TEXT("requestId")) && !Request->HasTypedField<EJson::String>(TEXT("requestId")))
+			{
+				return Fail(TEXT("requestId must be a string."));
+			}
+			FString Action;
+			if (!Request->HasTypedField<EJson::String>(TEXT("action")) || !Request->TryGetStringField(TEXT("action"), Action)
+				|| Action.TrimStartAndEnd().IsEmpty())
+			{
+				return Fail(TEXT("The request has no valid 'action'."));
+			}
+
+			// Do not reinterpret a native scope as the legacy 'all' build switch. Pass the whole
+			// request (including unsaved buffers and review identities) to the native service.
+			if (IsNativeAction(Action))
+			{
+				if (Request->HasField(TEXT("strictGpu")))
+				{
+					return Fail(TEXT("strictGpu requires a single .dfs build with a rendering RHI."));
+				}
+				const TSharedRef<FJsonObject> NativeRequest = Request.ToSharedRef();
+				if (Request->HasField(TEXT("nativeApply")) && !Request->HasTypedField<EJson::Boolean>(TEXT("nativeApply")))
+				{
+					return Fail(TEXT("nativeApply must be a JSON boolean."));
+				}
+				if (IsNativeWrite(NativeRequest) && (!Request->HasField(TEXT("nativeApply"))
+					|| !Request->GetBoolField(TEXT("nativeApply"))))
+				{
+					return Fail(TEXT("Native writes require explicit nativeApply=true and the action's review checks."));
+				}
+
+				FActionResult Result;
+				Result.PayloadField = TEXT("native");
+				Result.Payload = MakeShared<FJsonObject>();
+				FString Error;
+				Result.bOk = RunNativeAction(NativeRequest, Result.Payload.ToSharedRef(), Error);
+				if (Result.bOk && Action == TEXT("outline"))
+				{
+					Result.OutlineBudget = 16384;
+					Request->TryGetNumberField(TEXT("budgetBytes"), Result.OutlineBudget);
+				}
+				Result.Message = Result.bOk ? Action + TEXT(" completed.")
+					: Error.IsEmpty() ? Action + TEXT(" failed.") : Error;
+				return Result;
+			}
+			if (Request->HasField(TEXT("nativeApply")))
+			{
+				return Fail(TEXT("nativeApply is restricted to recognized native actions."));
 			}
 
 			FString SourceFile, AssetPath, Scope;
 			Request->TryGetStringField(TEXT("sourceFile"), SourceFile);
 			Request->TryGetStringField(TEXT("assetPath"), AssetPath);
 			Request->TryGetStringField(TEXT("scope"), Scope);
+
+			bool bStrictGpu = false;
+			if (Request->HasField(TEXT("strictGpu")))
+			{
+				if (!Request->HasTypedField<EJson::Boolean>(TEXT("strictGpu")))
+				{
+					return Fail(TEXT("strictGpu must be a JSON boolean."));
+				}
+				bStrictGpu = Request->GetBoolField(TEXT("strictGpu"));
+				if (bStrictGpu && (Action != TEXT("build") || Scope == TEXT("all")
+					|| !FPaths::GetExtension(SourceFile).Equals(TEXT("dfs"), ESearchCase::IgnoreCase)))
+				{
+					return Fail(TEXT("strictGpu requires a single .dfs build with a rendering RHI."));
+				}
+			}
 
 			if (Action == TEXT("ping"))
 			{
@@ -415,7 +504,7 @@ namespace UE::DreamFX::Editor
 					return Succeed(FString::Printf(
 						TEXT("Queued %d source file(s); the editor reports the result when the batch drains."), Queued));
 				}
-				return RunGenerate(SourceFile, bVerifyOnly);
+				return RunGenerate(SourceFile, bVerifyOnly, bStrictGpu);
 			}
 
 			if (Action == TEXT("decompile"))
@@ -506,20 +595,27 @@ namespace UE::DreamFX::Editor
 
 			if (Action == TEXT("pull"))
 			{
+				// A malformed buffer must not select file mode. UE accepts some strings and
+				// numbers as booleans, so check the JSON type before interpreting 'apply'.
+				if ((Request->HasField(TEXT("text")) && !Request->HasTypedField<EJson::String>(TEXT("text")))
+					|| (Request->HasField(TEXT("apply")) && !Request->HasTypedField<EJson::Boolean>(TEXT("apply")))
+					|| (Request->HasField(TEXT("structure")) && !Request->HasTypedField<EJson::Boolean>(TEXT("structure"))))
+				{
+					return Fail(TEXT("pull expects a string text buffer and JSON booleans for apply and structure."));
+				}
 				return RunPull(Request, SourceFile, AssetPath);
 			}
 
 			// Never silent. A client that asked for something this build does not have needs to be
 			// told so, not left waiting for a response that is never coming.
-			return Fail(FString::Printf(
-				TEXT("Unknown action '%s'. This build understands: ping, build, verify, decompile, adopt, openAsset, revealSource, refreshIndex, pull."),
-				*Action));
+			return Fail(FString::Printf(TEXT("Unknown action '%s' in this DreamFX build."), *Action));
 		}
 
-		FString SerializeResponse(const FString& RequestId, const FActionResult& Result, double DurationMs)
+		template <typename PrintPolicy>
+		FString FormatResponse(const FString& RequestId, const FActionResult& Result, double DurationMs)
 		{
 			FString Text;
-			const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&Text);
+			const auto Writer = TJsonWriterFactory<TCHAR, PrintPolicy>::Create(&Text);
 			Writer->WriteObjectStart();
 			Writer->WriteValue(TEXT("protocol"), BridgeProtocolVersion);
 			Writer->WriteValue(TEXT("requestId"), RequestId);
@@ -539,10 +635,34 @@ namespace UE::DreamFX::Editor
 			return Text;
 		}
 
+		FString SerializeResponse(const FString& RequestId, const FActionResult& Result, double DurationMs)
+		{
+			if (!Result.OutlineBudget || !Result.Payload)
+			{
+				return FormatResponse<TPrettyJsonPrintPolicy<TCHAR>>(RequestId, Result, DurationMs);
+			}
+			using FCompact = TCondensedJsonPrintPolicy<TCHAR>;
+			auto Encode = [&]() { return FormatResponse<FCompact>(RequestId, Result, DurationMs); };
+			if (!FitOutlinePage(Result.Payload.ToSharedRef(), [&]()
+			{
+				const FString Encoded = Encode();
+				return !Encoded.IsEmpty() && FTCHARToUTF8(*Encoded).Length() <= Result.OutlineBudget;
+			}))
+			{
+				return FormatResponse<FCompact>(RequestId,
+					Fail(TEXT("Increase budgetBytes to fit one complete scope and the Bridge response.")), DurationMs);
+			}
+			return Encode();
+		}
+
 		void RespondTo(const FString& RequestId, const FActionResult& Result, double DurationMs)
 		{
 			const FString Text = SerializeResponse(RequestId, Result, DurationMs);
 			WriteFileAtomically(FPaths::Combine(ResponsesDir(), RequestId + TEXT(".json")), Text);
+
+			// A native result carries its own details. Browsing an outline must not erase
+			// outstanding source diagnostics or create the build diagnostics database.
+			if (Result.PayloadField == TEXT("native")) { return; }
 
 			// Also published standalone, so a client that was not the one who asked -- or one that
 			// reconnected after the response was consumed -- can still show what the last run found.
@@ -590,15 +710,18 @@ namespace UE::DreamFX::Editor
 			}
 
 			TSharedPtr<FJsonObject> Request;
-			const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Text);
-			const bool bParsed = FJsonSerializer::Deserialize(Reader, Request) && Request.IsValid();
+			const bool bParsed = ParseRequestObject(Text, Request);
 
 			FString RequestId;
 			if (bParsed)
 			{
 				Request->TryGetStringField(TEXT("requestId"), RequestId);
 			}
-			if (RequestId.IsEmpty())
+			// Only a single filename component may select the response in this mailbox.
+			const bool bInvalidId = (!RequestId.IsEmpty() && !FPaths::ValidatePath(RequestId))
+				|| RequestId.Contains(TEXT("/")) || RequestId.Contains(TEXT("\\")) || RequestId.Contains(TEXT(":"))
+				|| RequestId == TEXT("..") || RequestId == TEXT(".");
+			if (RequestId.IsEmpty() || bInvalidId)
 			{
 				// Fall back to the file name so even a malformed request gets an answer somewhere the
 				// client can find it.
@@ -608,12 +731,20 @@ namespace UE::DreamFX::Editor
 			// Deleted before it is served, never after. A request that crashes the editor would
 			// otherwise be replayed on every start -- the same shape as the DirectoryWatcher rebuild
 			// storm this project has already been bitten by once.
-			IFileManager::Get().Delete(*RequestPath);
+			if (!IFileManager::Get().Delete(*RequestPath, /*RequireExists=*/true))
+			{
+				// A read-only request would otherwise replay on every poll.
+				return;
+			}
 
 			const double StartedAt = FPlatformTime::Seconds();
 			FActionResult Result;
 
-			if (!bParsed)
+			if (bInvalidId)
+			{
+				Result = Fail(TEXT("Invalid Bridge requestId. Use a single filename component."));
+			}
+			else if (!bParsed)
 			{
 				Result = Fail(TEXT("The request is not valid JSON."));
 			}

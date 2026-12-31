@@ -40,9 +40,9 @@ identical systems as different -- that is what the note above l3_side_a is about
 The first system measured after the editor starts reads all zeros. Step one pair and discard it,
 then l3_begin() to reset, before trusting anything.
 
-GPU emitters report zero here even in the editor -- there is no readback of their particle buffer on
-this path. That is symmetric between the two sides of every pair, so it costs coverage, not
-correctness: a GPU-only difference is invisible to this check rather than misreported by it.
+This path cannot read the GPU particle buffer. A pair with no observed positions is
+unobservable. In a mixed effect the verdict covers only the sampled channels. Use an
+independent rendered comparison for GPU or material changes.
 
 Writes a markdown table to Saved/DreamFX/l3-report.md.
 """
@@ -164,8 +164,12 @@ def _counts_per_frame(system_path):
                 # Missing captures are not zero-particle frames. A partial series
                 # also cannot be aligned reliably with the other system's frames.
                 return None
+            names = set()
             for emitter in captured.get_emitter_names():
                 name = str(emitter)
+                if name in names:
+                    return None  # Two emitters cannot share one series.
+                names.add(name)
                 entry = series.setdefault(name, {"n": []})
 
                 positions = captured.read_position_attribute(
@@ -200,6 +204,8 @@ def _counts_per_frame(system_path):
         # world attaches to the level's WorldSettings, so that is the owner to name.
         component.destroy_component(component.get_owner())
 
+    if any(len(entry["n"]) != FRAMES for entry in series.values()):
+        return None  # An emitter disappeared from only part of the capture.
     return series
 
 
@@ -262,6 +268,8 @@ def _compare(left, right):
         missing = sorted(set(left) ^ set(right))
         return f"emitter set differs ({', '.join(missing[:3])})"
 
+    if not any(any(row["n"]) for series in (left, right) for row in series.values()):
+        return "unobservable (no particle positions)"
     if all(left[name] == right[name] for name in left):
         return "exact"
 
@@ -359,6 +367,9 @@ def l3_side_c(index):
 
     if captured.get("a1") is None or captured.get("b") is None or repeated is None:
         verdict = "asset would not capture"
+    elif control.startswith("unobservable"):
+        # A visible mirror is still a structural disagreement with an empty original.
+        verdict = _compare(captured["a1"], captured["b"])
     elif control != "exact":
         # Values are undecidable, but an attribute being absent is structural and survives
         # randomness -- so it is still judged, and only then does the pair become undecidable.
@@ -377,18 +388,18 @@ def l3_report():
     """Writes the markdown table and returns the summary line."""
     exact = sum(1 for _, v in L3_ROWS if v == "exact")
     phased = sum(1 for _, v in L3_ROWS if v == "phased")
-    undecidable = sum(1 for _, v in L3_ROWS if v.startswith("nondeterministic"))
+    undecidable = sum(1 for _, v in L3_ROWS if v.startswith(("nondeterministic", "unobservable")))
     failed = len(L3_ROWS) - exact - phased - undecidable
 
     out = os.path.join(unreal.Paths.project_saved_dir(), "DreamFX", "l3-report.md")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "w", encoding="utf-8") as handle:
         handle.write(f"# L3 runtime equivalence\n\n{FRAMES} frames at {DELTA:.4f}s, fixed step.\n")
-        handle.write("One pair per editor frame, so a pair is never measured alongside another.\n\n")
+        handle.write("One system per editor frame. Each original is captured twice.\n\n")
         handle.write(f"**{exact} exact, {phased} phase-shifted, {failed} differ, "
                      f"{undecidable} undecidable** over {len(L3_ROWS)} pair(s).\n\n")
-        handle.write("Undecidable means the original does not replay the same way twice, so the "
-                     "mirror cannot be judged against it -- not that the two disagree.\n\n")
+        handle.write("Undecidable means that the original replays inconsistently or no particle "
+                     "positions were observed. GPU particle buffers need a separate check.\n\n")
         handle.write("| asset | verdict |\n| --- | --- |\n")
         for name, verdict in L3_ROWS:
             handle.write(f"| `{name}` | {verdict} |\n")

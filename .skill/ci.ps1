@@ -22,10 +22,8 @@
 
     Exit code 0 means all selected checks passed. Anything else is the first failing step's code.
 
-    RUN THIS WITH THE EDITOR CLOSED. Steps 2 and 4 write .uasset files, and an editor open on the
-    same project writes them too -- whichever saves second wins, and neither says so. The build warns
-    when it sees an editor running, but it cannot tell which project that editor has open, so the
-    warning is advice rather than a gate.
+    Use a closed, dedicated host. Offline writers reject a busy project and take an
+    exclusive lock derived from the resolved project directory.
 
 .EXAMPLE
     ./ci.ps1
@@ -52,6 +50,9 @@ param(
     # Delete assets the build newly created. For a gate that should leave no trace.
     [switch]$CleanNew,
 
+    # Exercise GPU-only shader failures and recovery on a dedicated D3D12 host.
+    [switch]$StrictGpu,
+
     # Optional rendering job. Both assets must be available in this project.
     [string]$VisualAsset,
     [string]$VisualReference,
@@ -64,14 +65,31 @@ if ([bool]$VisualAsset -ne [bool]$VisualReference -or ($VisualAsset -and $CleanN
     throw 'Supply both -VisualAsset and -VisualReference, keeping their packages on disk.'
 }
 
+if ($StrictGpu) {
+    if (!$Project -or !$Engine -or $SkipBuild -or $CleanNew) {
+        throw 'Use -StrictGpu with explicit -Project and -Engine, without -SkipBuild or -CleanNew.'
+    }
+    . (Join-Path $PSScriptRoot 'dfx-lib.ps1')
+    Assert-DreamFXOffline -ProjectFile $Project
+}
+
 function Invoke-Step {
-    param([string]$Name, [string[]]$Arguments, [string]$Script = $driver)
+    param([string]$Name, [string[]]$Arguments, [string]$Script = $driver, [string]$SuccessLine)
 
     Write-Host ''
     Write-Host "=== $Name ===" -ForegroundColor Cyan
 
-    & pwsh -NoProfile -File $Script @Arguments
-    $exit = $LASTEXITCODE
+    if ($SuccessLine) {
+        & pwsh -NoProfile -File $Script @Arguments | Tee-Object -Variable stepOutput
+        $exit = $LASTEXITCODE
+        if ($exit -eq 0 -and $stepOutput -cnotcontains $SuccessLine) {
+            Write-Warning "Missing completion line '$SuccessLine'."
+            $exit = 1
+        }
+    } else {
+        & pwsh -NoProfile -File $Script @Arguments
+        $exit = $LASTEXITCODE
+    }
 
     if ($exit -ne 0) {
         Write-Host ''
@@ -87,6 +105,7 @@ if ($Engine) { $common += @('-Engine', $Engine) }
 Invoke-Step -Name 'diagnostics' -Script (Join-Path $PSScriptRoot 'gen-diagnostics.ps1') -Arguments @('-Check')
 Invoke-Step -Name 'knowledge files' -Script (Join-Path $PSScriptRoot 'gen-knowledge.ps1') -Arguments @('-Check')
 Invoke-Step -Name 'driver regressions' -Script (Join-Path $PSScriptRoot '../Tests/Tools/Test-Driver.ps1') -Arguments @()
+Invoke-Step -Name 'driver modes' -Script (Join-Path $PSScriptRoot '../Tests/Tools/Test-DriverModes.ps1') -Arguments @()
 Invoke-Step -Name 'package recovery' -Script (Join-Path $PSScriptRoot '../Tests/Tools/Test-Recovery.ps1') -Arguments @()
 Invoke-Step -Name 'material and effect sets' -Script (Join-Path $PSScriptRoot '../Tests/Tools/Test-Set.ps1') -Arguments @()
 Invoke-Step -Name 'lint' -Arguments (@('lint', '-All') + $common)
@@ -104,6 +123,11 @@ if (-not $CleanNew) {
 
 if (-not $SkipCorpus) {
     Invoke-Step -Name 'DreamFX automation' -Arguments (@('corpus', 'DreamFX') + $common)
+}
+
+if ($StrictGpu) {
+    Assert-DreamFXOffline -ProjectFile $Project
+    Invoke-Step -Name 'strict GPU validation' -Script (Join-Path $PSScriptRoot '../Tests/Tools/Test-GpuValidation.ps1') -Arguments $common -SuccessLine 'S03: OK'
 }
 
 if ($VisualAsset) {

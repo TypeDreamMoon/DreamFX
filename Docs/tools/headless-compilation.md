@@ -17,6 +17,12 @@ data cache hit can install current VM data without that log; the absence of the 
 criterion. `-NoShaderCompile` and `-PrecompiledShadersOnly` prevent Niagara compilation and must not be
 used for package-writing DreamFX builds.
 
+Use a closed project for asset writes and automation. The Windows driver resolves
+directory junctions and rejects another editor on that project, an unidentified
+Unreal process, or a second writer starting at the same time in the same session.
+Independent closed hosts can use the same project filename. Use the
+[live Bridge](native-bridge.md) for an open editor.
+
 Headless Null RHI checks CPU VM compilation and GPU translation data. They do not prove that a GPU
 effect renders correctly; run the generated GPU system in an editor with a graphics RHI for that check.
 

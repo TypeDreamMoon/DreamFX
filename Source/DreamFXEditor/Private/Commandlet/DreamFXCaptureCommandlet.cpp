@@ -1,10 +1,12 @@
 #include "Commandlet/DreamFXCaptureCommandlet.h"
 
 #include "Commandlet/DreamFXCaptureSettings.h"
+#include "Commandlet/DreamFXCapturePass.h"
 #include "Algo/Count.h"
 #include "AssetCompilingManager.h"
 #include "CanvasTypes.h"
 #include "Components/DirectionalLightComponent.h"
+#include "Components/SceneCaptureComponent2D.h"
 #include "DynamicRHI.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
@@ -21,6 +23,10 @@
 #include "NiagaraEmitter.h"
 #include "NiagaraGpuComputeDispatchInterface.h"
 #include "NiagaraSystem.h"
+#include "NiagaraEmitterInstance.h"
+#include "NiagaraSceneProxy.h"
+#include "NiagaraSystemRenderData.h"
+#include "NiagaraSystemInstanceController.h"
 #include "PreviewScene.h"
 #include "RendererInterface.h"
 #include "RenderingThread.h"
@@ -52,6 +58,42 @@ namespace UE::DreamFX::Capture
 			}
 		}
 		return false;
+	}
+
+	bool CheckCaptureDiagnostics(int32 StartupErrors, int32 StartupWarnings, FJsonObject& Report, FString& Error)
+	{
+		Report.SetNumberField(TEXT("startupErrors"), StartupErrors);
+		TArray<FString> Errors;
+		GWarn->GetErrors(Errors);
+		const int32 Ignored = static_cast<int32>(Algo::CountIf(Errors, UE::DreamFX::Capture::IsDisabledAtlasDiagnostic));
+		Report.SetNumberField(TEXT("ignoredAtlasErrors"), Ignored);
+		if (Ignored > 0)
+		{
+			UE_LOG(LogDreamFXCapture, Warning, TEXT("Excluded %d missing MoonToon atlas error(s) for slots explicitly set to None."), Ignored);
+		}
+		const bool bDisabledOnly = Ignored > 0 && Ignored == Errors.Num();
+		if (Error.IsEmpty() && Errors.Num() > Ignored)
+		{
+			Error = TEXT("Engine errors occurred during startup or capture. Inspect the log.");
+		}
+		// Unreal reports some broken references and material substitutions as warnings.
+		// An image containing a fallback shader is not a valid visual baseline.
+		TArray<FString> Warnings;
+		GWarn->GetWarnings(Warnings);
+		for (int32 Index = StartupWarnings; Error.IsEmpty() && Index < Warnings.Num(); ++Index)
+		{
+			const FString& Warning = Warnings[Index];
+			if (Warning.Contains(TEXT("Default Material will be used"))
+				|| Warning.Contains(TEXT("will use the default material"))
+				|| Warning.Contains(TEXT("Failed to compile Material"))
+				|| Warning.Contains(TEXT("Failed to load"))
+				|| Warning.Contains(TEXT("Failed to find object"))
+				|| Warning.Contains(TEXT("Can't find file")))
+			{
+				Error = TEXT("A dependency failed to load or a material fell back to the default. Inspect the log.");
+			}
+		}
+		return bDisabledOnly;
 	}
 
 	static void Render(UWorld& World, FTextureRenderTargetResource& Target, const FSettings& Settings, int32 Tick)
@@ -129,6 +171,19 @@ namespace UE::DreamFX::Capture
 		{
 			return FString::Printf(TEXT("Cannot load Niagara system %s. Build the source first."), *Object);
 		}
+		return RenderPass(System.Get(), Settings, Directory, Report, Frames, nullptr);
+	}
+
+	FString RenderPass(UNiagaraSystem* InSystem, const FSettings& Settings, const FString& Directory,
+		FJsonObject& Report, TArray<TSharedPtr<FJsonValue>>& Frames, TArray<TArray<FColor>>* Samples)
+	{
+		const bool bCommandlet = IsRunningCommandlet();
+		if (!IsInGameThread() || !IsValid(InSystem) || !Frames.IsEmpty() || !FApp::CanEverRender() || !GDynamicRHI
+			|| GUsingNullRHI || (bCommandlet && (!GIsClient || !IsAllowCommandletRendering())))
+		{
+			return TEXT("A valid system and a rendering RHI are required.");
+		}
+		TStrongObjectPtr<UNiagaraSystem> System(InSystem);
 		bool bHasGPU = false;
 		bool bDeterministic = System->NeedsDeterminism() || Settings.Seed.IsSet();
 		for (const FNiagaraEmitterHandle& Handle : System->GetEmitterHandles())
@@ -141,10 +196,16 @@ namespace UE::DreamFX::Capture
 			}
 		}
 		Report.SetBoolField(TEXT("hasGpuEmitters"), bHasGPU);
+		if (bHasGPU && !bCommandlet)
+		{
+			// An editor owns an in-progress RHI frame. GPU simulation needs a real
+			// begin/end pair per tick, which the synchronous editor protocol cannot drive.
+			return TEXT("GPU capture requires the offscreen commandlet. Use native -RenderNative on a closed host.");
+		}
 		Report.SetBoolField(TEXT("deterministic"), bDeterministic);
 		if (Settings.Seed.IsSet())
 		{
-			// Only in this commandlet process. Never save or change compiled emitter random modes.
+			// The commandlet owns its process. Live callers supply a private duplicate.
 			FBoolProperty* Property = FindFProperty<FBoolProperty>(UNiagaraSystem::StaticClass(), TEXT("bDeterminism"));
 			if (!Property)
 			{
@@ -153,7 +214,7 @@ namespace UE::DreamFX::Capture
 			Property->SetPropertyValue_InContainer(System.Get(), true);
 		}
 		System->WaitForCompilationComplete(true, false);
-		FAssetCompilingManager::Get().FinishAllCompilation();
+		if (bCommandlet) { FAssetCompilingManager::Get().FinishAllCompilation(); }
 		if (!System->IsReadyToRun() || !System->IsValid())
 		{
 			return TEXT("Niagara system is invalid or compilation is incomplete.");
@@ -194,8 +255,39 @@ namespace UE::DreamFX::Capture
 		{
 			return TEXT("Cannot allocate render target.");
 		}
+		// The editor has already started its own view family and render frame. A
+		// private CPU capture can submit independently without ending that frame.
+		USceneCaptureComponent2D* Camera = nullptr;
+		if (!bCommandlet)
+		{
+			Camera = NewObject<USceneCaptureComponent2D>(World, NAME_None, RF_Transient);
+			Camera->bCaptureEveryFrame = Camera->bCaptureOnMovement = false;
+			Camera->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR;
+			Camera->TextureTarget = Texture.Get();
+			Camera->FOVAngle = float(Settings.FOV);
+			Camera->ShowFlags.SetPostProcessing(false);
+			Camera->ShowFlags.SetEyeAdaptation(false);
+			Camera->ShowFlags.SetAntiAliasing(false);
+			Camera->ShowFlags.SetMotionBlur(false);
+			Camera->ShowFlags.SetFog(false);
+			Camera->ShowFlags.SetAtmosphere(false);
+			Camera->ShowFlags.SetParticles(true);
+			Camera->ShowFlags.SetNiagara(true);
+			const FRotator Rotation(Settings.Pitch, Settings.Yaw, 0);
+			Preview.AddComponent(Camera, FTransform(Rotation, Settings.Center - Rotation.Vector() * Settings.Distance));
+		}
+		Report.SetStringField(TEXT("view"), Camera ? TEXT("editorCapture") : TEXT("offscreen"));
+		auto Draw = [&](int32 Tick)
+		{
+			if (Camera)
+			{
+				Camera->CaptureScene();
+				FlushRenderingCommands();
+			}
+			else { Render(*World, *Target, Settings, Tick); }
+		};
 		TArray<FColor> Empty;
-		Render(*World, *Target, Settings, 0);
+		Draw(0);
 		if (!Target->ReadPixels(Empty) || Empty.Num() != Settings.Width * Settings.Height)
 		{
 			return TEXT("Cannot read the empty reference frame.");
@@ -213,6 +305,8 @@ namespace UE::DreamFX::Capture
 		Component->SetRandomSeedOffset(Settings.Seed.Get(0));
 		Preview.AddComponent(Component, FTransform::Identity);
 		Component->Activate(true);
+		// Loading a renderer from a private copy can trigger material work on the
+		// first preview even after the system VM is ready.
 		FAssetCompilingManager::Get().FinishAllCompilation();
 		if (GShaderCompilingManager)
 		{
@@ -223,19 +317,48 @@ namespace UE::DreamFX::Capture
 			return TEXT("Niagara system did not activate.");
 		}
 
+		if (!bCommandlet)
+		{
+			// The component was registered while inactive. In a running editor its
+			// deferred proxy may otherwise arrive after this synchronous inspection.
+			World->SendAllEndOfFrameUpdates();
+			if (!Component->GetSceneProxy()) { Component->RecreateRenderState_Concurrent(); }
+			FlushRenderingCommands();
+		}
+
 		bool bAnyVisible = false;
 		for (int32 Tick = 1; Tick <= Settings.TickForFrame(Settings.Frames - 1); ++Tick)
 		{
 			// Tick only the preview world. TickEngine also ticks unrelated editor tools,
 			// which can try to access an absent Slate application during commandlets.
-			FApp::SetDeltaTime(Settings.Step);
-			++GFrameCounter;
-			ENQUEUE_RENDER_COMMAND(DreamFXBeginFrame)([](FRHICommandListImmediate& RHICmdList)
+			if (bCommandlet)
 			{
-				++GFrameNumberRenderThread;
-				FCoreDelegates::OnBeginFrameRT.Broadcast();
-			});
-			World->Tick(LEVELTICK_All, float(Settings.Step));
+				FApp::SetDeltaTime(Settings.Step);
+				++GFrameCounter;
+				ENQUEUE_RENDER_COMMAND(DreamFXBeginFrame)([](FRHICommandListImmediate& RHICmdList)
+				{
+					++GFrameNumberRenderThread;
+					FCoreDelegates::OnBeginFrameRT.Broadcast();
+				});
+			}
+			if (bCommandlet)
+			{
+				World->Tick(LEVELTICK_All, float(Settings.Step));
+			}
+			else if (Component->IsActive())
+			{
+				// The live endpoint runs inside one engine frame. Only drive the solo
+				// component. Repeated world ticks can otherwise share a frame and stall.
+				Component->AdvanceSimulation(1, float(Settings.Step));
+				const auto Controller = Component->GetSystemInstanceController();
+				if (Controller && Controller->IsValid() && Controller->IsSolo())
+				{
+					Controller->WaitForConcurrentTickAndFinalize();
+				}
+				if (!Component->GetSceneProxy() && Component->IsActive()) { Component->RecreateRenderState_Concurrent(); }
+				Component->MarkRenderDynamicDataDirty();
+				Component->MarkRenderTransformDirty();
+			}
 			World->SendAllEndOfFrameUpdates();
 			// A mesh renderer may request its material usage permutation only when
 			// the first particles spawn. Do not record the temporary fallback.
@@ -243,12 +366,15 @@ namespace UE::DreamFX::Capture
 			{
 				GShaderCompilingManager->FinishAllCompilation();
 			}
-			Render(*World, *Target, Settings, Tick);
-			ENQUEUE_RENDER_COMMAND(DreamFXEndFrame)([](FRHICommandListImmediate& RHICmdList)
+			Draw(Tick);
+			if (bCommandlet)
 			{
-				FCoreDelegates::OnEndFrameRT.Broadcast();
-				RHICmdList.EndFrame();
-			});
+				ENQUEUE_RENDER_COMMAND(DreamFXEndFrame)([](FRHICommandListImmediate& RHICmdList)
+				{
+					FCoreDelegates::OnEndFrameRT.Broadcast();
+					RHICmdList.EndFrame();
+				});
+			}
 			if (Tick != Settings.TickForFrame(Frames.Num()))
 			{
 				continue;
@@ -262,20 +388,50 @@ namespace UE::DreamFX::Capture
 			const int32 Count = CountVisiblePixels(Pixels, Empty);
 			bAnyVisible |= Count > 0;
 			const FString File = FString::Printf(TEXT("frame_%04d.png"), Frames.Num());
-			TArray64<uint8> PNG;
-			FImageUtils::PNGCompressImageArray(Settings.Width, Settings.Height, Pixels, PNG);
-			if (PNG.IsEmpty() || !FFileHelper::SaveArrayToFile(PNG, *(Directory / File)))
+			if (!Directory.IsEmpty())
 			{
-				return TEXT("Cannot save ") + File;
+				TArray64<uint8> PNG;
+				FImageUtils::PNGCompressImageArray(Settings.Width, Settings.Height, Pixels, PNG);
+				if (PNG.IsEmpty() || !FFileHelper::SaveArrayToFile(PNG, *(Directory / File)))
+				{
+					return TEXT("Cannot save ") + File;
+				}
 			}
+			if (Samples) { Samples->Add(MoveTemp(Pixels)); }
 			TSharedRef<FJsonObject> Frame = MakeShared<FJsonObject>();
 			Frame->SetNumberField(TEXT("index"), Frames.Num());
 			Frame->SetNumberField(TEXT("time"), Tick * Settings.Step);
-			Frame->SetStringField(TEXT("file"), File);
+			if (!Directory.IsEmpty()) { Frame->SetStringField(TEXT("file"), File); }
 			Frame->SetNumberField(TEXT("changedPixels"), Count);
+			if (Samples && !bHasGPU)
+			{
+				const auto Controller = Component->GetSystemInstanceController();
+				if (Controller && Controller->IsValid() && Controller->IsSolo())
+				{
+					Controller->WaitForConcurrentTickAndFinalize();
+					if (Controller->IsValid() && Controller->IsSolo())
+					{
+						if (const auto* Instance = Controller->GetSoloSystemInstance())
+						{
+							int32 Alive = 0;
+							for (const auto& Emitter : Instance->GetEmitters()) { Alive += Emitter->GetNumParticles(); }
+							Frame->SetNumberField(TEXT("age"), Instance->GetAge());
+							Frame->SetNumberField(TEXT("particles"), Alive);
+							auto* Proxy = static_cast<FNiagaraSceneProxy*>(Component->GetSceneProxy());
+							const FNiagaraSystemRenderData* Data = Proxy ? Proxy->GetSystemRenderData() : nullptr;
+							if (!Count && Alive > 0 && !Frames.Num())
+							{
+								UE_LOG(LogDreamFXCapture, Display, TEXT("No visible pixels at age %.3f. Particles %d, proxy %d, renderers %d, enabled %d, bounds %s"),
+									Instance->GetAge(), Alive, Proxy != nullptr, System->GetRendererDrawOrder().Num(),
+									Data && Data->IsRenderingEnabled_GT(), *Component->Bounds.ToString());
+							}
+						}
+					}
+				}
+			}
 			Frame->SetBoolField(TEXT("blank"), Count == 0);
 			Frames.Add(MakeShared<FJsonValueObject>(Frame));
-			UE_LOG(LogDreamFXCapture, Display, TEXT("%s at %.6fs: %d visible pixels"), *File, Tick * Settings.Step, Count);
+			if (!Directory.IsEmpty()) { UE_LOG(LogDreamFXCapture, Display, TEXT("%s at %.6fs: %d visible pixels"), *File, Tick * Settings.Step, Count); }
 		}
 		return bAnyVisible ? FString() : TEXT("Every frame is blank. Check framing, simulation time and renderer support.");
 	}
@@ -328,37 +484,7 @@ int32 UDreamFXCaptureCommandlet::Main(const FString& Params)
 		Settings.Describe(*Report);
 		Error = UE::DreamFX::Capture::Run(Settings, Directory, *Report, Frames);
 	}
-	Report->SetNumberField(TEXT("startupErrors"), StartupErrors);
-	TArray<FString> Errors;
-	GWarn->GetErrors(Errors);
-	const int32 Ignored = static_cast<int32>(Algo::CountIf(Errors, UE::DreamFX::Capture::IsDisabledAtlasDiagnostic));
-	Report->SetNumberField(TEXT("ignoredAtlasErrors"), Ignored);
-	if (Ignored > 0)
-	{
-		UE_LOG(LogDreamFXCapture, Warning, TEXT("Excluded %d missing MoonToon atlas error(s) for slots explicitly set to None."), Ignored);
-	}
-	UseCommandletResultAsExitCode = Ignored > 0 && Ignored == Errors.Num();
-	if (Error.IsEmpty() && Errors.Num() > Ignored)
-	{
-		Error = TEXT("Engine errors occurred during startup or capture. Inspect the log.");
-	}
-	// Unreal reports some broken references and material substitutions as warnings.
-	// An image containing a fallback shader is not a valid visual baseline.
-	TArray<FString> Warnings;
-	GWarn->GetWarnings(Warnings);
-	for (int32 Index = StartupWarnings; Error.IsEmpty() && Index < Warnings.Num(); ++Index)
-	{
-		const FString& Warning = Warnings[Index];
-		if (Warning.Contains(TEXT("Default Material will be used"))
-			|| Warning.Contains(TEXT("will use the default material"))
-			|| Warning.Contains(TEXT("Failed to compile Material"))
-			|| Warning.Contains(TEXT("Failed to load"))
-			|| Warning.Contains(TEXT("Failed to find object"))
-			|| Warning.Contains(TEXT("Can't find file")))
-		{
-			Error = TEXT("A dependency failed to load or a material fell back to the default. Inspect the log.");
-		}
-	}
+	UseCommandletResultAsExitCode = UE::DreamFX::Capture::CheckCaptureDiagnostics(StartupErrors, StartupWarnings, *Report, Error);
 	Report->SetBoolField(TEXT("ok"), Error.IsEmpty());
 	Report->SetStringField(TEXT("error"), Error);
 	Report->SetArrayField(TEXT("frames"), Frames);

@@ -17,8 +17,9 @@ public class DreamFXTestHostTarget : TargetRules
 	public DreamFXTestHostTarget(TargetInfo Target) : base(Target)
 	{
 		Type = TargetType.Game;
-		DefaultBuildSettings = BuildSettingsVersion.V7;
-		IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_8;
+		// Use the selected UBT's shared defaults. Older toolchains cannot parse 5.8-only enum members.
+		DefaultBuildSettings = BuildSettingsVersion.Latest;
+		IncludeOrderVersion = EngineIncludeOrderVersion.Latest;
 		ExtraModuleNames.Add("DreamFXTestHost");
 	}
 }
