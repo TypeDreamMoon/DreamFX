@@ -1,0 +1,263 @@
+#include "Native/DreamFXScopesInternal.h"
+
+#include "Diff/DreamFXBuildSafetyGate.h"
+#include "DreamFXParser.h"
+#include "Generation/DreamFXEmitterMerge.h"
+#include "Generation/DreamFXProvenance.h"
+#include "Generation/DreamFXSystemInheritance.h"
+#include "HAL/FileManager.h"
+#include "Misc/PackageName.h"
+#include "Misc/Paths.h"
+#include "Misc/SecureHash.h"
+#include "NiagaraSystem.h"
+#include "SourceFiles/DreamFXPaths.h"
+#include "UObject/ObjectKey.h"
+#include "UObject/Package.h"
+#include "Workspace/DreamFXSourceDependencies.h"
+
+namespace UE::DreamFX::Editor::SourceScopes
+{
+	FString Digest(const FString& Value)
+	{
+		// This is a change detector. HashSourceText would erase changes in newline spelling.
+		return FMD5::HashBytes(reinterpret_cast<const uint8*>(*Value), uint64(Value.Len()) * sizeof(TCHAR));
+	}
+
+	FString FSnapshot::Revision(const FString& Scope) const
+	{
+		return Digest(Fingerprint + Scope);
+	}
+
+	static FString BytesHash(const FReviewedSource& Source)
+	{
+		return FMD5::HashBytes(Source.Bytes.GetData(), Source.Bytes.Num());
+	}
+
+	static FString FileDigest(const FString& File)
+	{
+		const FMD5Hash Hash = FMD5Hash::HashFile(*File);
+		return Hash.IsValid() ? BytesToHex(Hash.GetBytes(), Hash.GetSize()) : FString();
+	}
+
+	static bool UniqueSource(const FString& Name, const TArray<FString>& Paths, FString& Resolved, FString& Error)
+	{
+		if (Name.IsEmpty()) { Error = TEXT("Expected source file."); return false; }
+		const FString Full = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir(), Name);
+		const bool bShort = FPaths::GetCleanFilename(Name) == Name;
+		TArray<FString> Matches;
+		for (const FString& Candidate : Paths)
+		{
+			if (FPaths::IsSamePath(Candidate, Full)
+				|| (bShort && FPaths::GetCleanFilename(Candidate).Equals(Name, ESearchCase::IgnoreCase)))
+			{
+				Matches.AddUnique(Candidate);
+			}
+		}
+		if (Matches.Num() != 1)
+		{
+			Error = Matches.IsEmpty() ? TEXT("Source must exist in a configured DreamFX source root: ") + Name
+				: TEXT("Ambiguous source. Supply an exact path: ") + FString::Join(Matches, TEXT(", "));
+			return false;
+		}
+		Resolved = Matches[0];
+		return true;
+	}
+
+	bool FSnapshot::Read(const TSharedRef<FJsonObject>& Request, FString& Error)
+	{
+		FString Name, File;
+		TArray<FString> Paths;
+		FDreamFXPaths::FindSourceFiles(Paths);
+		Request->TryGetStringField(TEXT("source"), Name);
+		if (!UniqueSource(Name, Paths, File, Error) || !Source.Load(File, Error)) { return false; }
+		bBuffer = Request->HasField(TEXT("buffer")) || Request->HasField(TEXT("bufferRevision"));
+		if (bBuffer)
+		{
+			if (!Request->HasTypedField<EJson::String>(TEXT("buffer"))
+				|| !Request->HasTypedField<EJson::String>(TEXT("bufferRevision"))
+				|| !Request->TryGetStringField(TEXT("buffer"), Text)
+				|| !Request->TryGetStringField(TEXT("bufferRevision"), BufferRevision) || BufferRevision.IsEmpty()
+				|| FCString::Strlen(*Text) != Text.Len())
+			{
+				Error = TEXT("Supply buffer and its non-empty bufferRevision together as strings.");
+				return false;
+			}
+		}
+		else { Text = Source.Text; }
+
+		FDiagnosticSink Diagnostics;
+		if (!FParser::ParseText(Text, File, Raw, Diagnostics)) { Error = Diagnostics.FormatAll(); return false; }
+
+		// Resolve only references inside discovery roots, including references from a supplied buffer.
+		// Collect the layers before flattening so emitter declarations keep their own file and end.
+		TMap<FName, int32> EmitterEnds;
+		auto Reference = [&](const FString& Ref, const FString& Origin, const TCHAR* Extension, FString& Resolved)
+		{
+			if (!FDreamFXPaths::ResolveSourceReference(Ref, Origin, Extension, Resolved, Error)) { return false; }
+			if (!Paths.Contains(Resolved))
+			{
+				Error = TEXT("Dependency is outside the discovered DreamFX sources: ") + Ref;
+				return false;
+			}
+			if (!Files.Contains(Resolved))
+			{
+				FReviewedSource Other;
+				if (!Other.Load(Resolved, Error)) { return false; }
+				Files.Add(Resolved, MoveTemp(Other));
+				Dependencies.Add(Resolved);
+			}
+			return true;
+		};
+		FDocument Layer = Raw;
+		TSet<FString> Seen;
+		for (;;)
+		{
+			if (Seen.Contains(Layer.SourceFilePath) || Seen.Num() >= 128)
+			{
+				Error = TEXT("Cyclic or too deep source inheritance at ") + Layer.SourceFilePath;
+				return false;
+			}
+			Seen.Add(Layer.SourceFilePath);
+			for (const FEmitter& E : Layer.Emitters)
+			{
+				const FName Key(*E.Name);
+				if (!EmitterOwners.Contains(Key))
+				{
+					EmitterOwners.Add(Key, Layer.SourceFilePath);
+					EmitterEnds.Add(Key, E.EndOffset);
+				}
+			}
+			if (Layer.ParentPath.IsEmpty()) { break; }
+			FString Parent;
+			if (!Reference(Layer.ParentPath, Layer.SourceFilePath, TEXT(".dfs"), Parent)) { return false; }
+			Layer = {};
+			if (!FParser::ParseText(Files.FindChecked(Parent).Text, Parent, Layer, Diagnostics))
+			{
+				Error = Diagnostics.FormatAll();
+				return false;
+			}
+		}
+		if (!ResolveSystemInheritance(Raw, Effective, Diagnostics)) { Error = Diagnostics.FormatAll(); return false; }
+		TArray<FString> PackageDependencies;
+		for (FEmitter& E : Effective.Emitters)
+		{
+			if (!E.FromPath.IsEmpty())
+			{
+				FString Ref;
+				if (!Reference(E.FromPath, E.FromSourceFile, TEXT(".dfe"), Ref)) { return false; }
+				FDocument Fragment;
+				FEmitter Merged;
+				if (!FParser::ParseText(Files.FindChecked(Ref).Text, Ref, Fragment, Diagnostics)
+					|| Fragment.Kind != EDocumentKind::Emitter
+					|| !MergeEmitterDefinitions(Fragment.EmitterDefinition, E, Merged, Diagnostics))
+				{
+					Error = TEXT("Cannot merge emitter from ") + Ref + TEXT(". ") + Diagnostics.FormatAll();
+					return false;
+				}
+				E = MoveTemp(Merged);
+			}
+			const int32* End = EmitterEnds.Find(FName(*E.Name));
+			if (!End) { Error = TEXT("Emitter changed while reading. Read again."); return false; }
+			E.EndOffset = *End;
+			if (!E.NativeParentPath.IsEmpty())
+			{
+				FString Parent, Why;
+				if (FDreamFXPaths::ResolveAssetPath(E.NativeParentPath, Raw.Root, Parent, Why))
+				{
+					PackageDependencies.AddUnique(FPackageName::ObjectPathToPackageName(Parent));
+				}
+				else { ReadOnly = Why; }
+			}
+		}
+		if (!Index(Error)) { return false; }
+
+		FSourceDependencyIndex IndexOfConsumers;
+		IndexOfConsumers.Refresh(Paths);
+		TSet<FString> Affected;
+		IndexOfConsumers.FindDependents({ File }, Affected);
+		Consumers = Affected.Array();
+		Consumers.Sort();
+
+		static const FString Session = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+		TArray<FString> Keys = { Session, Digest(FPaths::ConvertRelativePathToFull(FPaths::ProjectDir())),
+			Digest(File), BytesHash(Source), Digest(Text), Digest(BufferRevision) };
+		for (const FString& Dependency : Dependencies)
+		{
+			const FReviewedSource& Other = Files.FindChecked(Dependency);
+			if (!Other.IsCurrent()) { Error = TEXT("Dependency changed while reading: ") + Dependency; return false; }
+			Keys.Add(Digest(Dependency) + BytesHash(Other));
+		}
+		for (const FString& Consumer : Consumers) { Keys.Add(Digest(Consumer)); }
+		// A .dfm may be referenced through short-name lookup. A new match can change resolution.
+		for (const FString& Path : Paths)
+		{
+			if (!Path.EndsWith(TEXT(".dfm"))) { continue; }
+			const FString Hash = FileDigest(Path);
+			if (Hash.IsEmpty()) { ReadOnly = TEXT("Cannot fingerprint module source: ") + Path; }
+			Keys.Add(Digest(Path) + Hash);
+		}
+
+		FString Mount, TargetError;
+		if (Raw.Kind != EDocumentKind::System) { ReadOnly = TEXT("Only a local system declaration can be edited."); }
+		else if (!FDreamFXPaths::ResolveRootMountPoint(Raw.Root, Mount, TargetError)) { ReadOnly = TargetError; }
+		else
+		{
+			FString Relative = Raw.Name;
+			Relative.RemoveFromStart(TEXT("/"));
+			Package = Mount / Relative;
+			if (!FPackageName::IsValidLongPackageName(Package))
+			{
+				Error = TEXT("Invalid target package: ") + Package;
+				return false;
+			}
+			PackageDependencies.AddUnique(Package);
+			System = FindObject<UNiagaraSystem>(nullptr, *FDreamFXPaths::ToObjectPath(Package));
+			FProvenanceStamp Stamp;
+			if (!System.IsValid()) { ReadOnly = TEXT("Open the generated system in this editor before disk edits."); }
+			else if (!FProvenance::Read(System.Get(), Stamp) || !FProvenance::IsSourceLocationCurrent(System.Get(), File))
+			{
+				ReadOnly = TEXT("Target is unmanaged or belongs to a different source.");
+			}
+			else
+			{
+				Keys.Add(FString::FromInt(GetTypeHash(FObjectKey(System.Get()))));
+				Keys.Add(Digest(Stamp.SourceHash + Stamp.PlanDigest + Stamp.GeneratorVersion));
+				Keys.Add(FBuildSafetyGate::HashFacts(FBuildSafetyGate::Capture(System.Get()).Facts));
+				for (const FString& Path : Stamp.ModuleDependencies)
+				{
+					PackageDependencies.AddUnique(FPackageName::ObjectPathToPackageName(Path));
+				}
+			}
+		}
+		PackageDependencies.Sort();
+		for (const FString& Path : PackageDependencies)
+		{
+			FString Filename;
+			FString Hash;
+			if (FPackageName::TryConvertLongPackageNameToFilename(Path, Filename, FPackageName::GetAssetPackageExtension())
+				&& FPaths::FileExists(Filename))
+			{
+				Hash = FileDigest(Filename);
+			}
+			if (Hash.IsEmpty()) { ReadOnly = TEXT("Missing or unreadable package: ") + Path; }
+			UPackage* Loaded = FindPackage(nullptr, *Path);
+			const bool bModified = Loaded && Loaded->IsDirty();
+			if (Path == Package) { bDirty = bModified; }
+			else { Dependencies.AddUnique(Path); }
+			if (bModified) { ReadOnly = TEXT("Unsaved package: ") + Path; }
+			Keys.Add(Digest(Path) + Hash + (bModified ? TEXT("+") : TEXT("-")));
+		}
+		if (!Effective.DynamicMeshes.IsEmpty()) { ReadOnly = TEXT("DynamicMesh generation requires a separate build."); }
+		if (!Consumers.IsEmpty()) { ReadOnly = TEXT("Shared definition. Override it in a single consumer."); }
+		if (!FPaths::IsUnderDirectory(File, FDreamFXPaths::GetProjectSourceDirectory())
+			|| !Package.StartsWith(TEXT("/Game/")) || !File.EndsWith(TEXT(".dfs")))
+		{
+			ReadOnly = TEXT("Disk edits require a project .dfs targeting /Game.");
+		}
+		if (IFileManager::Get().IsReadOnly(*File)) { ReadOnly = TEXT("Source is read-only."); }
+		if (bBuffer) { ReadOnly = TEXT("The caller owns the buffer. Apply the returned replacements there."); }
+		if (!Source.IsCurrent()) { Error = TEXT("Source changed while reading. Read again."); return false; }
+		Fingerprint = Digest(FString::Join(Keys, TEXT("|")));
+		return true;
+	}
+}

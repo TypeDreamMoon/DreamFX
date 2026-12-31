@@ -1,0 +1,43 @@
+#pragma once
+
+#include "Dom/JsonObject.h"
+#include "DreamFXTypes.h"
+#include "WriteBack/DreamFXReviewedSource.h"
+
+class UNiagaraSystem;
+
+namespace UE::DreamFX::Editor::SourceScopes
+{
+	/** Paths identify declarations in the composed system. Spans always belong to one physical source. */
+	struct FEntry
+	{
+		FString Path, File, Kind, Name, Type;
+		FSourceLocation Location;
+		int32 Start = INDEX_NONE, End = INDEX_NONE;
+		FValuePtr Value;
+		bool bAmbiguous = false;
+		bool bCandidate = false;
+	};
+
+	struct FSnapshot
+	{
+		FReviewedSource Source;
+		FString Text, BufferRevision, Package, Fingerprint, ReadOnly;
+		FDocument Raw, Effective;
+		TMap<FString, FReviewedSource> Files;
+		TMap<FName, FString> EmitterOwners;
+		TArray<FString> Dependencies, Consumers;
+		TArray<FEntry> Entries;
+		TWeakObjectPtr<UNiagaraSystem> System;
+		bool bBuffer = false, bDirty = false;
+
+		bool Read(const TSharedRef<FJsonObject>& Request, FString& Error);
+		bool Index(FString& Error);
+		const FString& TextFor(const FString& File) const;
+		FString Revision(const FString& Scope) const;
+		const FEntry* Find(const FString& Path, const TSharedRef<FJsonObject>& Result, FString& Error) const;
+	};
+
+	FString Digest(const FString& Value);
+	void DescribeImpact(const FSnapshot& State, const TSharedRef<FJsonObject>& Result);
+}
