@@ -191,7 +191,8 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 					for (const FPropertyEntry& Field : Renderer.Properties)
 					{
 						if (Field.Name != TEXT("Material") || !Field.Value || Field.Value->Kind != EValueKind::String
-							|| (Field.Value->Text != Stock && Field.Value->Text != Material))
+							|| (Field.Value->Text != Stock && Field.Value->Text != Material
+								&& Field.Value->Text != (TEXT("/Script/Engine.Material'") + Material + TEXT("'"))))
 						{
 							return Reject(FString::Printf(TEXT("%s unsupported SpriteRenderer field: %s (kind %d, value '%s')."),
 								*Owner, *Field.Name, Field.Value ? int32(Field.Value->Kind) : -1,
