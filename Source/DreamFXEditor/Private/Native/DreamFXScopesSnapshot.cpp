@@ -180,7 +180,7 @@ namespace UE::DreamFX::Editor::SourceScopes
 
 		static const FString Session = FGuid::NewGuid().ToString(EGuidFormats::Digits);
 		TArray<FString> Keys = { Session, Digest(FPaths::ConvertRelativePathToFull(FPaths::ProjectDir())),
-			Digest(File), BytesHash(Source), Digest(Text), Digest(BufferRevision) };
+			Digest(File), Digest(BufferRevision) };
 		for (const FString& Dependency : Dependencies)
 		{
 			const FReviewedSource& Other = Files.FindChecked(Dependency);
@@ -255,9 +255,14 @@ namespace UE::DreamFX::Editor::SourceScopes
 			ReadOnly = TEXT("Disk edits require a project .dfs targeting /Game.");
 		}
 		if (IFileManager::Get().IsReadOnly(*File)) { ReadOnly = TEXT("Source is read-only."); }
+		if (IsRunningCommandlet() && !GIsAutomationTesting)
+		{
+			ReadOnly = TEXT("Use the connected editor for disk edits.");
+		}
 		if (bBuffer) { ReadOnly = TEXT("The caller owns the buffer. Apply the returned replacements there."); }
 		if (!Source.IsCurrent()) { Error = TEXT("Source changed while reading. Read again."); return false; }
-		Fingerprint = Digest(FString::Join(Keys, TEXT("|")));
+		Context = Digest(FString::Join(Keys, TEXT("|")));
+		Fingerprint = Digest(Context + BytesHash(Source) + Digest(Text));
 		return true;
 	}
 }

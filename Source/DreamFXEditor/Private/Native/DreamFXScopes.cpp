@@ -132,7 +132,16 @@ namespace UE::DreamFX::Editor
 		if (!IsInGameThread()) { Error = TEXT("Source scopes require the game thread."); return false; }
 		FString Action, Path;
 		Request->TryGetStringField(TEXT("action"), Action);
-		if (Action != TEXT("outline") && Action != TEXT("readScope") && Action != TEXT("previewEdit")) { Error = TEXT("Unknown source action."); return false; }
+		const bool bEditing = Action == TEXT("previewEdit") || Action == TEXT("applyEdit")
+			|| Action == TEXT("undoEdit") || Action == TEXT("redoEdit");
+		if (!bEditing && Action != TEXT("outline") && Action != TEXT("readScope"))
+		{
+			Error = TEXT("Unknown source action.");
+			return false;
+		}
+		static bool bEditingSource = false;
+		if (bEditing && bEditingSource) { Error = TEXT("Another source edit is in progress."); return false; }
+		TGuardValue<bool> Guard(bEditingSource, bEditingSource || bEditing);
 		if (Action == TEXT("outline") && !Request->HasField(TEXT("scope"))) { Path = TEXT("/"); }
 		else if (!Request->TryGetStringField(TEXT("scope"), Path) || Path.IsEmpty())
 		{
@@ -153,11 +162,7 @@ namespace UE::DreamFX::Editor
 		if (!State.ReadOnly.IsEmpty()) { Result->SetStringField(TEXT("diskBlocked"), State.ReadOnly); }
 		if (Action == TEXT("outline")) { return Outline(State, *Entry, Request, Result, Error); }
 
-		if (Action == TEXT("previewEdit"))
-		{
-			FProposal Proposal;
-			return Preview(State, *Entry, Request, Result, Proposal, Error);
-		}
+		if (bEditing) { return SourceScopes::Edit(Action, State, *Entry, Request, Result, Error); }
 		Describe(State, *Entry, Result);
 		DescribeImpact(State, Result);
 		const FString& Text = State.TextFor(Entry->File);

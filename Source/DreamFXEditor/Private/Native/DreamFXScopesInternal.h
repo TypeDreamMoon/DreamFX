@@ -24,7 +24,7 @@ namespace UE::DreamFX::Editor::SourceScopes
 	struct FSnapshot
 	{
 		FReviewedSource Source;
-		FString Text, BufferRevision, Package, Fingerprint, ReadOnly;
+		FString Text, BufferRevision, Package, Fingerprint, Context, ReadOnly;
 		FDocument Raw, Effective;
 		TMap<FString, FReviewedSource> Files;
 		TMap<FName, FString> EmitterOwners;
@@ -47,6 +47,9 @@ namespace UE::DreamFX::Editor::SourceScopes
 
 	bool Preview(const FSnapshot& State, const FEntry& Entry, const TSharedRef<FJsonObject>& Request,
 		const TSharedRef<FJsonObject>& Result, FProposal& Proposal, FString& Error);
+
+	bool Edit(const FString& Action, const FSnapshot& State, const FEntry& Entry,
+		const TSharedRef<FJsonObject>& Request, const TSharedRef<FJsonObject>& Result, FString& Error);
 
 	FString Digest(const FString& Value);
 	void DescribeImpact(const FSnapshot& State, const TSharedRef<FJsonObject>& Result);

@@ -63,3 +63,34 @@ and its [safety review](build-safety.md) for the generated asset.
 
 `DreamFX.Native.SourceScopes.Preview` reads the cheat sheet system, modifies the gravity of a buffer,
 checks that interleaved comments survive and rejects an outdated draft and malformed literals.
+
+## Review, apply, undo and redo
+
+For disk edits use the connected editor. Open the generated system, resolve any unsaved changes
+and start with a project `.dfs` targeting `/Game`. The service checks that the provenance, module
+versions, source dependencies and independent asset facts match the build baseline. An existing
+consumer of this source blocks a disk change. The service never writes a shared emitter or parent.
+
+1. Read the scope. Send `previewEdit` with the revision and proposed value. Inspect the old and new
+   values, dependencies, diagnostics and affected package. A disk preview returns a `reviewId`.
+2. Send the same fields with `action` set to `applyEdit`, add the `reviewId` and set `selected` to an
+   array containing exactly that scope. The service repeats the preflight and matches the proposed
+   bytes to the preview. A stale revision, an empty selection or a mismatched review fails closed.
+3. Check `sourceWritten`, `backup`, `revision`, `nextAction` and the new `reviewId`. For `undoEdit` or
+   `redoEdit`, use the latest returned revision and review ID, the original source, scope and
+   selection. Omit `value` and `backup`. Only the recorded backup is accepted. A successful write
+   consumes previous approvals for this file. The session retains at most 128 outstanding reviews.
+4. When `needsBuild` is true, use the normal build action to update the generated asset. These source
+   edits suppress their own watcher notification. They neither save any asset nor grant a loss
+   approval. A build, source change, asset change or new editor session can invalidate undo or redo.
+
+Every write uses a verified byte backup in `Saved/DreamFX/SourceEdits`. UTF-8, UTF-8 with BOM and
+BOM-marked UTF-16 retain their encoding. On a publication conflict the service attempts a restore
+only against the bytes it wrote. If `recovery` is `manual`, preserve both files and review the
+differences. Never replace an intervening edit with a backup. A missing or altered backup blocks
+undo or redo.
+
+`DreamFX.Native.SourceScopes.Edit` generates an isolated test system and checks rejected reviews,
+dependency changes, dirty and read-only targets, replay, byte-exact undo and redo, and an unrelated
+external edit. The existing `DreamFX.Followups.PullUi.ReviewedSource` suite covers staging, backup
+failure and encoding preservation.

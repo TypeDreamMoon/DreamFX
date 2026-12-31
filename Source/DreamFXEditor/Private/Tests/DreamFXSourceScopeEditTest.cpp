@@ -1,0 +1,154 @@
+#include "Misc/AutomationTest.h"
+
+#if WITH_AUTOMATION_TESTS
+
+#include "Dom/JsonObject.h"
+#include "Generation/DreamFXGenerator.h"
+#include "HAL/FileManager.h"
+#include "HAL/PlatformFileManager.h"
+#include "Misc/FileHelper.h"
+#include "Misc/PackageName.h"
+#include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
+#include "Misc/SecureHash.h"
+#include "Native/DreamFXScopes.h"
+#include "NiagaraSystem.h"
+#include "SourceFiles/DreamFXPaths.h"
+#include "UObject/Package.h"
+#include "Workspace/DreamFXSourceWatcher.h"
+#include "WriteBack/DreamFXReviewedSource.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXSourceScopeEditTest, "DreamFX.Native.SourceScopes.Edit",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXSourceScopeEditTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX;
+	using namespace UE::DreamFX::Editor;
+	const FString Name = TEXT("NS_Scope_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	const FString Root = FDreamFXPaths::GetProjectSourceDirectory();
+	const FString Directory = Root / Name;
+	const FString File = Directory / (Name + TEXT(".dfs"));
+	const FString Shared = Directory / TEXT("Base.dfe");
+	const FString Package = TEXT("/Game/DreamFXAutomation/") + Name;
+	const FString PackageFile = FPackageName::LongPackageNameToFilename(Package, FPackageName::GetAssetPackageExtension());
+	const FString Original = FString::Printf(TEXT("System(Name=\"DreamFXAutomation/%s\",Root=\"Game\") {\r\n")
+		TEXT("Properties = { float Speed = 150.0; /* keep */ int Count = 5; }\r\n")
+		TEXT("Emitter A from \"Base\" { ParticleSpawn = { Particles.SpriteRotation = 0.5; } SpriteRenderer Core { } }\r\n}"), *Name);
+	const FString Dependency = TEXT("Emitter(Name=\"Base\") { Settings = { SimTarget = CPU; } }");
+	IFileManager& Files = IFileManager::Get();
+	IPlatformFile& Platform = FPlatformFileManager::Get().GetPlatformFile();
+	const bool bExistingRoot = Files.DirectoryExists(*Root);
+	if (Files.FileExists(*PackageFile) || Files.DirectoryExists(*Directory) || !Files.MakeDirectory(*Directory, true))
+	{
+		AddError(TEXT("Cannot reserve test directory and package."));
+		return false;
+	}
+	TArray<FString> Backups;
+	ON_SCOPE_EXIT
+	{
+		for (const FString& Backup : Backups) { Files.Delete(*Backup, false, true, true); }
+		for (const FString& Created : { File, Shared, PackageFile }) { Files.Delete(*Created, false, true, true); }
+		Files.DeleteDirectory(*Directory, false, false);
+		if (!bExistingRoot) { Files.DeleteDirectory(*Root, false, false); }
+		FDreamFXPaths::InvalidateSourceRoots();
+	};
+	auto Write = [](const FString& Path, const FString& Text)
+	{
+		const bool bSaved = FFileHelper::SaveStringToFile(Text, *Path, FFileHelper::EEncodingOptions::ForceUTF8);
+		if (bSaved) { FSourceWatcher::IgnoreOwnWrite(Path); }
+		return bSaved;
+	};
+	if (!TestTrue(TEXT("test sources"), Write(File, Original) && Write(Shared, Dependency))) { return false; }
+	FDreamFXPaths::InvalidateSourceRoots();
+	FDiagnosticSink Diagnostics;
+	const FGenerateResult Built = FGenerator::GenerateFromFile(File, FGenerateOptions(), Diagnostics);
+	if (!Built.bSucceeded || !Built.System) { AddError(Diagnostics.FormatAll()); return false; }
+	const FMD5Hash OriginalAsset = FMD5Hash::HashFile(*PackageFile);
+	if (!TestTrue(TEXT("asset on disk"), OriginalAsset.IsValid())) { return false; }
+
+	FString Error;
+	FReviewedSource Before;
+	if (!Before.Load(File, Error)) { AddError(Error); return false; }
+	const FString Scope = TEXT("/user/Speed");
+	const auto Request = MakeShared<FJsonObject>();
+	Request->SetStringField(TEXT("source"), File);
+	Request->SetStringField(TEXT("scope"), Scope);
+	auto Reply = MakeShared<FJsonObject>();
+	auto Run = [&](const TCHAR* Action, bool bExpected = true)
+	{
+		Request->SetStringField(TEXT("action"), Action);
+		Reply = MakeShared<FJsonObject>();
+		const bool bOk = RunSourceScope(Request, Reply, Error);
+		FString Backup;
+		if (Reply->TryGetStringField(TEXT("backup"), Backup)) { Backups.AddUnique(Backup); }
+		if (bOk != bExpected || (!bOk && Error.IsEmpty()))
+		{
+			AddError(FString(Action) + TEXT(" unexpected result: ") + Error);
+			return false;
+		}
+		return true;
+	};
+	auto ContinueReview = [&]()
+	{
+		Request->SetStringField(TEXT("reviewId"), Reply->GetStringField(TEXT("reviewId")));
+		Request->SetStringField(TEXT("revision"), Reply->GetStringField(TEXT("revision")));
+	};
+	if (!Run(TEXT("readScope"))) { return false; }
+	Request->SetStringField(TEXT("revision"), Reply->GetStringField(TEXT("revision")));
+	Request->SetStringField(TEXT("value"), TEXT("320.0"));
+	if (!Run(TEXT("previewEdit"))) { return false; }
+	ContinueReview();
+	const FString FirstId = Request->GetStringField(TEXT("reviewId"));
+	TestTrue(TEXT("preview untouched"), Before.IsCurrent());
+	Request->SetArrayField(TEXT("selected"), {});
+	if (!Run(TEXT("applyEdit"), false)) { return false; }
+	Request->SetArrayField(TEXT("selected"), { MakeShared<FJsonValueString>(Scope) });
+	Request->SetStringField(TEXT("reviewId"), TEXT("other-session"));
+	if (!Run(TEXT("applyEdit"), false)) { return false; }
+	Request->SetStringField(TEXT("reviewId"), FirstId);
+	if (!TestTrue(TEXT("alter dependency"), Write(Shared, Dependency + TEXT("// edit")))
+		|| !Run(TEXT("applyEdit"), false) || !TestTrue(TEXT("dependency conflict"), Reply->HasField(TEXT("conflict")))
+		|| !TestTrue(TEXT("restore dependency"), Write(Shared, Dependency))) { return false; }
+	UPackage* Target = Built.System->GetOutermost();
+	Target->SetDirtyFlag(true);
+	const bool bDirtyRefusal = Run(TEXT("applyEdit"), false);
+	TestTrue(TEXT("did not clear unrelated dirty state"), Target->IsDirty());
+	Target->SetDirtyFlag(false);
+	if (!bDirtyRefusal || !TestTrue(TEXT("protect source"), Platform.SetReadOnly(*File, true))
+		|| !Run(TEXT("applyEdit"), false) || !TestTrue(TEXT("unprotect source"), Platform.SetReadOnly(*File, false))) { return false; }
+	Request->SetStringField(TEXT("value"), TEXT("310.0"));
+	if (!Run(TEXT("applyEdit"), false)) { return false; }
+	TestTrue(TEXT("all refusals leave original source"), Before.IsCurrent());
+	Request->SetStringField(TEXT("value"), TEXT("320.0"));
+	if (!Run(TEXT("applyEdit"))) { return false; }
+	const auto Applied = Reply;
+	if (!TestEqual(TEXT("single backup"), Backups.Num(), 1)) { return false; }
+	TArray<uint8> Bytes;
+	TestTrue(TEXT("exact backup"), FFileHelper::LoadFileToArray(Bytes, *Backups[0]) && Bytes == Before.Bytes);
+	FReviewedSource After;
+	if (!After.Load(File, Error)) { AddError(Error); return false; }
+	TestEqual(TEXT("only selected literal"), After.Text, Original.Replace(TEXT("150.0"), TEXT("320.0")));
+	TestTrue(TEXT("own change ignored"), FSourceWatcher::IsOwnWrite(File));
+	if (!Run(TEXT("applyEdit"), false)) { return false; }
+	TestTrue(TEXT("no replay"), After.IsCurrent());
+	Reply = Applied;
+	ContinueReview();
+	Request->RemoveField(TEXT("value"));
+	if (!Run(TEXT("undoEdit"))) { return false; }
+	TestTrue(TEXT("undo exact bytes"), Before.IsCurrent());
+	ContinueReview();
+	if (!Run(TEXT("redoEdit"))) { return false; }
+	TestTrue(TEXT("redo exact bytes"), After.IsCurrent());
+	ContinueReview();
+	if (!TestTrue(TEXT("external change"), Write(File, After.Text + TEXT("// edit"))) || !Run(TEXT("undoEdit"), false))
+	{
+		return false;
+	}
+	FString External;
+	TestTrue(TEXT("manual work preserved"), FFileHelper::LoadFileToString(External, *File) && External == After.Text + TEXT("// edit"));
+	TestTrue(TEXT("no asset save"), OriginalAsset == FMD5Hash::HashFile(*PackageFile));
+	TestFalse(TEXT("no asset mutation"), Target->IsDirty());
+	return true;
+}
+#endif
