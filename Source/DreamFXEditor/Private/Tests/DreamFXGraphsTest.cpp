@@ -362,8 +362,11 @@ namespace UE::DreamFX::Editor::ScratchTests
 			Error = TEXT("Cannot run a fixture inside another transaction.");
 			return false;
 		}
-		FScopedTransaction Record(FText::FromString(TEXT("DreamFX isolated graph fixture")));
-		if (!Record.IsOutstanding()) { Error = TEXT("Could not isolate the graph undo record."); return false; }
+		const TSharedPtr<FJsonObject>* Catalog = nullptr;
+		const bool bConsumer = Request->TryGetObjectField(TEXT("catalog"), Catalog) && (*Catalog)->HasField(TEXT("source"));
+		// The production transient generator now owns its undo isolation for consumers.
+		FScopedTransaction Record(FText::FromString(TEXT("DreamFX isolated graph fixture")), !bConsumer);
+		if (!bConsumer && !Record.IsOutstanding()) { Error = TEXT("Could not isolate the graph undo record."); return false; }
 		const bool bOk = RunGraphAction(Request, Result, Error);
 		Record.Cancel();
 		if (!bOk || !Result->GetBoolField(TEXT("saved"))) { return false; }

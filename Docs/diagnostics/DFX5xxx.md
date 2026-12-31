@@ -335,9 +335,12 @@ A template preview requires a standalone system and a synchronous, unsaved build
 **Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5445`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5505`
 <!-- generated:end DFX5097 -->
 
-**Cause.** Only `.dfs` and `.dfm` produce assets. A `.dfe` is merged into its host by copy (R3) and has nothing of its own to generate.
+**Cause.** Direct generation needs a system or module. A transient preview also needs
+a synchronous, unsaved system and an isolated editor transaction.
 
-**Fix.** Reference the `.dfe` from a `.dfs` with `from`.
+**Fix.** Reference a shared `.dfe` from a `.dfs` with `from`. For a preview, finish any
+active editor operation and wait for package loading. If the transaction changed
+during preview, discard the result and inspect the editor history before retrying.
 
 ## DFX5098
 

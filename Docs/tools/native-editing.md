@@ -40,7 +40,10 @@ The source path builds a temporary system in memory. The asset path queries a pr
 copy of the live stack. Neither uses a potentially outdated module index. An unavailable
 script, invalid alias or unsupported event or stage address returns a reason. Use
 `readScope` for those declarations. `canPreviewEdit` indicates a candidate for review.
-Only a successful `previewEdit` can supply a review ID. The final apply operation
+When assembling a transient system, DreamFX isolates Niagara's undo records and
+drops them before waiting for compilation. An active transaction blocks this
+operation with [DFX5097](../diagnostics/DFX5xxx.md#dfx5097). Finish that edit
+before trying again. Only a successful `previewEdit` can supply a review ID. The final apply operation
 checks the ID, the selection, ownership and the revision again.
 
 Use `scope: "/"` for a system's source settings, or `scope: "system/settings"` for

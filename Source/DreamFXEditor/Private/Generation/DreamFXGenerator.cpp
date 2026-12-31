@@ -9,6 +9,7 @@
 #include "DreamFXModule.h"
 #include "DreamFXParser.h"
 #include "DreamFXProvenance.h"
+#include "DreamFXPreviewHistory.h"
 #include "DreamFXValueLowering.h"
 #include "Diff/DreamFXAssetFacts.h"
 #include "Diff/DreamFXBuildSafetyGate.h"
@@ -5508,6 +5509,14 @@ namespace UE::DreamFX::Editor
 			return Result;
 		}
 
+		FPreviewHistory PreviewHistory;
+		if (Options.bTemplatePreview && !PreviewHistory.Begin())
+		{
+			Diagnostics.Error(TEXT("DFX5097"), Document.HeaderLocation,
+				TEXT("Cannot isolate a transient preview during another editor transaction or package load. Finish the edit and retry."));
+			return Result;
+		}
+
 		// Lint before planning: its findings are about the source, so they are worth having even when
 		// the build goes on to fail for an unrelated reason.
 		FLint::Run(Document, Diagnostics);
@@ -5878,6 +5887,13 @@ namespace UE::DreamFX::Editor
 			FNiagaraAdapter::RefreshCurveLookupTables(System);
 
 			UE_LOG(LogDreamFX, Verbose, TEXT("PHASE RefreshCurveLookupTables end '%s'"), *Plan.FullAssetPath);
+		}
+
+		if (!PreviewHistory.Finish())
+		{
+			Diagnostics.Error(TEXT("DFX5097"), Document.HeaderLocation,
+				TEXT("Preview lost its editor transaction. Discard the preview and review editor history before retrying."));
+			return Result;
 		}
 
 		// plan-v2 W4. A GPU emitter's real work is the compute shader, and WaitForCompilationComplete
