@@ -62,6 +62,8 @@ bool FDreamFXMcpSession::RunTest(const FString& Parameters)
 		const FString Name = Entry->GetStringField(TEXT("name"));
 		TestTrue(Name + TEXT(" is available"), Available.ContainsByPredicate([&](const auto& Verb) { return Verb->AsString() == Name; }));
 		TestTrue(Name + TEXT(" expects a job"), Entry->GetBoolField(TEXT("long")));
+		const bool bRender = Name == TEXT("preview") || Name == TEXT("visual-diff");
+		TestEqual(Name + TEXT(" host capability"), Entry->GetStringField(TEXT("needs")), FString(bRender ? TEXT("render") : TEXT("engine")));
 	}
 	TestFalse(TEXT("read-only by default"), Hello->GetBoolField(TEXT("writesEnabled")));
 	int32 Code = 0;

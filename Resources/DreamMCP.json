@@ -114,7 +114,7 @@
     {
       "name": "preview",
       "description": "Check a fixed-step sequence in memory on the rendering host.",
-      "needs": "engine",
+      "needs": "render",
       "writes": false,
       "long": true,
       "args": {
@@ -130,7 +130,7 @@
     {
       "name": "visual-diff",
       "description": "Compare RGB frames against a stable replay of a reference asset.",
-      "needs": "engine",
+      "needs": "render",
       "writes": false,
       "long": true,
       "args": {
