@@ -4,6 +4,8 @@
 
 #include "Dom/JsonObject.h"
 #include "DreamFXSupportTestPackages.h"
+#include "Editor.h"
+#include "ScopedTransaction.h"
 #include "Generation/DreamFXGenerator.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformFileManager.h"
@@ -86,7 +88,10 @@ bool FDreamFXSourceScopeEditTest::RunTest(const FString& Parameters)
 	if (!Owned.Record(EffectPackage)) { return false; }
 	const FMD5Hash SavedEffect = FMD5Hash::HashFile(*EffectFile);
 	FDiagnosticSink Diagnostics;
+	if (!GEditor || GEditor->IsTransactionActive() || GUndo) { AddError(TEXT("Cannot isolate source edit history.")); return false; }
+	FScopedTransaction Record(FText::FromString(TEXT("DreamFX isolated source edit build")));
 	const FGenerateResult Built = FGenerator::GenerateFromFile(File, FGenerateOptions(), Diagnostics);
+	Record.Cancel();
 	if (!Built.bSucceeded || !Built.System) { AddError(Diagnostics.FormatAll()); return false; }
 	if (!TestTrue(TEXT("test effect type referenced"), Built.System->GetEffectType() == Effect)) { return false; }
 	if (!Owned.Record(Package)) { return false; }
@@ -257,6 +262,6 @@ bool FDreamFXSourceScopeEditTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("manual work preserved"), FFileHelper::LoadFileToString(External, *File) && External == After.Text + TEXT("// edit"));
 	TestTrue(TEXT("no asset save"), OriginalAsset == FMD5Hash::HashFile(*PackageFile));
 	TestFalse(TEXT("no asset mutation"), Target->IsDirty());
-	return true;
+	return Owned.Unload({Package, EffectPackage});
 }
 #endif
