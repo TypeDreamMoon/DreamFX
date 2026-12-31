@@ -7,6 +7,7 @@
 #include "DynamicRHI.h"
 #include "Generation/DreamFXGenerator.h"
 #include "Interfaces/IPluginManager.h"
+#include "Materials/Material.h"
 #include "Misc/App.h"
 #include "Misc/EngineVersionComparison.h"
 #include "NiagaraEmitter.h"
@@ -117,12 +118,15 @@ bool FDreamFXGpuValidationTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("restored translation recovers"), Collect(false));
 
 	// Compute validation has no camera or frame. Pending materials must stay visible.
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
 	FCompileValidationReport PendingMaterial = State.Validation;
-	PendingMaterial.Materials = ECompileCheck::Pending;
-	PendingMaterial.UnreadyMaterials.Add(TEXT("TestMaterial"));
+	UMaterial* Uncompiled = NewObject<UMaterial>(GetTransientPackage(), NAME_None, RF_Transient);
+	PendingMaterial.RecordMaterial(Uncompiled);
+	TestTrue(TEXT("uncached material identified"), PendingMaterial.UnreadyMaterials.Contains(Uncompiled->GetPathName()));
 	const TSharedRef<FJsonObject> Json = PendingMaterial.ToJson();
 	TestEqual(TEXT("material not ready"), Json->GetStringField(TEXT("materials")), FString(TEXT("Pending")));
 	TestEqual(TEXT("compilation never claims a frame"), Json->GetStringField(TEXT("frame")), FString(TEXT("NotRun")));
+#endif
 
 	TestTrue(TEXT("disable transient emitter"), Handle.SetIsEnabled(false, *System, true));
 	TestTrue(TEXT("disabled emitter is not a shader failure"), Collect(false));

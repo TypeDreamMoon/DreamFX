@@ -6358,7 +6358,16 @@ namespace UE::DreamFX::Editor
 		const bool bSucceeded = bContextOk && bStatusOk && !State.bHasErrors
 			&& !State.bIsCompiling && !State.bIsStale && bExecutableCurrent && Report.AcceptsCompile();
 		Report.bSucceeded = bSucceeded;
-		OutState.bHasErrors |= !Report.AcceptsCompile();
+		if (!Report.AcceptsCompile())
+		{
+			OutState.bHasErrors = true;
+			if (bStatusOk)
+			{
+				OutState.StatusName = Report.CpuVm != ECompileCheck::Passed ? TEXT("CpuVmFailed")
+					: Report.GpuTranslation == ECompileCheck::Failed ? TEXT("GpuTranslationFailed")
+					: TEXT("GpuShaderMapNotValidated");
+			}
+		}
 		if (bStrictGpu || bIncludingGpuShaders || !bSucceeded)
 		{
 			UE_LOG(LogDreamFX, Display, TEXT("DreamFXValidation %s"), *Report.ToString());

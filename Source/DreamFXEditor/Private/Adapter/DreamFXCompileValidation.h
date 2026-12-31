@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 class FJsonObject;
+class UMaterialInterface;
 class UNiagaraScript;
 class UNiagaraSystem;
 
@@ -57,9 +58,13 @@ namespace UE::DreamFX::Editor
 		TArray<FString> NewShaderErrors(const FCompileValidationReport& Before) const;
 
 		bool AcceptsCompile() const;
+		void RecordMaterial(const UMaterialInterface* Material);
 		void RecordExecutable(const FString& Owner, UNiagaraScript* Script, bool bCpu, bool bCurrent);
 		void Inspect(UNiagaraSystem& InSystem, bool bIncludingGpuShaders, ECompileCheck WaitStatus,
 			TArray<FString>& OutErrors);
+
+	private:
+		TSet<FString> FailedTranslations;
 	};
 
 	/** Poll only in strict mode. Engine single-step callbacks may outlast the deadline. */

@@ -72,18 +72,7 @@ namespace UE::DreamFX::Editor
 			{
 				if (Renderer && Renderer->GetIsEnabled()) { Renderer->GetUsedMaterials(nullptr, Materials); }
 			}
-			for (const UMaterialInterface* Material : Materials)
-			{
-				const FMaterialResource* Resource = Material ? Material->GetMaterialResource(GMaxRHIShaderPlatform) : nullptr;
-				if (!Resource || !Resource->IsGameThreadShaderMapComplete())
-				{
-					Report.UnreadyMaterials.AddUnique(GetPathNameSafe(Material));
-				}
-			}
-			if (!Materials.IsEmpty())
-			{
-				Report.Materials = Report.UnreadyMaterials.IsEmpty() ? ECompileCheck::Passed : ECompileCheck::Pending;
-			}
+			for (const UMaterialInterface* Material : Materials) { Report.RecordMaterial(Material); }
 #else
 			Report.Materials = ECompileCheck::Unavailable;
 #endif
@@ -134,7 +123,7 @@ namespace UE::DreamFX::Editor
 			{
 				Row.ShaderMap = ECompileCheck::Pending;
 			}
-			else if (!Row.Errors.IsEmpty() || !Row.bComplete || !Row.bCurrent)
+			else if (Row.Translation != ECompileCheck::Passed || !Row.Errors.IsEmpty() || !Row.bComplete || !Row.bCurrent)
 			{
 				Row.ShaderMap = ECompileCheck::Failed;
 			}
@@ -168,6 +157,20 @@ namespace UE::DreamFX::Editor
 		return FPlatformTime::Seconds() < Deadline;
 	}
 
+	void FCompileValidationReport::RecordMaterial(const UMaterialInterface* Material)
+	{
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+		const FMaterialResource* Resource = Material ? Material->GetMaterialResource(GMaxRHIShaderPlatform) : nullptr;
+		if (!Resource || !Resource->IsGameThreadShaderMapComplete())
+		{
+			UnreadyMaterials.AddUnique(GetPathNameSafe(Material));
+		}
+		Materials = UnreadyMaterials.IsEmpty() ? ECompileCheck::Passed : ECompileCheck::Pending;
+#else
+		Materials = ECompileCheck::Unavailable;
+#endif
+	}
+
 	void FCompileValidationReport::RecordExecutable(const FString& Owner, UNiagaraScript* Script, bool bCpu, bool bCurrent)
 	{
 		// GPU particle spawn/update are stubs. Check their IDs, and inspect translated
@@ -175,17 +178,22 @@ namespace UE::DreamFX::Editor
 		const bool bCompute = !bCpu && Script && Script->IsGPUScript();
 		ECompileCheck& Layer = bCpu ? CpuVm : GpuTranslation;
 		if (Layer == ECompileCheck::NotRun) { Layer = ECompileCheck::Passed; }
+		const auto FailLayer = [&]()
+		{
+			Layer = ECompileCheck::Failed;
+			if (!bCpu) { FailedTranslations.Add(Owner); }
+		};
 		const FString Label = Owner + TEXT("/") + GetNameSafe(Script);
 		if (!Script || !bCurrent)
 		{
-			Layer = ECompileCheck::Failed;
+			FailLayer();
 			ExecutableErrors.Add(Label + TEXT(": missing or stale executable"));
 		}
 		if (!Script || (!bCpu && !bCompute)) { return; }
 		const FNiagaraVMExecutableData& VM = Script->GetVMExecutableData();
 		if (!CompileValidation::IsCompiled(VM.LastCompileStatus) || (bCompute && VM.LastHlslTranslationGPU.IsEmpty()))
 		{
-			Layer = ECompileCheck::Failed;
+			FailLayer();
 			ExecutableErrors.Add(FString::Printf(TEXT("%s: status %d, GPU HLSL length %d. %s"),
 				*Label, static_cast<int32>(VM.LastCompileStatus), VM.LastHlslTranslationGPU.Len(), *VM.ErrorMsg));
 		}
@@ -193,7 +201,7 @@ namespace UE::DreamFX::Editor
 		{
 			if (Event.Severity == FNiagaraCompileEventSeverity::Error)
 			{
-				Layer = ECompileCheck::Failed;
+				FailLayer();
 				ExecutableErrors.Add(Label + TEXT(": ") + Event.Message);
 			}
 		}
@@ -240,7 +248,7 @@ namespace UE::DreamFX::Editor
 			}
 
 			if (Script) { Row.HlslChars = Script->GetVMExecutableData().LastHlslTranslationGPU.Len(); }
-			Row.Translation = Script && Script->IsGPUScript() && Row.HlslChars > 0
+			Row.Translation = !FailedTranslations.Contains(Row.Emitter) && Script && Script->IsGPUScript() && Row.HlslChars > 0
 				&& CompileValidation::IsCompiled(Script->GetVMExecutableData().LastCompileStatus)
 				? ECompileCheck::Passed : ECompileCheck::Failed;
 			if (Row.Translation == ECompileCheck::Failed) { GpuTranslation = ECompileCheck::Failed; }
