@@ -357,6 +357,7 @@ namespace UE::DreamFX::Editor
 
 	bool SDreamFXWorkbench::ConfirmSwitch() const
 	{
+		if (!Review->ConfirmSwitch()) { return false; }
 		return Tuning->CountChanges() == 0 || FMessageDialog::Open(EAppMsgType::YesNo,
 			WB("放弃当前未应用的参数改动？", "Discard the unapplied preview changes?")) == EAppReturnType::Yes;
 	}
@@ -372,7 +373,7 @@ namespace UE::DreamFX::Editor
 		Original.Reset(System);
 		Tuning = Next;
 		bDraft = true;
-		Review->SetTarget(System, bDraft);
+		Review->SetTarget(System, bDraft, Tuning);
 		const FString PriorName = Name->GetText().ToString();
 		const bool bAuto = PriorName.IsEmpty() || PriorName == AutoName;
 		AutoName = Workbench::SuggestedName(Index);
@@ -394,7 +395,7 @@ namespace UE::DreamFX::Editor
 		Preview->Load(System, EPreviewSource::ProjectAsset, PreviewSeconds);
 		Tuning = MakeShared<FWorkbenchTuning>();
 		Tuning->Read(System);
-		Review->SetTarget(System, bDraft);
+		Review->SetTarget(System, bDraft, Tuning);
 		bChangedOnly = false;
 		Filter->SetText(FText::GetEmpty());
 		Query.Reset();

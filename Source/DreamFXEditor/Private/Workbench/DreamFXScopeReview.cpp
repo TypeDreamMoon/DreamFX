@@ -7,7 +7,10 @@
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #include "UObject/Package.h"
+#include "Widgets/Input/SCheckBox.h"
+#include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Input/SMultiLineEditableTextBox.h"
+#include "Workbench/DreamFXTuning.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Workbench/DreamFXWorkbenchTheme.h"
 
@@ -43,6 +46,7 @@ namespace UE::DreamFX::Editor
 
 	void SDreamFXReview::Outline(bool bSource, int32 Offset)
 	{
+		if (!ConfirmSwitch()) { return; }
 		Selection = {};
 		Selection.bSource = bSource;
 		Selection.Location = bSource ? SourceFile : GetPathNameSafe(Target.Get());
@@ -58,7 +62,7 @@ namespace UE::DreamFX::Editor
 
 	void SDreamFXReview::ReadScope(const FString& Path, const FString& Revision)
 	{
-		Selection.Detail.Reset();
+		if (bBusy || Selection.Detail) { return; }
 		const auto Request = MakeShared<FJsonObject>();
 		Request->SetStringField(TEXT("action"), TEXT("readScope"));
 		Request->SetStringField(TEXT("scope"), Path);
@@ -73,7 +77,20 @@ namespace UE::DreamFX::Editor
 			{
 				Selection.Problem = WB("声明或目标已更改，请重新读取大纲。", "Declaration or target changed. Refresh the outline.").ToString();
 			}
-			else { Selection.Detail = Result; }
+			else
+			{
+				Selection.Detail = Result;
+				if (Selection.bSource && Result->GetBoolField(TEXT("local")) && Result->GetBoolField(TEXT("literalCandidate"))
+					&& !Result->HasField(TEXT("diskBlocked")))
+				{
+					Result->TryGetStringField(TEXT("value"), Selection.Original);
+				}
+				else if (!Selection.bSource && !Result->GetBoolField(TEXT("managed")) && Result->GetBoolField(TEXT("editable")))
+				{
+					Result->GetObjectField(TEXT("detail"))->TryGetStringField(TEXT("value"), Selection.Original);
+				}
+				Selection.Proposed = Selection.Original;
+			}
 		}
 		Layout();
 	}
@@ -88,7 +105,7 @@ namespace UE::DreamFX::Editor
 			SNew(STextBlock).Text(Location).ToolTipText(Location).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
 			.Font(FTheme::Font(9)).ColorAndOpacity(T.Muted)
 		];
-		if (!Selection.Problem.IsEmpty())
+		if (!Selection.Problem.IsEmpty() && !Selection.Detail)
 		{
 			View->AddSlot().FillHeight(1)
 			[
@@ -162,9 +179,14 @@ namespace UE::DreamFX::Editor
 		auto& T = Skin();
 		const auto& Detail = Selection.Detail;
 		FString Evidence;
-		FJsonSerializer::Serialize(Detail.ToSharedRef(), TJsonWriterFactory<>::Create(&Evidence));
+		const auto& Snapshot = Selection.Proposal ? Selection.Proposal : Detail;
+		FJsonSerializer::Serialize(Snapshot.ToSharedRef(), TJsonWriterFactory<>::Create(&Evidence));
 		FString Text;
-		if (Selection.bSource && Detail->TryGetStringField(TEXT("text"), Text)) { Evidence = Text + TEXT("\n\n") + Evidence; }
+		if (Selection.bSource && !Selection.Proposal && Detail->TryGetStringField(TEXT("text"), Text))
+		{
+			Evidence = Text + TEXT("\n\n") + Evidence;
+		}
+		if (!Selection.Problem.IsEmpty()) { Evidence = Selection.Problem + TEXT("\n\n") + Evidence; }
 		const FText Scope = FText::FromString(Detail->GetStringField(TEXT("scope")));
 		return SNew(SVerticalBox)
 			+ SVerticalBox::Slot().AutoHeight().Padding(0,0,0,6)
@@ -178,7 +200,97 @@ namespace UE::DreamFX::Editor
 			]
 			+ SVerticalBox::Slot().FillHeight(1)
 			[ SNew(SMultiLineEditableTextBox).Tag("ScopeDetails").IsReadOnly(true).AutoWrapText(true)
-				.Font(FTheme::Font(9)).Text(FText::FromString(Evidence)) ];
+				.Font(FTheme::Font(9)).Text(FText::FromString(Evidence)) ]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0,8,0,0)[EditValue()];
+	}
+
+	TSharedRef<FJsonObject> SDreamFXReview::ValueRequest(const TCHAR* Action) const
+	{
+		const auto Request = MakeShared<FJsonObject>();
+		Request->SetStringField(TEXT("action"), Action);
+		Request->SetStringField(TEXT("scope"), Selection.Detail->GetStringField(TEXT("scope")));
+		Request->SetStringField(TEXT("revision"), Selection.Detail->GetStringField(TEXT("revision")));
+		Request->SetStringField(TEXT("value"), Selection.Proposed);
+		if (!Selection.bSource)
+		{
+			Request->SetStringField(TEXT("target"), Selection.bNativeTransaction ? TEXT("native") : TEXT("transient"));
+		}
+		return Request;
+	}
+
+	void SDreamFXReview::PreviewValue()
+	{
+		if (bBusy || !Selection.Detail || Selection.Original.IsEmpty() || Selection.Proposal) { return; }
+		TGuardValue<bool> Guard(bBusy, true);
+		const auto Result = MakeShared<FJsonObject>();
+		if (SendScope(ValueRequest(TEXT("previewEdit")), Result))
+		{
+			FString Id, Old, Changed;
+			if (!Result->TryGetStringField(TEXT("reviewId"), Id) || Id.IsEmpty()
+				|| !Result->TryGetStringField(TEXT("oldValue"), Old) || Old != Selection.Original
+				|| !Result->TryGetStringField(TEXT("newValue"), Changed) || Changed.IsEmpty())
+			{
+				Selection.Problem = WB("缺少完整差异，请重读。", "Incomplete review. Read the scope again.").ToString();
+			}
+			else { Selection.Proposal = Result; }
+		}
+		Layout();
+	}
+
+	TSharedRef<SWidget> SDreamFXReview::EditValue()
+	{
+		auto& T = Skin();
+		if (Selection.Original.IsEmpty())
+		{
+			return Label(WB("此声明只读", "Read-only declaration"), T.Muted, 9);
+		}
+		auto View = SNew(SVerticalBox);
+		if (Selection.Proposal)
+		{
+			const FText Diff = FText::FromString(Selection.Original + TEXT("   →   ")
+				+ Selection.Proposal->GetStringField(TEXT("newValue")));
+			View->AddSlot().AutoHeight().Padding(0,0,0,6)
+			[ SNew(STextBlock).Tag("ReviewDiff").Text(Diff).AutoWrapText(true).ColorAndOpacity(T.Text).Font(FTheme::Font(10, true)) ];
+			View->AddSlot().AutoHeight()
+			[ Press("ReviseValue", "Edit", WB("继续编辑", "Revise"), [this]{ Selection.Proposal.Reset(); Layout(); }, T.Subtle) ];
+			return View;
+		}
+		if (!Selection.Problem.IsEmpty())
+		{
+			View->AddSlot().AutoHeight().Padding(0,0,0,6)
+			[ Label(WB("预演失败，详情见上方。", "Review failed. See details above."), T.Warning, 9) ];
+		}
+		if (!Selection.bSource)
+		{
+			View->AddSlot().AutoHeight().Padding(0,0,0,6)
+			[
+				SNew(SCheckBox).Tag("NativeTransaction")
+				.IsChecked(Selection.bNativeTransaction ? ECheckBoxState::Checked : ECheckBoxState::Unchecked)
+				.OnCheckStateChanged_Lambda([this](ECheckBoxState State){ Selection.bNativeTransaction = State == ECheckBoxState::Checked; })
+				[ Label(WB("允许原生事务（默认仅临时副本）", "Allow native transaction (default is copy only)"), T.Text, 9) ]
+			];
+		}
+		View->AddSlot().AutoHeight()
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1)
+			[ SNew(SEditableTextBox).Tag("ScopeValue").Style(&T.Edit).Text(FText::FromString(Selection.Proposed))
+				.OnTextChanged_Lambda([this](const FText& Value)
+				{
+					if (!bBusy && !Selection.Proposal) { Selection.Proposed = Value.ToString(); }
+				}) ]
+			+ SHorizontalBox::Slot().AutoWidth()
+			[ Press("DiscardValue", "Revert", FText::GetEmpty(), [this]
+			{
+				Selection.Proposed = Selection.Original;
+				Selection.Problem.Reset();
+				Selection.bNativeTransaction = false;
+				Layout();
+			}, T.Plain) ]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(5,0,0,0)
+			[ Press("PreviewValue", "Find", WB("预演", "Review edit"), [this]{ PreviewValue(); }, T.Action) ]
+		];
+		return View;
 	}
 }
 

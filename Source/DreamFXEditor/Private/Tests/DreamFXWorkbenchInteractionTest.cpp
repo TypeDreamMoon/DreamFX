@@ -270,6 +270,7 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 					{
 						return Fail(TEXT("failed to read asset and source scopes in the workbench"));
 					}
+					if (!CheckLiteralReview()) { return Fail(TEXT("unexpected single-value review result")); }
 					if (!CheckCompilation(true) || !CheckCompilation(false) || !Click(TEXT("CloseReview")))
 					{
 						return Fail(TEXT("compile panel did not report strict failure and ordinary recovery"));
@@ -320,6 +321,33 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 			const auto Details = StaticCastSharedPtr<SMultiLineEditableTextBox>(Find(Window, TEXT("ScopeDetails"), true));
 			return Row && Details && Details->GetText().ToString().Contains(Expected)
 				&& Details->GetText().ToString().Contains(TEXT("revision"));
+		}
+
+		bool EnterValue(const FString& Value)
+		{
+			const auto Input = StaticCastSharedPtr<SEditableTextBox>(Find(Window, TEXT("ScopeValue"), true));
+			if (!Input) { return false; }
+			Input->SetText(FText::FromString(Value));
+			return Click(TEXT("PreviewValue"));
+		}
+
+		bool CheckLiteralReview()
+		{
+			if (!EnterValue(TEXT("User.Speed"))) { return false; }
+			const auto Input = StaticCastSharedPtr<SEditableTextBox>(Find(Window, TEXT("ScopeValue"), true));
+			Test.TestTrue(TEXT("invalid literal retained without review"), !Shown(TEXT("ReviewDiff"))
+				&& Input && Input->GetText().ToString() == TEXT("User.Speed") && Session.Source.IsCurrent());
+			if (!EnterValue(TEXT("9.25")) || !Click(TEXT("Language")) || !Click(TEXT("Language"))) { return false; }
+			const auto Diff = StaticCastSharedPtr<STextBlock>(Find(Window, TEXT("ReviewDiff"), true));
+			if (!Diff)
+			{
+				const auto Details = StaticCastSharedPtr<SMultiLineEditableTextBox>(Find(Window, TEXT("ScopeDetails"), true));
+				if (Details) { Test.AddError(Details->GetText().ToString()); }
+				return false;
+			}
+			Test.TestEqual(TEXT("localized panel preserves reviewed difference"), Diff->GetText().ToString(), FString(TEXT("7.0   →   9.25")));
+			Test.TestTrue(TEXT("review leaves source intact"), Session.Source.IsCurrent());
+			return Click(TEXT("ReviseValue")) && !Shown(TEXT("ReviewDiff")) && Click(TEXT("DiscardValue"));
 		}
 
 		bool CheckCompilation(bool bStrict)

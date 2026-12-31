@@ -31,5 +31,18 @@ the complete scope and its revision. A source scope includes the declaration tex
 below it identifies the owner, dependencies and consumers. The workbench rejects ambiguous paths
 and a declaration that changed since the list was read. Refresh the outline to review the new state.
 
+## Preview one literal
+
+A supported local literal has an input below its full scope. Enter the replacement using DreamFX
+syntax and click **Review edit**. This asks the service to check the exact revision and compile
+an isolated copy. Inspect the old and new values and the detailed evidence. Choose **Revise** to
+invalidate the review and change the value. A failed preview keeps your proposed text.
+
+For a generated system, select the project source declaration. Linked inputs, ambiguous names and
+shared or inherited declarations stay protected. On an unmanaged asset the default review targets
+a private copy. **Allow native transaction** requests an explicit live edit review when supported.
+Previewing either path leaves the original untouched. External unsaved editor buffers are invisible
+to this panel. Resolve those before reviewing a file.
+
 The opt-in [Workbench interaction test](workbench.md#verify-in-a-test-host) exercises these controls
 in a real Slate window.

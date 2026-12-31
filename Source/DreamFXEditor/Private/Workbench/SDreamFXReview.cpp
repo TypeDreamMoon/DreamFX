@@ -3,6 +3,7 @@
 #include "Adapter/DreamFXNiagaraAdapter.h"
 #include "Dom/JsonObject.h"
 #include "Generation/DreamFXProvenance.h"
+#include "Misc/MessageDialog.h"
 #include "NiagaraSystem.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
@@ -37,12 +38,21 @@ namespace UE::DreamFX::Editor
 
 	void SDreamFXReview::Open()
 	{
-		if (!bShowScopes && !Report && Error.IsEmpty()) { Capabilities(); }
+		if (Selection.Detail && Selection.Original != Selection.Proposed) { bShowScopes = true; Layout(); }
+		else if (!bShowScopes && !Report && Error.IsEmpty()) { Capabilities(); }
 	}
 
-	void SDreamFXReview::SetTarget(UNiagaraSystem* System, bool bTemplate)
+	bool SDreamFXReview::ConfirmSwitch() const
+	{
+		if (bBusy) { return false; }
+		return Selection.Original.Equals(Selection.Proposed, ESearchCase::CaseSensitive) ||
+			FMessageDialog::Open(EAppMsgType::YesNo, WB("放弃未应用的局部改动？", "Discard the unapplied scope edit?")) == EAppReturnType::Yes;
+	}
+
+	void SDreamFXReview::SetTarget(UNiagaraSystem* System, bool bTemplate, const TSharedPtr<FWorkbenchTuning>& InTuning)
 	{
 		Target = System;
+		Tuning = InTuning;
 		bProjectAsset = !bTemplate && Target.IsValid() && !System->HasAnyFlags(RF_Transient);
 		SourceFile.Reset();
 		FProvenanceStamp Stamp;
@@ -56,6 +66,7 @@ namespace UE::DreamFX::Editor
 
 	void SDreamFXReview::Capabilities()
 	{
+		if (bBusy) { return; }
 		bShowScopes = false;
 		const auto Request = MakeShared<FJsonObject>();
 		Request->SetStringField(TEXT("action"), TEXT("capabilities"));
@@ -68,6 +79,8 @@ namespace UE::DreamFX::Editor
 
 	void SDreamFXReview::Compile(bool bStrictGpu)
 	{
+		if (bBusy) { return; }
+		TGuardValue<bool> Guard(bBusy, true);
 		bShowScopes = false;
 		Report.Reset();
 		Error.Reset();
@@ -181,6 +194,7 @@ namespace UE::DreamFX::Editor
 		ChildSlot
 		[
 			SNew(SBorder).BorderImage(&T.SoftRound).BorderBackgroundColor(T.Surface).Padding(FMargin(14, 12))
+			.IsEnabled_Lambda([this]{ return !bBusy; })
 			[
 				SNew(SVerticalBox)
 				+ SVerticalBox::Slot().AutoHeight().Padding(0,0,0,10)

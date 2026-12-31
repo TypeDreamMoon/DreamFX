@@ -8,6 +8,8 @@ class UNiagaraSystem;
 
 namespace UE::DreamFX::Editor
 {
+	class FWorkbenchTuning;
+
 	/** The panel survives a language switch. Fetch evidence only on an explicit action. */
 	class SDreamFXReview final : public SCompoundWidget
 	{
@@ -18,7 +20,8 @@ namespace UE::DreamFX::Editor
 
 		void Construct(const FArguments& Args);
 		void Open();
-		void SetTarget(UNiagaraSystem* System, bool bTemplate);
+		void SetTarget(UNiagaraSystem* System, bool bTemplate, const TSharedPtr<FWorkbenchTuning>& InTuning);
+		bool ConfirmSwitch() const;
 		void SetLanguage(bool bInChinese);
 
 	private:
@@ -35,6 +38,9 @@ namespace UE::DreamFX::Editor
 		TSharedRef<SWidget> ScopeView();
 		TSharedRef<SWidget> ScopeList();
 		TSharedRef<SWidget> ScopeDetails();
+		TSharedRef<SWidget> EditValue();
+		void PreviewValue();
+		TSharedRef<FJsonObject> ValueRequest(const TCHAR* Action) const;
 
 		struct FSelection
 		{
@@ -44,7 +50,13 @@ namespace UE::DreamFX::Editor
 			TSharedPtr<FJsonObject> Page;
 			TSharedPtr<FJsonObject> Detail;
 			FString Problem;
+			FString Original;
+			FString Proposed;
+			bool bNativeTransaction = false;
+			TSharedPtr<FJsonObject> Proposal;
 		};
+		TWeakPtr<FWorkbenchTuning> Tuning;
+		bool bBusy = false;
 		FSelection Selection;
 		bool bShowScopes = false;
 		bool bProjectAsset = false;
