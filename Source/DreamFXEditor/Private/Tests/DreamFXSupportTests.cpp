@@ -4,6 +4,8 @@
 #if WITH_AUTOMATION_TESTS && !UE_VERSION_OLDER_THAN(5, 8, 0)
 #include "Native/DreamFXSupport.h"
 #include "Dom/JsonObject.h"
+#include "DeviceProfiles/DeviceProfile.h"
+#include "DeviceProfiles/DeviceProfileManager.h"
 #include "Engine/World.h"
 #include "HAL/FileManager.h"
 #include "Misc/PackageName.h"
@@ -129,7 +131,22 @@ bool FDreamFXSupportEffectTest::RunTest(const FString&)
 	FFixture FX(*this);
 	const FString Path = FX.Root + TEXT("NET_Test");
 	const auto Req = FX.Request(Path, TEXT(R"({"kind":"effectType","frequency":"High","allowLocalPlayers":true,
-		"settings":[{"qualityMask":-1,"maxDistance":500,"maxInstances":80,"maxSystemInstances":42,"maxGlobalBudgetUsage":10000}]})"));
+		"settings":[{"qualityMask":0,"maxDistance":500,"maxInstances":80,"maxSystemInstances":42,"maxGlobalBudgetUsage":10000}]})"));
+	// No quality level is enabled by the base mask. The device profile must actually
+	// activate this row after reload for the far-distance cull assertion to pass.
+	const auto* Profile = UDeviceProfileManager::Get().GetActiveProfile();
+	if (!TestNotNull(TEXT("Active device profile"), Profile)) { return false; }
+	const int32 Quality = FNiagaraPlatformSet::GetQualityLevel();
+	if (!TestTrue(TEXT("Active quality index"), Quality >= 0 && Quality < 31)) { return false; }
+	const int32 Mask = FNiagaraPlatformSet::CreateQualityLevelMask(Quality);
+	const FName ProfileName = Profile->GetFName();
+	const auto Entry = MakeShared<FJsonObject>();
+	Entry->SetStringField(TEXT("name"), ProfileName.ToString());
+	Entry->SetNumberField(TEXT("setMask"), Mask);
+	Entry->SetNumberField(TEXT("enabledMask"), Mask);
+	TArray<TSharedPtr<FJsonValue>> Profiles;
+	Profiles.Add(MakeShared<FJsonValueObject>(Entry));
+	Req->GetObjectField(TEXT("declaration"))->GetArrayField(TEXT("settings"))[0]->AsObject()->SetArrayField(TEXT("profiles"), Profiles);
 	FX.Run(Req, TEXT("createSupport"), TEXT("reviewId"));
 	FX.Run(FX.Request(Path, TEXT(R"({"kind":"effectType","settings":[]})")), TEXT("previewSupport"), TEXT("settings"));
 	FX.Run(FX.Request(Path, TEXT(R"({"kind":"effectType","settings":[{"qualityMask":1,"maxInstances":1.5}]})")),
@@ -150,6 +167,11 @@ bool FDreamFXSupportEffectTest::RunTest(const FString&)
 	TestTrue(TEXT("Non-default frequency"), Type->UpdateFrequency == ENiagaraScalabilityUpdateFrequency::High);
 	TestTrue(TEXT("Local player policy"), Type->bAllowCullingForLocalPlayers);
 	const auto& Active = Type->GetActiveSystemScalabilitySettings();
+	TestEqual(TEXT("Base mask remains disabled"), Active.Platforms.QualityLevelMask, 0);
+	if (!TestEqual(TEXT("One profile override"), Active.Platforms.DeviceProfileStates.Num(), 1)) { return false; }
+	const auto& State = Active.Platforms.DeviceProfileStates[0];
+	TestTrue(TEXT("Explicit device and quality"), State.ProfileName == ProfileName && State.SetQualityLevelMask == uint32(Mask) &&
+		State.QualityLevelMask == uint32(Mask));
 	TestTrue(TEXT("Instance limits"), Active.bCullMaxInstanceCount && Active.MaxInstances == 80 &&
 		Active.bCullPerSystemMaxInstanceCount && Active.MaxSystemInstances == 42);
 	TestTrue(TEXT("Budget limit"), Active.BudgetScaling.bCullByGlobalBudget && Active.BudgetScaling.MaxGlobalBudgetUsage == 10000.f);
