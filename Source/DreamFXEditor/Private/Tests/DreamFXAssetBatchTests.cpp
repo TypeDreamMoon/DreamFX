@@ -256,6 +256,43 @@ bool FDreamFXAssetBatchCreateTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXAssetBatchNamespaceTest, "DreamFX.Native.AssetBatch.NamespaceReservations",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXAssetBatchNamespaceTest::RunTest(const FString&)
+{
+	using namespace UE::DreamFX::Editor::AssetBatchTests;
+	FFixture FX(*this);
+	const auto Original = FX.Parent();
+	const auto Existing = FFixture::Request({Original});
+	const auto First = FX.Effect();
+	const auto Candidate = FX.Parent(TEXT("NPC_Second"));
+	const auto Renamed = FX.Parent(TEXT("NPC_Second"));
+	const FString Pending = TEXT("Wind_") + FX.Id;
+	Renamed->GetObjectField(TEXT("declaration"))->SetStringField(TEXT("namespace"), Pending);
+	const auto OldName = FFixture::Request({First, Candidate});
+	const auto NewName = FFixture::Request({First, Renamed});
+	if (!FX.Approve(OldName) || !FX.Approve(Existing) || !FX.Run(Existing, TEXT("createAssetBatch")) || !FX.Approve(NewName)) { return false; }
+
+	if (!FX.Created.CheckPendingRename(Original->GetStringField(TEXT("asset")), FName(*Pending), [&]()
+	{
+		for (const auto& Req : {OldName, NewName})
+		{
+			FX.Run(Req, TEXT("previewAssetBatch"), TEXT("Namespace already used"));
+			TestFalse(TEXT("No batch approval on namespace conflict"), FX.Result->HasField(TEXT("reviewId")));
+			FX.Run(Req, TEXT("createAssetBatch"), TEXT("Namespace already used"));
+			TestEqual(TEXT("No save before conflict"), int32(FX.Result->GetNumberField(TEXT("savedCount"))), 0);
+			TestEqual(TEXT("Conflict belongs to collection"), FX.Report(1)->GetStringField(TEXT("status")), FString(TEXT("failed")));
+			FX.NoAllocation(First);
+			FX.NoAllocation(Candidate);
+		}
+	})) { return false; }
+	FX.Run(OldName, TEXT("previewAssetBatch"), TEXT("Namespace already used"));
+	if (!FX.Approve(NewName) || !FX.Run(NewName, TEXT("createAssetBatch"))) { return false; }
+	TestEqual(TEXT("Released namespace can be used after discard"), int32(FX.Result->GetNumberField(TEXT("savedCount"))), 2);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXAssetBatchStopTest, "DreamFX.Native.AssetBatch.StopAndRecover",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
 

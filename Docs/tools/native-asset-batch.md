@@ -43,7 +43,7 @@ Use `previewAssetBatch` to plan a group of new [support assets](native-support.m
 - `packages` follows **input order**. Inspect each normalized `after` and its `status`. An instance based on a future parent has `after.parentFacts.pending` and a complete projection of `effective` values. The override of Power stays explicit despite matching the default.
 - `preflightPassed` and one `reviewId` indicate that every target was checked. A cycle reports its package path through the closing edge. Invalid rows are marked `failed`, their dependents `blocked`, and other unexamined rows `skipped`. A `ready` row in a failed preflight remains unwritten.
 
-Requests can contain 1–256 new effect types, collections and instances. Target identities and collection namespaces must be unique. Dependency spelling must match the package path exactly. The preview uses declarations for future parents and fingerprints saved external parents. It never allocates a target package. A preview token covers the project, order, paths, dependencies, effective values and native declarations.
+Requests can contain 1–256 new effect types, collections and instances. Target identities and collection namespaces must be unique. Unsaved namespace changes reserve both the persisted and pending names across the entire batch. Dependency spelling must match the package path exactly. The preview uses declarations for future parents and fingerprints saved external parents. It never allocates a target package. A preview token covers the project, order, paths, dependencies, effective values and native declarations.
 
 ## Commit the reviewed batch
 
@@ -61,4 +61,5 @@ Run the `DreamFX.Native.AssetBatch` automation group in an isolated host.
 
 - `Preview` checks shared dependencies, cycles, duplicates and prospective values without package allocation.
 - `Create` observes native save events to check ordering and the bound parent hash, stale review rejection and replay refusal. It unloads the three fixtures and reads the instance first to verify that Niagara resolves its saved collection reference.
+- `NamespaceReservations` checks that an unsaved collection rename blocks both names before any package is written, then discards the edit and retries with the released name.
 - `StopAndRecover` edits an external fixture parent from a package-save callback. It checks partial success, preserved dirty data, skipped packages and a separately reviewed recovery.
