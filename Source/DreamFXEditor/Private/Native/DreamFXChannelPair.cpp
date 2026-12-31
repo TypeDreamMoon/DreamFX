@@ -238,7 +238,8 @@ namespace UE::DreamFX::Editor::Channel
 			if (!Writer.Build(Pair, bCreate, Error) || !Reader.Build(Pair, bCreate, Error)) { return false; }
 			if (bCreate && (!Writer.Publish(Pair, Error) || !Reader.Publish(Pair, Error))) { return false; }
 		}
-		else if (!Writer.Reload(Pair, Error) || !Reader.Reload(Pair, Error)) { return false; }
+		else if (!Writer.Reload(Pair, Error) || !Reader.Reload(Pair, Error)
+			|| !Pair.Execute(*Writer.Reloaded.Get(), *Reader.Reloaded.Get(), Result, Error)) { return false; }
 		if (!SourceUnchanged(Pair, Error)) { return false; }
 		Result.SetStringField(TEXT("previewId"), Pair.Digest);
 		return true;

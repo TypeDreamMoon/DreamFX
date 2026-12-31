@@ -154,5 +154,15 @@ pair. The service never rewrites a consumer or its channel.
 
 Use `channelPairVerify` with the same declaration to load and compile independent disk
 instances again. Verification checks typed function signatures, channel ownership,
-parameter map wiring and literal values. Run `DreamFX.Native.Channel.PersistentPair`
+parameter map wiring and literal values. It also runs the reloaded modules in two
+separate transient CPU systems in one private preview world. Each system uses Niagara's
+EmitterState and SpawnBurst_Instantaneous modules to spawn exactly one particle. The
+writer must report success and publish one record. The game-side observer only counts
+records. Verification reads the second particle's status and typed attributes directly
+from its CPU data set. A successful run returns `executed`, `transport: "particleCPU"`,
+`records` and `received`. The single-step simulation requires a Global channel without
+enforced tick ordering. Missing runtime support fails verification. Creation itself
+checks persistence and compilation only.
+
+Run `DreamFX.Native.Channel.PersistentPair`
 to exercise missing dependencies, retyped fields, target conflicts and cold reload.

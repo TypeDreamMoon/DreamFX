@@ -389,6 +389,19 @@ bool FDreamFXChannelPairTest::RunTest(const FString& Parameters)
 	auto Verified = MakeShared<FJsonObject>();
 	if (!RunChannelAction(Request, Verified, Error)) { AddError(Error); return false; }
 	TestEqual(TEXT("Review fingerprint agrees"), Verified->GetStringField(TEXT("previewId")), Preview->GetStringField(TEXT("previewId")));
+	TestTrue(TEXT("Ran reloaded CPU modules"), Verified->GetBoolField(TEXT("executed")));
+	TestEqual(TEXT("Particle execution path"), Verified->GetStringField(TEXT("transport")), FString(TEXT("particleCPU")));
+	TestEqual(TEXT("Writer published exactly one record"), Verified->GetNumberField(TEXT("records")), 1.0);
+	const auto& Actual = Verified->GetObjectField(TEXT("received"));
+	if (!TestTrue(TEXT("Reader particle attributes returned"), Actual.IsValid())) { return false; }
+	TestEqual(TEXT("Reader integer"), Actual->GetNumberField(TEXT("HitId")), 37.0);
+	TestEqual(TEXT("Reader scalar"), Actual->GetNumberField(TEXT("Strength")), 2.625);
+	TestTrue(TEXT("Reader Boolean"), Actual->GetBoolField(TEXT("Active")));
+	const auto& Position = Actual->GetArrayField(TEXT("Origin"));
+	const auto& Velocity = Actual->GetArrayField(TEXT("Velocity"));
+	if (!TestTrue(TEXT("Reader triples"), Position.Num() == 3 && Velocity.Num() == 3)) { return false; }
+	TestEqual(TEXT("Reader position"), Position[1]->AsNumber(), 2.5);
+	TestEqual(TEXT("Reader vector"), Velocity[1]->AsNumber(), -2.5);
 	return true;
 }
 #endif
