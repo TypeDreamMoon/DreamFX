@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 function Get-DreamFXExitCode {
     param(
         [int]$ProcessExit, [string[]]$LogLines, [switch]$RequireSafeBuild,
-        [ValidateSet('DreamFX', 'DreamFXSafeBuild', 'DreamFXStrictGpuBuild')] [string]$Entry = 'DreamFX'
+        [ValidateSet('DreamFX', 'DreamFXSafeBuild', 'DreamFXStrictGpuBuild', 'DreamFXNative')] [string]$Entry = 'DreamFX'
     )
 
     if ($RequireSafeBuild) { $Entry = 'DreamFXSafeBuild' }
@@ -55,6 +55,38 @@ function Assert-DreamFXStrictGpuResult {
         $report.rhi -isnot [string] -or $report.rhi -cne 'D3D12' -or
         $report.shaderMap -isnot [string] -or $report.shaderMap -cne 'Passed') {
         throw 'Strict GPU validation did not confirm a passing D3D12 ShaderMap.'
+    }
+}
+
+function Test-DreamFXNativeResult {
+    param([string]$Path)
+
+    # Keep the original envelope available even after a commandlet failure.
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) {
+        Write-Warning "Missing native result: $Path"
+        return $false
+    }
+    Write-Host "Native result: $Path"
+    $document = $null
+    try {
+        $document = [Text.Json.JsonDocument]::Parse([string](Get-Content -LiteralPath $Path -Raw -Encoding utf8))
+        $reply = $document.RootElement
+        if ($reply.ValueKind -ne 'Object' -or @($reply.EnumerateObject() | Where-Object Name -eq 'ok').Count -ne 1) {
+            throw 'Expected a single ok flag.'
+        }
+        if ($reply.GetProperty('ok').ValueKind -eq 'False') {
+            Write-Warning "Native request failed: $($reply.GetProperty('error').GetString())"
+            return $false
+        }
+        if ($reply.GetProperty('ok').ValueKind -ne 'True' -or $reply.GetProperty('result').ValueKind -ne 'Object') {
+            throw 'Expected boolean ok and a result object.'
+        }
+        return $true
+    } catch {
+        Write-Warning "Invalid native result at $Path. $($_.Exception.Message)"
+        return $false
+    } finally {
+        if ($document) { $document.Dispose() }
     }
 }
 

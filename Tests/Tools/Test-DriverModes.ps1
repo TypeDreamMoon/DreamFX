@@ -24,6 +24,10 @@ function Invoke-FixtureEditor {
     $state.arguments = $args
     $log = ($args -like '-abslog=*').Substring(8)
     if ($state.lines) { Set-Content -LiteralPath $log -Value $state.lines -Encoding utf8 }
+    if ($state.reply) {
+        $file = ($args -like '-ResultFile=*').Substring(12)
+        Set-Content -LiteralPath $file -Value $state.reply -NoNewline -Encoding utf8
+    }
     $global:LASTEXITCODE = $state.exit
 }
 function Test-Invocation([string[]]$Options, [int]$ExpectedExit = 0, [string]$ErrorText) {
@@ -37,7 +41,7 @@ function Test-Invocation([string[]]$Options, [int]$ExpectedExit = 0, [string]$Er
         else { $parameters[$token.Substring(1)] = $true }
     }
     try {
-        $null = & $driver @parameters @common 6>&1 3>&1
+        $state.output = & $driver @parameters @common 6>&1 3>&1
         $code = $LASTEXITCODE
     } catch { $failure = $_.Exception.Message }
     if ($ErrorText) {
@@ -93,6 +97,47 @@ try {
     foreach ($flag in '-run=DreamFXStrictGpuBuild',"-File=$source",'-StrictGpu','-Force','-NoSave','-d3d12','-AllowCommandletRendering','-RenderOffscreen') {
         Assert-Check ($state.arguments -contains $flag) "Missing argument $flag"
     }
+    $request = Join-Path $fixture 'Request 读.json'
+    Set-Content -LiteralPath $request -Value '{"action":"outline","nativeApply":true}' -Encoding utf8
+    Push-Location -LiteralPath $fixture
+    $inFixture = $true
+    $relative = Resolve-Path -LiteralPath $request -Relative
+    $result = Join-Path $fixture 'Read result.json'
+    $native = @('native', $relative, '-Out', (Join-Path (Split-Path -Parent $relative) 'Read result.json'))
+    Test-Invocation @('native',$relative) -ErrorText 'request.json'
+    Test-Invocation ($native + '-CleanNew') -ErrorText 'Unexpected option'
+    Test-Invocation @('native',$relative,'-Out',$relative) -ErrorText 'Choose a new result'
+    Test-Invocation @('native',$relative,'-Out',(Join-Path $fixture 'x -NativeApply x.json')) -ErrorText 'Ambiguous native path'
+    $state.running = @{CommandLine = 'UnrealEditor-Cmd.exe "' + $uproject + '"'}
+    Test-Invocation ($native + '-Apply') -ErrorText 'Close this project'
+    Assert-Check ($state.calls -eq 0 -and !(Test-Path -LiteralPath $result)) 'Concurrent native write attempted'
+    $state.running = @()
+    $state.lines = @($ordinary)
+    $state.reply = '{"ok":true,"result":{}}'
+    Test-Invocation @('native',$request,'-Out',(Join-Path $fixture 'stale.json')) 1
+    $state.lines = @($complete.Replace('StrictGpuBuild','Native'))
+    Test-Invocation $native
+    Assert-Check ($state.calls -eq 1 -and $state.arguments -notcontains '-NativeApply') 'Native writes must be opt-in'
+    foreach ($flag in '-run=DreamFXNative',"-RequestFile=$request","-ResultFile=$result",'-nullrhi') {
+        Assert-Check ($state.arguments -contains $flag) "Missing argument $flag"
+    }
+    Test-Invocation ($native + '-Apply') -ErrorText 'Choose a new result'
+    Assert-Check ($state.calls -eq 0) 'Existing output reached the commandlet'
+    foreach ($reply in '', 'bad JSON', '{"ok":"true","result":{}}', '{"ok":false,"ok":true,"result":{}}',
+            '{"ok":true}', '{"ok":false,"error":"conflict"}') {
+        $state.reply = $reply
+        $file = Join-Path $fixture ([guid]::NewGuid().ToString('N') + '.json')
+        Test-Invocation @('native',$request,'-Out',$file) 1
+    }
+    Assert-Check ("$($state.output)" -match 'conflict') 'The JSON error was hidden'
+    Assert-Check ((Get-Content -LiteralPath $file -Raw -Encoding utf8) -ceq $state.reply) 'The error envelope changed'
+    $state.exit = 8
+    $state.reply = '{"ok":true,"result":{}}'
+    Test-Invocation @('native',$request,'-Out',(Join-Path $fixture 'crash.json')) 8
+    $state.exit = 0
+    Test-Invocation @('native',$request,'-Out',(Join-Path $fixture 'applied.json'),'-Apply')
+    Assert-Check ($state.arguments -contains '-NativeApply') 'Explicit apply flag was lost'
+
     # Exercise CI dispatch without invoking any child tools or running this fixture recursively.
     function pwsh {
         $state.steps += ,$args
@@ -125,6 +170,7 @@ try {
     }
     Write-Output 'Driver modes passed.'
 } finally {
+    if ($inFixture) { Pop-Location }
     $relative = [IO.Path]::GetRelativePath($repo, (Resolve-Path -LiteralPath $fixture).ProviderPath)
     if ($relative.Replace('\','/') -cnotmatch '^\.tmp/Driver fixture [a-f0-9]{32}$') { throw "Unexpected fixture path $relative" }
     Remove-Item -LiteralPath $fixture -Recurse -Force

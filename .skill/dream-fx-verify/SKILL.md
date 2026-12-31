@@ -63,6 +63,7 @@ has the measurements.
 | `verify` | check assets against source, writing nothing — the drift gate |
 | `lint` | static checks only; no asset access, so it is the fastest failure |
 | `decompile <asset>` | export an existing system back to source — see [`dream-fx-decompile`](../dream-fx-decompile/SKILL.md) |
+| `native <request.json> -Out <new-result.json>` | [offline native request](../../Docs/tools/native-driver.md). Defaults to read-only. A write requires an explicit `-Apply` and the operation's own checks. |
 | `coverage` | how much of a project's VFX DreamFX can represent |
 | `graph` | what each source file depends on |
 | `rename <asset>:<old>:<new>` | rename an emitter safely — see below |
