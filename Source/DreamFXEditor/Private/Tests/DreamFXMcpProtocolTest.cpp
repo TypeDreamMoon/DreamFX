@@ -1,0 +1,125 @@
+#include "Misc/AutomationTest.h"
+
+#if WITH_AUTOMATION_TESTS
+
+#include "Bridge/DreamFXMcpProtocol.h"
+#include "Interfaces/IPluginManager.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXMcpAccess,
+	"DreamFX.Bridge.MCP.Access",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXMcpAccess::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor::Mcp;
+	const FString Local = TEXT("127.0.0.1");
+	const FString Expected = FGuid::NewGuid().ToString();
+	TMap<FString, TArray<FString>> Headers;
+	TestEqual(TEXT("missing token"), Authorize(Local, Headers, Expected), 401);
+	Headers.Add(TEXT("x-dream-token"), {Expected.ToLower() + TEXT("x")});
+	TestEqual(TEXT("wrong token"), Authorize(Local, Headers, Expected), 401);
+	Headers.Add(TEXT("x-dream-token"), {Expected});
+	TestEqual(TEXT("nonlocal peer"), Authorize(TEXT("192.0.2.1"), Headers, Expected), 403);
+	Headers.Add(TEXT("ORIGIN"), {FString()});
+	TestEqual(TEXT("even an empty origin is refused"), Authorize(Local, Headers, Expected), 403);
+	Headers.Remove(TEXT("ORIGIN"));
+	TestEqual(TEXT("authenticated loopback"), Authorize(Local, Headers, Expected), 200);
+	Headers[TEXT("x-dream-token")].Add(Expected);
+	TestEqual(TEXT("duplicate tokens"), Authorize(Local, Headers, Expected), 401);
+	TestFalse(TEXT("wildcard rejected"), IsLoopbackConfig(47800, TEXT("any"), {}));
+	TestFalse(TEXT("override rejected"), IsLoopbackConfig(47800, Local, {TEXT("(Port=47800,BindAddress=0.0.0.0)")}));
+	TestTrue(TEXT("unrelated override ignored"), IsLoopbackConfig(47801, Local, {TEXT("(Port=47800,BindAddress=any)")}));
+	TestTrue(TEXT("stock listener default"), IsLoopbackConfig(47800, TEXT("localhost"), {}));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXMcpSession,
+	"DreamFX.Bridge.MCP.Session",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXMcpSession::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor::Mcp;
+	FSession Session;
+	const auto Plugin = IPluginManager::Get().FindPlugin(TEXT("DreamFX"));
+	if (!TestTrue(TEXT("DreamFX is mounted"), Plugin.IsValid())) { return false; }
+	FString Text;
+	TSharedPtr<FJsonObject> Manifest;
+	if (!TestTrue(TEXT("manifest is a JSON object"),
+		FFileHelper::LoadFileToString(Text, *(Plugin->GetBaseDir() / TEXT("Resources/DreamMCP.json")))
+		&& FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Manifest) && Manifest)) { return false; }
+	const auto Hello = Session.Hello();
+	const auto& Available = Hello->GetArrayField(TEXT("actions"));
+	const auto& Declared = Manifest->GetArrayField(TEXT("actions"));
+	TestEqual(TEXT("action count"), Available.Num(), Declared.Num());
+	for (const auto& Item : Declared)
+	{
+		const auto Entry = Item->AsObject();
+		const FString Name = Entry->GetStringField(TEXT("name"));
+		TestTrue(Name + TEXT(" is available"), Available.ContainsByPredicate([&](const auto& Verb) { return Verb->AsString() == Name; }));
+		TestTrue(Name + TEXT(" expects a job"), Entry->GetBoolField(TEXT("long")));
+	}
+	TestFalse(TEXT("read-only by default"), Hello->GetBoolField(TEXT("writesEnabled")));
+	int32 Code = 0;
+	auto Send = [&](const TCHAR* Action, const FObject& Args, int32 Expected)
+	{
+		const auto Body = MakeShared<FJsonObject>();
+		Body->SetStringField(TEXT("action"), Action);
+		Body->SetStringField(TEXT("id"), TEXT("test-1"));
+		Body->SetObjectField(TEXT("args"), Args);
+		const auto Response = Session.Call(Body, Code);
+		TestEqual(FString(Action) + TEXT(" HTTP status"), Code, Expected);
+		if (Code != 202)
+		{
+			TestFalse(TEXT("refusal is not success"), Response->GetBoolField(TEXT("ok")));
+			TestEqual(TEXT("structured refusal"), Response->GetStringField(TEXT("outcome")), FString(TEXT("refused")));
+		}
+		return Response;
+	};
+	const auto Empty = MakeShared<FJsonObject>();
+	Send(TEXT("adopt"), Empty, 404);
+	Send(TEXT("unknown"), Empty, 404);
+	Send(TEXT("read-scope"), Empty, 400);
+	const auto Args = MakeShared<FJsonObject>();
+	Args->SetStringField(TEXT("source"), TEXT("../Outside.dfs"));
+	Send(TEXT("outline"), Args, 400);
+	Args->RemoveField(TEXT("source"));
+	Args->SetStringField(TEXT("asset"), TEXT("/Game/FX/NS_Test.NS_Test"));
+	Args->SetStringField(TEXT("action"), TEXT("saveSelected"));
+	Send(TEXT("outline"), Args, 400);
+	Args->RemoveField(TEXT("action"));
+	Args->SetStringField(TEXT("nativeApply"), TEXT("true"));
+	Send(TEXT("review-mirror"), Args, 400);
+	Args->SetBoolField(TEXT("nativeApply"), true);
+	Send(TEXT("review-mirror"), Args, 409);
+	Session.bAllowWrites = true;
+	Session.bHost = true;
+	Send(TEXT("review-mirror"), Args, 409);
+	TestFalse(TEXT("no rejected work queued"), Session.IsBusy());
+
+	const auto First = Send(TEXT("capabilities"), Empty, 202);
+	if (!TestTrue(TEXT("queued"), Session.IsBusy())) { return false; }
+	const FString CancelId = First->GetStringField(TEXT("job"));
+	Send(TEXT("capabilities"), Empty, 409);
+	TestTrue(TEXT("can cancel queued work"), Session.Poll(CancelId, true, Code)->GetBoolField(TEXT("cancelled")));
+	Session.RunPending();
+	TestEqual(TEXT("cancel survives tick"), Session.Poll(CancelId, false, Code)->GetStringField(TEXT("state")), FString(TEXT("cancelled")));
+	const FString Job = Send(TEXT("capabilities"), Empty, 202)->GetStringField(TEXT("job"));
+	Session.RunPending();
+	const auto Status = Session.Poll(Job, false, Code);
+	if (!TestEqual(TEXT("completed after errors"), Status->GetStringField(TEXT("state")), FString(TEXT("done")))) { return false; }
+	const auto Result = Status->GetObjectField(TEXT("result"));
+	TestTrue(TEXT("native command succeeded"), Result->GetBoolField(TEXT("ok")));
+	TestTrue(TEXT("Bridge payload forwarded"), Result->GetObjectField(TEXT("data"))->HasTypedField<EJson::Object>(TEXT("native")));
+	TestTrue(TEXT("capabilities writes no assets"), Result->GetArrayField(TEXT("writes")).IsEmpty());
+	TestFalse(TEXT("cannot undo completed job with cancel"), Session.Poll(Job, true, Code)->GetBoolField(TEXT("cancelled")));
+	Session.Poll(TEXT("nonexistent"), false, Code);
+	TestEqual(TEXT("unknown job"), Code, 404);
+	return true;
+}
+
+#endif

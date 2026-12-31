@@ -1,0 +1,226 @@
+{
+  "schema": 1,
+  "protocol": 1,
+  "id": "fx",
+  "plugin": "DreamFX",
+  "title": "DreamFX",
+  "description": "Read Niagara systems and DreamFXLang sources, review a single literal change and apply approved edits. Use a running editor with -DreamFXMCP. Writes also need -DreamFXMCPWrite and nativeApply=true.",
+  "route": "/dream/fx",
+  "extensions": [".dfs", ".dfe", ".dfm"],
+  "sourceRoots": ["DreamSource/FX", "DFX"],
+  "reference": [
+    {
+      "title": "Reading, reviewing and applying a single change",
+      "path": "Docs/tools/native-bridge.md"
+    },
+    {
+      "title": "Connecting to DreamMCP",
+      "path": "Docs/tools/dreammcp.md"
+    },
+    {
+      "title": "DreamFXLang cheat sheet",
+      "path": "Docs/cheatsheet.md"
+    }
+  ],
+  "actions": [
+    {
+      "name": "capabilities",
+      "description": "Read engine and adapter capabilities without editing a package.",
+      "needs": "engine",
+      "writes": false,
+      "long": true,
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      }
+    },
+    {
+      "name": "outline",
+      "description": "Page through a Niagara system or .dfs source, including an optional unsaved buffer. Supply either asset or source.",
+      "needs": "engine",
+      "writes": false,
+      "long": true,
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "asset": { "type": "string", "description": "Mounted Niagara system package or object path." },
+          "source": { "type": "string", "description": "Project-relative .dfs in a DreamFX source root." },
+          "buffer": { "type": "string", "description": "Full unsaved source text, paired with bufferRevision." },
+          "bufferRevision": { "type": "string" },
+          "scope": { "type": "string", "description": "Exact scope address from outline." },
+          "offset": { "type": "integer", "minimum": 0 },
+          "budgetBytes": { "type": "integer", "minimum": 1 }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "read-scope",
+      "description": "Read the complete scope identified by an outline row from one asset or source.",
+      "needs": "engine",
+      "writes": false,
+      "long": true,
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "asset": { "type": "string", "description": "Mounted Niagara system package or object path." },
+          "source": { "type": "string", "description": "Project-relative .dfs in a DreamFX source root." },
+          "buffer": { "type": "string", "description": "Full unsaved source text, paired with bufferRevision." },
+          "bufferRevision": { "type": "string" },
+          "scope": { "type": "string", "description": "Exact scope address from outline." }
+        },
+        "required": ["scope"]
+      }
+    },
+    {
+      "name": "preview-edit",
+      "description": "Review one new literal against an exact scope and revision, without changing the original.",
+      "needs": "engine",
+      "writes": false,
+      "long": true,
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "asset": { "type": "string", "description": "Mounted Niagara system package or object path." },
+          "source": { "type": "string", "description": "Project-relative .dfs in a DreamFX source root." },
+          "buffer": { "type": "string", "description": "Full unsaved source text, paired with bufferRevision." },
+          "bufferRevision": { "type": "string" },
+          "scope": { "type": "string", "description": "Exact scope address from outline." },
+          "revision": { "type": "string" },
+          "value": { "type": "string", "description": "Proposed DreamFXLang literal." },
+          "target": { "type": "string", "enum": ["transient", "native"] }
+        },
+        "required": ["scope", "revision", "value"]
+      }
+    },
+    {
+      "name": "apply-edit",
+      "description": "Apply one explicitly selected and reviewed change in a write-enabled editor. This can write a project source or change an unmanaged asset in memory.",
+      "needs": "engine",
+      "writes": true,
+      "long": true,
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "asset": { "type": "string", "description": "Mounted Niagara system package or object path." },
+          "source": { "type": "string", "description": "Project-relative .dfs in a DreamFX source root." },
+          "buffer": { "type": "string", "description": "Full unsaved source text, paired with bufferRevision." },
+          "bufferRevision": { "type": "string" },
+          "scope": { "type": "string", "description": "Exact scope address from outline." },
+          "revision": { "type": "string" },
+          "value": { "type": "string", "description": "Proposed DreamFXLang literal." },
+          "target": { "type": "string", "enum": ["transient", "native"] },
+          "reviewId": { "type": "string" },
+          "selected": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1,
+            "items": { "type": "string" },
+            "description": "Single exact scope, or the asset path for save-selected."
+          },
+          "nativeApply": { "type": "boolean", "enum": [true], "description": "Only after explicit approval of the write." }
+        },
+        "required": ["scope", "revision", "value", "reviewId", "selected", "nativeApply"]
+      }
+    },
+    {
+      "name": "undo-edit",
+      "description": "Undo the reviewed change in a managed project source in a write-enabled editor.",
+      "needs": "engine",
+      "writes": true,
+      "long": true,
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source": { "type": "string", "description": "Project-relative .dfs in a DreamFX source root." },
+          "scope": { "type": "string", "description": "Exact scope address from outline." },
+          "revision": { "type": "string" },
+          "reviewId": { "type": "string" },
+          "selected": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1,
+            "items": { "type": "string" },
+            "description": "Single exact scope, or the asset path for save-selected."
+          },
+          "nativeApply": { "type": "boolean", "enum": [true], "description": "Only after explicit approval of the write." }
+        },
+        "required": ["source", "scope", "revision", "reviewId", "selected", "nativeApply"]
+      }
+    },
+    {
+      "name": "redo-edit",
+      "description": "Redo the reviewed change in a managed project source in a write-enabled editor.",
+      "needs": "engine",
+      "writes": true,
+      "long": true,
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source": { "type": "string", "description": "Project-relative .dfs in a DreamFX source root." },
+          "scope": { "type": "string", "description": "Exact scope address from outline." },
+          "revision": { "type": "string" },
+          "reviewId": { "type": "string" },
+          "selected": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1,
+            "items": { "type": "string" },
+            "description": "Single exact scope, or the asset path for save-selected."
+          },
+          "nativeApply": { "type": "boolean", "enum": [true], "description": "Only after explicit approval of the write." }
+        },
+        "required": ["source", "scope", "revision", "reviewId", "selected", "nativeApply"]
+      }
+    },
+    {
+      "name": "save-selected",
+      "description": "Save one explicitly selected, revision-checked unmanaged asset in a write-enabled editor.",
+      "needs": "engine",
+      "writes": true,
+      "long": true,
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "asset": { "type": "string", "description": "Mounted Niagara system package or object path." },
+          "scope": { "type": "string", "description": "Exact scope address from outline." },
+          "revision": { "type": "string" },
+          "selected": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1,
+            "items": { "type": "string" },
+            "description": "Single exact scope, or the asset path for save-selected."
+          },
+          "nativeApply": { "type": "boolean", "enum": [true], "description": "Only after explicit approval of the write." }
+        },
+        "required": ["asset", "scope", "revision", "selected", "nativeApply"]
+      }
+    },
+    {
+      "name": "review-mirror",
+      "description": "Write the review mirror of one saved unmanaged system to the fixed review directory in a write-enabled editor.",
+      "needs": "engine",
+      "writes": true,
+      "long": true,
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "asset": { "type": "string", "description": "Mounted Niagara system package or object path." },
+          "nativeApply": { "type": "boolean", "enum": [true], "description": "Only after explicit approval of the write." }
+        },
+        "required": ["asset", "nativeApply"]
+      }
+    }
+  ]
+}
