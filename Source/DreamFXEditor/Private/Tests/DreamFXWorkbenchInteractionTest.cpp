@@ -302,45 +302,72 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 				}
 				return Next(EPhase::AssetCapture, 24);
 			}
-			if (Phase == EPhase::BackgroundPause)
+			if (Phase == EPhase::BackgroundPause || Phase == EPhase::BackgroundSeek)
 			{
+				const bool bBaseline = Phase == EPhase::BackgroundPause;
 				const auto Client = Stage->GetViewportClient();
-				Test.TestTrue(TEXT("temporary realtime override is active"), !Client->IsRealtime() && !Stage->Playing());
-				if (!FSlateApplication::Get().TakeScreenshot(Stage.ToSharedRef(), PausedPixels, PausedSize) || PausedPixels.IsEmpty())
-				{
-					return Fail(TEXT("missing baseline frame while realtime is disabled"));
-				}
-				Stage->Seek(.22f);
-				Test.TestTrue(TEXT("paused backward seek requests a redraw"), !Stage->Playing() && Client->IsRealtime());
-				return Next(EPhase::BackgroundSeek, 24);
-			}
-			if (Phase == EPhase::BackgroundSeek)
-			{
 				const auto Controller = Stage->Component()->GetSystemInstanceController();
 				const float Age = Controller && Controller->IsValid() && Controller->IsSolo() ? Controller->GetAge() : -1.f;
-				Test.TestTrue(TEXT("paused Niagara reached new time"), !Stage->Playing() && FMath::Abs(Age - .22f) <= 1.f/60.f + .0001f);
-				TArray<FColor> Pixels;
-				FIntVector SizeAfter;
-				if (!FSlateApplication::Get().TakeScreenshot(Stage.ToSharedRef(), Pixels, SizeAfter)
-					|| SizeAfter != PausedSize || Pixels.Num() != PausedPixels.Num())
+				const float Target = bBaseline ? .43f : .22f;
+				// The language and panel switches rebuild the Slate tree. Wait for the inspector,
+				// a settled paint size and the completion redraw to reach the same paused frame.
+				const FVector2f Draw = Stage->GetPaintSpaceGeometry().GetDrawSize();
+				const FIntPoint Extent(int32(Draw.X), int32(Draw.Y));
+				const bool bReady = Shown(TEXT("Filter")) && Shown(TEXT("Preview")) && !Shown(TEXT("Capabilities"))
+					&& Extent.X > 0 && Extent.Y > 0 && !Stage->Playing() && !Client->IsRealtime()
+					&& FMath::Abs(Age - Target) <= 1.f / 60.f + .0001f;
+				StableFrames = bReady && Extent == LastPaintSize ? StableFrames + 1 : 0;
+				LastPaintSize = Extent;
+				if (StableFrames < 3)
 				{
-					return Fail(TEXT("viewport unavailable or resized during paused seek"));
+					if (++SettleAttempts < 120) { return false; }
+					return Fail(FString::Printf(TEXT("Paused viewport did not settle at %.3f s: age %.3f, paint %dx%d, playing %d, realtime %d"),
+						Target, Age, Extent.X, Extent.Y, int32(Stage->Playing()), int32(Client->IsRealtime())));
 				}
-				int32 Changed = 0;
-				for (int32 I = 0; I < Pixels.Num(); ++I)
+				StableFrames = SettleAttempts = 0;
+				TArray<FColor> Pixels;
+				// Slate writes X and Y only. The untouched Z is not part of a screenshot size.
+				FIntVector Dimensions = FIntVector::ZeroValue;
+				const bool bCaptured = FSlateApplication::Get().TakeScreenshot(Stage.ToSharedRef(), Pixels, Dimensions);
+				const FIntPoint SizeXY(Dimensions.X, Dimensions.Y);
+				Test.AddInfo(FString::Printf(TEXT("Paused %.3f s: age %.3f, paint %dx%d, readback %dx%d, pixels %d"),
+					Target, Age, Extent.X, Extent.Y, SizeXY.X, SizeXY.Y, Pixels.Num()));
+				if (!bCaptured || SizeXY.X <= 0 || SizeXY.Y <= 0 || Pixels.Num() < int64(SizeXY.X) * SizeXY.Y)
+				{
+					return Fail(TEXT("paused viewport readback failed"));
+				}
+				if (bBaseline)
+				{
+					Test.TestTrue(TEXT("temporary realtime override is active"), Client->HasRealtimeOverride(FText::FromString(RunId)));
+					PausedSize = SizeXY;
+					PausedPaintSize = Extent;
+					PausedPixels = MoveTemp(Pixels);
+					Stage->Seek(.22f);
+					Test.TestTrue(TEXT("paused backward seek requests a redraw"), !Stage->Playing() && Client->IsRealtime());
+					return Next(EPhase::BackgroundSeek, 24);
+				}
+				if (SizeXY != PausedSize || Extent != PausedPaintSize || Pixels.Num() != PausedPixels.Num())
+				{
+					return Fail(TEXT("paused seek changed the viewport geometry or readback size"));
+				}
+				int32 Changed = 0, Before = 0, After = 0;
+				for (int32 I = 0; I < SizeXY.X * SizeXY.Y; ++I)
 				{
 					const FColor& A = PausedPixels[I];
 					const FColor& B = Pixels[I];
 					// Count bright warm particles, excluding the text, grid and blue wireframe.
-					if ((A.R > 120 && A.R > A.B + 32) || (B.R > 120 && B.R > B.B + 32))
-					{
-						Changed += FMath::Abs(int32(A.R) - int32(B.R)) > 32;
-					}
+					const bool bWarmA = A.R > 120 && A.R > A.B + 32;
+					const bool bWarmB = B.R > 120 && B.R > B.B + 32;
+					Before += bWarmA;
+					After += bWarmB;
+					Changed += (bWarmA || bWarmB) && FMath::Abs(int32(A.R) - int32(B.R)) > 32;
 				}
 				PausedPixels.Reset();
-				Test.AddInfo(FString::Printf(TEXT("Paused seek age %.3f s, %d warm pixels changed"), Age, Changed));
-				Test.TestTrue(TEXT("paused seek presents new particle pixels"), Changed >= FMath::Max(12, Pixels.Num() / 5000));
-				Test.TestTrue(TEXT("removed only test override"), Stage->GetViewportClient()->RemoveRealtimeOverride(FText::FromString(RunId)));
+				Test.AddInfo(FString::Printf(TEXT("Paused seek age %.3f s, warm pixels %d -> %d, %d changed"), Age, Before, After, Changed));
+				const int32 Minimum = FMath::Max(12, Pixels.Num() / 5000);
+				Test.TestTrue(TEXT("both paused frames show particles"), Before >= Minimum && After >= Minimum);
+				Test.TestTrue(TEXT("paused seek presents new particle pixels"), Changed >= Minimum);
+				Test.TestTrue(TEXT("removed only test override"), Client->RemoveRealtimeOverride(FText::FromString(RunId)));
 				Stage->Seek(.43f);
 				return Next(EPhase::AssetCapture, 24);
 			}
@@ -746,7 +773,11 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 		int32 Wait = 12;
 		EPhase Phase = EPhase::SelectDraft;
 		TArray<FColor> PausedPixels;
-		FIntVector PausedSize = FIntVector::ZeroValue;
+		FIntPoint PausedSize = FIntPoint::ZeroValue;
+		FIntPoint PausedPaintSize = FIntPoint::ZeroValue;
+		FIntPoint LastPaintSize = FIntPoint::ZeroValue;
+		int32 StableFrames = 0;
+		int32 SettleAttempts = 0;
 		FString SuggestedName;
 		float DraftSpeed = 0.f;
 		int32 Index = 0;
