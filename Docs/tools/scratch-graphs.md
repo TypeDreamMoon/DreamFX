@@ -68,3 +68,12 @@ the object is gone, reloads, recompiles and checks native owners, links and sour
 synchronization. The next generation receives reparsed JSON after unloading the last
 target. This is a cold **package** test within one editor process. It does not claim
 a separate process per generation or particle trajectory and image equivalence.
+
+## Operators and branches
+
+The same format carries Op, If, Select and Static Switch nodes. Restoring an operation
+asks the installed Niagara class to allocate a second set of ports for comparison.
+For branches the reader validates persistent port identities, declaration counts and
+option ranges before compiling. Both hidden and visible values are retained.
+`DreamFX.Native.Graphs.BranchDefaults` uses a native Boolean NOT operation and changes a
+Boolean static switch while checking independent values on the two branches.

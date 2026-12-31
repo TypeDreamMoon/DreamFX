@@ -7,6 +7,8 @@
 #include "NiagaraNodeCustomHlsl.h"
 #include "NiagaraNodeInput.h"
 #include "NiagaraNodeOutput.h"
+#include "NiagaraNodeOp.h"
+#include "UObject/UnrealType.h"
 #include "NiagaraScript.h"
 #include "NiagaraScriptSource.h"
 #include "NiagaraScriptVariable.h"
@@ -115,6 +117,79 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		}
 	};
 
+	// Branch compilers index pins using reflected arrays. Validate the joins before
+	// compiling. Do not call the private classes through non-exported static symbols.
+	static bool ValidateBranch(UNiagaraNode& Node)
+	{
+		const FString ClassName = Node.GetClass()->GetName();
+		const FArrayProperty* Outputs = FindFProperty<FArrayProperty>(Node.GetClass(), TEXT("OutputVars"));
+		if (!Outputs) { return false; }
+		const auto* Variable = CastField<FStructProperty>(Outputs->Inner);
+		if (!Variable || Variable->Struct->GetFName() != TEXT("NiagaraVariable")) { return false; }
+		const auto& Vars = *Outputs->ContainerPtrToValuePtr<TArray<FNiagaraVariable>>(&Node);
+		if (!Vars.Num() || Node.Pins.IsEmpty() || Node.Pins.Last()->PinType.PinSubCategory != TEXT("DynamicAddPin")) { return false; }
+		const int32 OutputOffset = Node.Pins.Num() - Vars.Num() - 1;
+		if (OutputOffset < Vars.Num()) { return false; }
+		for (int32 Index = 0; Index < Vars.Num(); ++Index)
+		{
+			const UEdGraphPin* Port = Node.Pins[OutputOffset + Index];
+			if (Port->Direction != EGPD_Output || Port->PinName != Vars[Index].GetName()
+				|| UEdGraphSchema_Niagara::PinToTypeDefinition(Port) != Vars[Index].GetType()) { return false; }
+		}
+		auto Matches = [&](const UStruct* Schema, const void* Data, FName Field, int32 Index)
+		{
+			const FStructProperty* Guid = FindFProperty<FStructProperty>(Schema, Field);
+			return Guid && Guid->Struct == TBaseStructure<FGuid>::Get() && Node.Pins.IsValidIndex(Index)
+				&& Node.Pins[Index]->PersistentGuid.IsValid()
+				&& *Guid->ContainerPtrToValuePtr<FGuid>(Data) == Node.Pins[Index]->PersistentGuid;
+		};
+		if (ClassName == TEXT("NiagaraNodeIf"))
+		{
+			const auto* Paths = FindFProperty<FArrayProperty>(Node.GetClass(), TEXT("PathAssociatedPinGuids"));
+			const auto* Entry = Paths ? CastField<FStructProperty>(Paths->Inner) : nullptr;
+			if (!Entry || OutputOffset != 1 + 2 * Vars.Num() || !Matches(Node.GetClass(), &Node, TEXT("ConditionPinGuid"), 0)) { return false; }
+			FScriptArrayHelper Rows(Paths, Paths->ContainerPtrToValuePtr<void>(&Node));
+			if (Rows.Num() != Vars.Num()) { return false; }
+			for (int32 I = 0; I < Rows.Num(); ++I)
+			{
+				if (!Matches(Entry->Struct, Rows.GetRawPtr(I), TEXT("InputTruePinGuid"), I + 1)
+					|| !Matches(Entry->Struct, Rows.GetRawPtr(I), TEXT("InputFalsePinGuid"), I + 1 + Vars.Num())
+					|| !Matches(Entry->Struct, Rows.GetRawPtr(I), TEXT("OutputPinGuid"), I + OutputOffset)) { return false; }
+			}
+			return true;
+		}
+
+		const auto* Guids = FindFProperty<FArrayProperty>(Node.GetClass(), TEXT("OutputVarGuids"));
+		const auto* Entry = Guids ? CastField<FStructProperty>(Guids->Inner) : nullptr;
+		const auto* Count = FindFProperty<FIntProperty>(Node.GetClass(), TEXT("NumOptionsPerVariable"));
+		if (!Entry || Entry->Struct != TBaseStructure<FGuid>::Get() || !Count) { return false; }
+		const auto& Ids = *Guids->ContainerPtrToValuePtr<TArray<FGuid>>(&Node);
+		if (Ids.Num() != Vars.Num()) { return false; }
+		const int32 Options = Count->GetPropertyValue_InContainer(&Node);
+		if (Options < 1 || Options > 4096) { return false; }
+		const int32 Selector = Options * Vars.Num();
+		const bool bHasSelector = OutputOffset == Selector + 1;
+		if (ClassName == TEXT("NiagaraNodeSelect"))
+		{
+			if (!bHasSelector || !Matches(Node.GetClass(), &Node, TEXT("SelectorPinGuid"), Selector)) { return false; }
+		}
+		else if (bHasSelector)
+		{
+			if (ClassName != TEXT("NiagaraNodeStaticSwitch") || !Matches(Node.GetClass(), &Node, TEXT("SelectorGuid"), Selector)) { return false; }
+		}
+		else if (OutputOffset != Selector) { return false; }
+		for (int32 I = 0; I < Vars.Num(); ++I)
+		{
+			if (!Ids[I].IsValid() || Ids[I] != Node.Pins[I + OutputOffset]->PersistentGuid) { return false; }
+			for (int32 Choice = 0; Choice < Options; ++Choice)
+			{
+				const auto* Input = Node.Pins[Choice * Vars.Num() + I];
+				if (Input->Direction != EGPD_Input || UEdGraphSchema_Niagara::PinToTypeDefinition(Input) != Vars[I].GetType()) { return false; }
+			}
+		}
+		return true;
+	}
+
 	static bool ValidateNode(UNiagaraNode& Node, const UNiagaraScript& Script, int32& Outputs)
 	{
 		if (const auto* Output = Cast<UNiagaraNodeOutput>(&Node))
@@ -150,6 +225,24 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 				}
 			}
 			return In == Hlsl->Signature.Inputs.Num() && Out == Hlsl->Signature.Outputs.Num();
+		}
+		else if (const auto* Op = Cast<UNiagaraNodeOp>(&Node))
+		{
+			// FNiagaraOpInfo::GetOpInfo isn't exported. Ask the native virtual to describe
+			// the actual installed operation, including any additional input declarations.
+			auto* Probe = NewObject<UNiagaraNodeOp>(Node.GetOuter(), NAME_None, RF_Transient);
+			Probe->OpName = Op->OpName;
+			Probe->AddedPins = Op->AddedPins;
+			static_cast<UNiagaraNode*>(Probe)->AllocateDefaultPins();
+			if (!Probe->Pins.Num() || Probe->Pins.Num() != Node.Pins.Num()) { return false; }
+			for (int32 I = 0; I < Probe->Pins.Num(); ++I)
+			{
+				if (Probe->Pins[I]->Direction != Node.Pins[I]->Direction || Probe->Pins[I]->PinName != Node.Pins[I]->PinName) { return false; }
+			}
+		}
+		else if (Node.GetClass()->FindPropertyByName(TEXT("OutputVars")))
+		{
+			return ValidateBranch(Node);
 		}
 		else if (Node.GetClass()->GetName().StartsWith(TEXT("NiagaraNodeParameterMap")))
 		{

@@ -1,0 +1,161 @@
+#include "Misc/AutomationTest.h"
+
+#if WITH_AUTOMATION_TESTS
+
+#include "Native/DreamFXGraphs.h"
+#include "EdGraph/EdGraphPin.h"
+#include "NiagaraGraph.h"
+#include "NiagaraNodeOp.h"
+#include "NiagaraNodeOutput.h"
+#include "NiagaraScript.h"
+#include "NiagaraScriptSource.h"
+#include "NiagaraScriptVariable.h"
+#include "UObject/GCObjectScopeGuard.h"
+#include "UObject/UnrealType.h"
+
+namespace UE::DreamFX::Editor::BranchTests
+{
+	static UNiagaraGraph* Function(UNiagaraScript& Script)
+	{
+		Script.Usage = ENiagaraScriptUsage::Function;
+		Script.CheckVersionDataAvailable();
+		UNiagaraScriptSource* Source = NewObject<UNiagaraScriptSource>(&Script, NAME_None, RF_Transactional);
+		Source->NodeGraph = NewObject<UNiagaraGraph>(Source, NAME_None, RF_Transactional);
+		Script.SetLatestSource(Source);
+		return Source->NodeGraph;
+	}
+
+	static bool SetId(const UStruct* Struct, void* Address, FName Name)
+	{
+		const FStructProperty* Field = FindFProperty<FStructProperty>(Struct, Name);
+		if (!Field || Field->Struct != TBaseStructure<FGuid>::Get()) { return false; }
+		*Field->ContainerPtrToValuePtr<FGuid>(Address) = FGuid::NewGuid();
+		return true;
+	}
+
+	// Seed the native node's output declaration and ask its real virtual implementation to create
+	// the ports. The expected pin topology is independent of the DreamFX restoring backend.
+	static UNiagaraNode* Branch(UNiagaraGraph& Graph, const FString& Kind)
+	{
+		UClass* Class = FindObject<UClass>(nullptr, *(TEXT("/Script/NiagaraEditor.NiagaraNode") + Kind));
+		if (!Class || !Class->IsChildOf(UNiagaraNode::StaticClass())) { return nullptr; }
+		auto* Node = NewObject<UNiagaraNode>(&Graph, Class, NAME_None, RF_Transactional);
+		Graph.AddNode(Node, false, false);
+		Node->CreateNewGuid();
+		Node->PostPlacedNewNode();
+		const auto* Outputs = FindFProperty<FArrayProperty>(Class, TEXT("OutputVars"));
+		const auto* Inner = Outputs ? CastField<FStructProperty>(Outputs->Inner) : nullptr;
+		if (!Inner || Inner->Struct->GetFName() != TEXT("NiagaraVariable")) { return nullptr; }
+		auto& Vars = *Outputs->ContainerPtrToValuePtr<TArray<FNiagaraVariable>>(Node);
+		Vars.Reset();
+		Vars.Emplace(FNiagaraTypeDefinition::GetFloatDef(), FName(TEXT("BranchValue")));
+		if (Kind == TEXT("If"))
+		{
+			const auto* Paths = FindFProperty<FArrayProperty>(Class, TEXT("PathAssociatedPinGuids"));
+			const auto* Entry = Paths ? CastField<FStructProperty>(Paths->Inner) : nullptr;
+			if (!Entry || !SetId(Class, Node, TEXT("ConditionPinGuid"))) { return nullptr; }
+			FScriptArrayHelper Rows(Paths, Paths->ContainerPtrToValuePtr<void>(Node));
+			Rows.Resize(1);
+			for (FName Id : { FName(TEXT("InputTruePinGuid")), FName(TEXT("InputFalsePinGuid")), FName(TEXT("OutputPinGuid")) })
+			{
+				if (!SetId(Entry->Struct, Rows.GetRawPtr(0), Id)) { return nullptr; }
+			}
+		}
+		else
+		{
+			const auto* Ids = FindFProperty<FArrayProperty>(Class, TEXT("OutputVarGuids"));
+			const auto* Entry = Ids ? CastField<FStructProperty>(Ids->Inner) : nullptr;
+			if (!Entry || Entry->Struct != TBaseStructure<FGuid>::Get()) { return nullptr; }
+			*Ids->ContainerPtrToValuePtr<TArray<FGuid>>(Node) = { FGuid::NewGuid() };
+			if (Kind == TEXT("Select"))
+			{
+				const auto* Selector = FindFProperty<FStructProperty>(Class, TEXT("SelectorPinType"));
+				if (!Selector || Selector->Struct->GetFName() != TEXT("NiagaraTypeDefinition")) { return nullptr; }
+				*Selector->ContainerPtrToValuePtr<FNiagaraTypeDefinition>(Node) = FNiagaraTypeDefinition::GetBoolDef();
+			}
+			if (Kind == TEXT("StaticSwitch"))
+			{
+				const auto* Parameter = FindFProperty<FNameProperty>(Class, TEXT("InputParameterName"));
+				if (!Parameter) { return nullptr; }
+				Parameter->SetPropertyValue_InContainer(Node, FName(TEXT("UseBranch")));
+			}
+		}
+		Node->AllocateDefaultPins();
+		return Node;
+	}
+
+	static UNiagaraNodeOutput* Output(UNiagaraGraph& Graph)
+	{
+		FGraphNodeCreator<UNiagaraNodeOutput> Creator(Graph);
+		auto* Node = Creator.CreateNode();
+		Node->SetUsage(ENiagaraScriptUsage::Function);
+		Node->Outputs.Emplace(FNiagaraTypeDefinition::GetFloatDef(), FName(TEXT("Value")));
+		Creator.Finalize();
+		return Node;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXGraphBranches,
+	"DreamFX.Native.Graphs.BranchDefaults",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXGraphBranches::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	for (const FString Kind : { FString(TEXT("If")), FString(TEXT("Select")), FString(TEXT("StaticSwitch")) })
+	{
+		UNiagaraScript* Script = NewObject<UNiagaraScript>();
+		FGCObjectScopeGuard Guard(Script);
+		UNiagaraGraph* Graph = BranchTests::Function(*Script);
+		UNiagaraNode* Branch = BranchTests::Branch(*Graph, Kind);
+		if (!TestNotNull(Kind, Branch) || !Branch->GetOutputPin(0) || !Branch->GetInputPin(1)) { return false; }
+		const int32 First = Kind == TEXT("If") ? 1 : 0;
+		Branch->GetInputPin(First)->DefaultValue = TEXT("3.25");
+		Branch->GetInputPin(First + 1)->DefaultValue = TEXT("7.5");
+		if (Kind != TEXT("StaticSwitch"))
+		{
+			FGraphNodeCreator<UNiagaraNodeOp> Creator(*Graph);
+			auto* Invert = Creator.CreateNode();
+			Invert->OpName = TEXT("Boolean::LogicNot");
+			Creator.Finalize();
+			UEdGraphPin* Selector = Branch->GetInputPin(Kind == TEXT("If") ? 0 : 2);
+			if (!Selector || !Invert->GetOutputPin(0)) { AddError(TEXT("Missing selector or NOT op.")); return false; }
+			Invert->GetOutputPin(0)->MakeLinkTo(Selector);
+		}
+		Branch->GetOutputPin(0)->MakeLinkTo(BranchTests::Output(*Graph)->GetInputPin(0));
+		Graph->NotifyGraphChanged();
+		for (int32 Choice = 0; Choice < (Kind == TEXT("StaticSwitch") ? 2 : 1); ++Choice)
+		{
+			if (Kind == TEXT("StaticSwitch"))
+			{
+				UNiagaraScriptVariable* Switch = Graph->GetScriptVariable(FName(TEXT("UseBranch")));
+				if (!TestNotNull(TEXT("native switch"), Switch)) { return false; }
+				Switch->SetStaticSwitchDefaultValue(Choice);
+			}
+			FString Error;
+			const auto Document = MakeShared<FJsonObject>();
+			UNiagaraScript* Target = NewObject<UNiagaraScript>();
+			FGCObjectScopeGuard TargetGuard(Target);
+			if (!ReadScriptGraph(*Script, TEXT("standalone"), Document, Error) || !RestoreScriptGraph(*Target, Document, Error))
+			{
+				AddError(Kind + TEXT(": ") + Error);
+				return false;
+			}
+			auto* TargetSource = Cast<UNiagaraScriptSource>(Target->GetLatestSource());
+			if (!TargetSource || !TargetSource->NodeGraph) { AddError(TEXT("Missing restored graph.")); return false; }
+			bool bFound = false;
+			for (UEdGraphNode* Node : TargetSource->NodeGraph->Nodes)
+			{
+				if (Node->GetClass() != Branch->GetClass()) { continue; }
+				const auto* Restored = CastChecked<UNiagaraNode>(Node);
+				TestEqual(TEXT("true port"), Restored->GetInputPin(First)->DefaultValue, FString(TEXT("3.25")));
+				TestEqual(TEXT("false port"), Restored->GetInputPin(First + 1)->DefaultValue, FString(TEXT("7.5")));
+				bFound = true;
+			}
+			TestTrue(Kind + TEXT(" restored"), bFound);
+		}
+	}
+	return true;
+}
+
+#endif
