@@ -3245,69 +3245,131 @@ namespace UE::DreamFX::Editor
 				Mode, *Binding.ToString(), *DigestValue(Value, FGuid(), Dependencies));
 		}
 
-		/** The legacy writer never deleted a native nonzero handler just because a
-		 * source omitted it. Only a previous owned id or an explicit matching declaration
-		 * authorizes a nonzero script to participate in a replacement group.
+		/** Look at the live parent link, never the baseline the pending write would install.
+		 * A local addition is absent from the parent's version or its last merged snapshot.
 		 */
-		bool CheckEventOwnership(UNiagaraSystem* System, const FPlan& Plan, FDiagnosticSink& Diagnostics)
+		bool IsInheritedEvent(const FVersionedNiagaraEmitterData& Data, const FNiagaraEventScriptProperties& Existing,
+			const FPlannedEmitter* Requested, const FEmitterDigest* Previous)
 		{
+			const FVersionedNiagaraEmitter Parent = Data.GetParent();
+			const FVersionedNiagaraEmitter Snapshot = Data.GetParentAtLastMerge();
+			if (!Parent.Emitter || !Parent.Version.IsValid() || !Snapshot.Emitter || Snapshot.Version != Parent.Version)
+			{
+				return false;
+			}
+			const bool bStillInherits = Requested && Requested->Parent == Parent.Emitter
+				&& Requested->ParentVersion == Parent.Version;
+			const bool bWasInherited = Previous && Previous->Parent.StartsWith(
+				Parent.Emitter->GetPathName() + TEXT("@") + Parent.Version.ToString() + TEXT("#"));
+			if (!bStillInherits && !bWasInherited) { return false; }
+			auto Matches = [&](const FVersionedNiagaraEmitterData* Base)
+			{
+				if (!Base) { return false; }
+				const FNiagaraEventScriptProperties* Match = nullptr;
+				for (const auto& Event : Base->EventHandlerScriptProps)
+				{
+					if (!Event.Script || Event.Script->GetUsageId() != Existing.Script->GetUsageId()) { continue; }
+					if (Match) { return false; }
+					Match = &Event;
+				}
+				return Match && Match->Script->GetUsage() == ENiagaraScriptUsage::ParticleEventScript
+					&& Match->SourceEmitterID == Existing.SourceEmitterID && Match->SourceEventName == Existing.SourceEventName
+					&& Match->ExecutionMode == Existing.ExecutionMode && Match->SpawnNumber == Existing.SpawnNumber
+					&& Match->MaxEventsPerFrame == Existing.MaxEventsPerFrame && Match->MinSpawnNumber == Existing.MinSpawnNumber
+					&& Match->bRandomSpawnNumber == Existing.bRandomSpawnNumber
+					&& Match->UpdateAttributeInitialValues == Existing.UpdateAttributeInitialValues;
+			};
+			// DisableVersioning assigns the duplicate a new internal version guid.
+			// The snapshot link above, not the clone's own version, identifies its source.
+			const auto* ParentData = Parent.GetEmitterData();
+			return ParentData && ParentData->Version.VersionGuid == Parent.Version
+				&& Matches(ParentData) && Matches(Snapshot.GetEmitterData());
+		}
+
+		bool DigestOwnsEvent(const FEmitterDigest& Previous, int32 Version, const FGuid& Id)
+		{
+			const FName Usage = FNiagaraAdapter::ScriptNameForStack(EStackKind::EventHandler);
+			if (Version == 1)
+			{
+				// Version 1 had exactly one generated zero-id slot. A stamp alone
+				// never implies that the source declared an event in that slot.
+				return !Id.IsValid() && Previous.AuxNodeNames.Contains(TEXT("event0|") + Usage.ToString());
+			}
+			const FString Prefix = MakeEventStackKey(Id, Usage) + TEXT("|");
+			for (const auto& Pair : Previous.AuxNodeNames)
+			{
+				if (Pair.Key.StartsWith(Prefix)) { return true; }
+			}
+			return false;
+		}
+
+		bool CheckEventOwnership(UNiagaraSystem* System, const FPlan& Plan, const FString& SourcePath,
+			FDiagnosticSink& Diagnostics)
+		{
+			FProvenanceStamp Stamp;
+			FPlanDigest Previous;
+			bool bCheckedStamp = false;
+			bool bSameSource = false;
+			bool bHasDigest = false;
 			for (const FNiagaraEmitterHandle& Handle : System->GetEmitterHandles())
 			{
-				FString Reason;
 				const auto* Data = Handle.GetEmitterData();
-				if (Data && !FNiagaraAdapter::ValidateEventScripts(*Data, Reason))
+				if (!Data || Data->EventHandlerScriptProps.IsEmpty()) { continue; }
+				FString Reason;
+				if (!FNiagaraAdapter::ValidateEventScripts(*Data, Reason))
 				{
 					Diagnostics.Error(TEXT("DFX5204"), FSourceLocation(), FString::Printf(
 						TEXT("Cannot open the event group of '%s'. %s"), *Handle.GetName().ToString(), *Reason));
 					return false;
 				}
-			}
-			TOptional<FPlanDigest> Previous;
-			bool bCheckedStamp = false;
-			for (const FPlannedEmitter& Receiver : Plan.Emitters)
-			{
-				if (Receiver.Parent) { continue; } // Native overrides start from a fresh parent snapshot.
-				const auto* Handle = System->GetEmitterHandles().FindByPredicate(
-					[&](const FNiagaraEmitterHandle& Candidate) { return Candidate.GetName() == Receiver.Name; });
-				const auto* Data = Handle ? Handle->GetEmitterData() : nullptr;
-				if (!Data) { continue; }
+				if (!bCheckedStamp)
+				{
+					bCheckedStamp = true;
+					const bool bStamped = FProvenance::Read(System, Stamp);
+					// A rootless stamp stores only a leaf name. It cannot establish
+					// ownership of an arbitrary external file in another directory.
+					bSameSource = !bStamped || (FProvenance::IsSourceLocationCurrent(System, SourcePath)
+						&& (!Stamp.SourceRoot.IsEmpty() || FPaths::GetCleanFilename(SourcePath) == SourcePath))
+						|| (!Stamp.LegacySourceFullPath.IsEmpty() && !SourcePath.IsEmpty()
+							&& FPaths::IsSamePath(Stamp.LegacySourceFullPath, SourcePath));
+					bHasDigest = bStamped && bSameSource && !Stamp.PlanDigest.IsEmpty()
+						&& FPlanDigest::FromJson(Stamp.PlanDigest, Previous, Reason)
+						&& (Previous.Version == 1 || Previous.Version == FPlanDigest::CurrentVersion);
+				}
+				const FPlannedEmitter* Receiver = Plan.Emitters.FindByPredicate(
+					[&](const FPlannedEmitter& Candidate) { return Candidate.Name == Handle.GetName(); });
+				const FEmitterDigest* Old = bHasDigest ? Previous.Emitters.Find(Handle.GetName().ToString()) : nullptr;
+				TSet<FGuid> Used;
+				for (const auto& Event : Data->EventHandlerScriptProps) { Used.Add(Event.Script->GetUsageId()); }
+
 				for (const auto& Existing : Data->EventHandlerScriptProps)
 				{
-					const FGuid Id = Existing.Script ? Existing.Script->GetUsageId() : FGuid();
-					if (!Id.IsValid() || Receiver.EventHandlers.ContainsByPredicate(
-						[Id](const FPlannedEventHandler& Handler) { return Handler.Spec.UsageId == Id; }))
-					{
-						continue;
-					}
-					if (!bCheckedStamp)
-					{
-						bCheckedStamp = true;
-						FProvenanceStamp Stamp;
-						FPlanDigest Digest;
-						FString Error;
-						if (FProvenance::Read(System, Stamp) && !Stamp.PlanDigest.IsEmpty()
-							&& FPlanDigest::FromJson(Stamp.PlanDigest, Digest, Error) && Digest.Version == FPlanDigest::CurrentVersion)
+					const FGuid Id = Existing.Script->GetUsageId();
+					if (bSameSource && ((Old && DigestOwnsEvent(*Old, Previous.Version, Id))
+						|| IsInheritedEvent(*Data, Existing, Receiver, Old))) { continue; }
+
+					// Zero is not a wildcard. In a mixed native group the export assigns
+					// this member a free id. Require its original route as well as its id.
+					const FGuid Claimed = !Id.IsValid() && Used.Num() > 1 ? FNiagaraAdapter::MixedEventUsageId(Used) : Id;
+					if (bSameSource && Receiver && Receiver->EventHandlers.ContainsByPredicate(
+						[&](const FPlannedEventHandler& Handler)
 						{
-							Previous.Emplace(MoveTemp(Digest));
-						}
-					}
-					const FEmitterDigest* OldEmitter = Previous ? Previous->Emitters.Find(Receiver.Name.ToString()) : nullptr;
-					const FString Prefix = MakeEventStackKey(Id, FNiagaraAdapter::ScriptNameForStack(EStackKind::EventHandler)) + TEXT("|");
-					bool bKnown = false;
-					if (OldEmitter)
-					{
-						for (const auto& Pair : OldEmitter->AuxNodeNames)
-						{
-							if (Pair.Key.StartsWith(Prefix)) { bKnown = true; break; }
-						}
-					}
-					if (!bKnown)
-					{
-						Diagnostics.Error(TEXT("DFX5203"), Receiver.Location, FString::Printf(
-							TEXT("Emitter '%s' contains native event '%s' with unclaimed id %s. Export and review the owning system before replacing its event group."),
-							*Receiver.Name.ToString(), *Existing.SourceEventName.ToString(), *Id.ToString()));
-						return false;
-					}
+							const FEventHandlerSpec& Spec = Handler.Spec;
+							if (Spec.UsageId != Claimed) { return false; }
+							if (Id.IsValid()) { return true; }
+							if (FName(*Spec.Event) != Existing.SourceEventName) { return false; }
+							if (!Existing.SourceEmitterID.IsValid()) { return Spec.Source == TEXT("<none>"); }
+							for (const FNiagaraEmitterHandle& Source : System->GetEmitterHandles())
+							{
+								if (Source.GetId() == Existing.SourceEmitterID) { return Source.GetName() == FName(*Spec.Source); }
+							}
+							return Spec.Source == FString::Printf(TEXT("<unresolved %s>"), *Existing.SourceEmitterID.ToString());
+						})) { continue; }
+
+					Diagnostics.Error(TEXT("DFX5203"), Receiver ? Receiver->Location : FSourceLocation(), FString::Printf(
+						TEXT("Emitter '%s' contains event '%s' with id %s not owned by this source. Review the original source and export the owning system before replacing its event group."),
+						*Handle.GetName().ToString(), *Existing.SourceEventName.ToString(), *Id.ToString()));
+					return false;
 				}
 			}
 			return true;
@@ -5576,7 +5638,7 @@ namespace UE::DreamFX::Editor
 			return Result;
 		}
 
-		if (!bCreated && !CheckEventOwnership(System, Plan, Diagnostics)) { return Result; }
+		if (!bCreated && !CheckEventOwnership(System, Plan, Document.SourceFilePath, Diagnostics)) { return Result; }
 
 		UE_LOG(LogDreamFX, Verbose, TEXT("PHASE ApplyPlan begin '%s'"), *Plan.FullAssetPath);
 

@@ -51,10 +51,17 @@ A `from` or `Parent` override that declares any event handlers replaces the comp
 declaration order. Omitting all of them keeps the inherited group. The same rule applies to
 native `inherits`.
 
-A nonzero native handler absent from both the source and its previous build record prevents a
-replacement (`DFX5203`). Export the whole system, inspect the handler id and keep its matching
-block when taking ownership. Once a successful build owns the id, removing its block removes
-that handler. A forced build still checks ownership and the existing save gate.
+Before a write, DreamFX checks every existing event group, including receivers that would
+be removed or reset by `inherits`. A matching id in the current source or in the previous
+build of that same source identifies an owned handler. An inherited event must match the
+actual parent version and its last merged snapshot. Naming a new parent cannot claim an
+unrelated event on the existing emitter.
+
+`DFX5203` blocks an unclaimed handler, including an unclaimed zero id. Review the original
+source and export the whole system. For a legacy singleton without an id, the same event
+name and source must identify it on first adoption. A mixed group uses the exported id
+for the zero member. Previously built single-handler sources keep their existing ownership.
+A forced build still checks ownership and the save gate.
 
 An event *generator* usually needs `RequiresPersistentIDs = true` in the source emitter's `Settings`,
 because it reads `Particles.ID`; without it the build reports the engine's own stack issue

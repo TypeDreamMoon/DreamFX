@@ -1084,6 +1084,14 @@ namespace UE::DreamFX::Editor
 		static bool GetEmitterEventHandlers(const FStackAddress& EmitterAddress,
 			TArray<FEventHandlerSummary>& OutHandlers, TArray<FString>& OutErrors);
 
+		/** Stable exported identity of the one zero-id sibling in a mixed native group. */
+		static FGuid MixedEventUsageId(const TSet<FGuid>& Used)
+		{
+			FGuid Replacement(0, 0, 0, 1);
+			while (Used.Contains(Replacement)) { ++Replacement.D; }
+			return Replacement;
+		}
+
 		/** Validate before opening Niagara views, which dereference every event script. */
 		static bool ValidateEventScripts(const FVersionedNiagaraEmitterData& Data, FString& OutError);
 

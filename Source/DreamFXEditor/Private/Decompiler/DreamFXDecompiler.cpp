@@ -1584,8 +1584,7 @@ namespace UE::DreamFX::Editor
 			// deterministic free id for that sibling before borrowing the zero slot.
 			if (Handlers.Num() > 1 && Used.Contains(FGuid()))
 			{
-				FGuid Replacement(0, 0, 0, 1);
-				while (Used.Contains(Replacement)) { ++Replacement.D; }
+				const FGuid Replacement = FNiagaraAdapter::MixedEventUsageId(Used);
 				if (!FNiagaraAdapter::RekeyEventHandler(Host, FGuid(), Replacement, Errors))
 				{
 					Gap(TEXT("cannot isolate the zero-id sibling"));
