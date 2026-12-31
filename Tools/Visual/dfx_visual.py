@@ -177,10 +177,8 @@ def write_video(run, out):
     return name
 
 
-def render_report(args):
-    candidate = read_run(args.capture)
-    base = read_run(args.baseline) if args.baseline else None
-    control = read_run(args.control) if args.control else None
+def score_captures(candidate, base, control, args, out=None):
+    """Score loaded manifests from their PNGs. Omitting out performs a read-only audit."""
     if control:
         require(base and base["asset"] == control["asset"], "Control must be a second capture of the baseline asset")
         require(control["dir"] not in (base["dir"], candidate["dir"]), "Use an independent control capture")
@@ -188,8 +186,8 @@ def render_report(args):
     if base:
         check_pair(base, candidate)
         require(base["dir"] != candidate["dir"], "Expected two independent captures")
-    out = Path(args.out).resolve()
-    out.mkdir(parents=True, exist_ok=False)
+    if out is not None:
+        out.mkdir(parents=True, exist_ok=False)
     rows = []
     first_pixels, changing = {}, set()
 
@@ -205,20 +203,21 @@ def render_report(args):
         rgb = pixel_data(candidate, i)
         check_motion("candidate", rgb)
         mask, signal = foreground(candidate, rgb, args.noise)
-        row = dict(index=i, time=record["time"], image=relative_url(frame_path(candidate, i), out),
-                   contrastSum=signal,
-                   **describe(rgb, mask))
+        row = dict(index=i, time=record["time"], contrastSum=signal, **describe(rgb, mask))
+        if out is not None:
+            row["image"] = relative_url(frame_path(candidate, i), out)
         if base:
             ref = pixel_data(base, i)
             check_motion("baseline", ref)
             ref_mask, _ = foreground(base, ref, args.noise)
-            row["baseline"] = relative_url(frame_path(base, i), out)
             row["reference"] = describe(ref, ref_mask)
             row["delta"], peaks = compare_frame(ref, rgb, ref_mask, mask, args)
-            row["heatmap"] = f"delta_{i:04d}.png"
-            intensity = np.clip(peaks * 5, 0, 255)
-            heat = np.stack((intensity, intensity * 3 // 5, intensity // 5), axis=-1)
-            Image.fromarray(heat.astype(np.uint8)).save(out / row["heatmap"])
+            if out is not None:
+                row["baseline"] = relative_url(frame_path(base, i), out)
+                row["heatmap"] = f"delta_{i:04d}.png"
+                intensity = np.clip(peaks * 5, 0, 255)
+                heat = np.stack((intensity, intensity * 3 // 5, intensity // 5), axis=-1)
+                Image.fromarray(heat.astype(np.uint8)).save(out / row["heatmap"])
             if control:
                 check = pixel_data(control, i)
                 check_motion("control", check)
@@ -244,12 +243,12 @@ def render_report(args):
             verdict, reason = "regression", "One or more frames exceed the selected thresholds"
         else:
             verdict, reason = "within-tolerance", "All frames are inside the selected thresholds"
-    keys = write_sheet(candidate, rows, out, args.tiles)
+
     def visible_span(field):
         active = [r["time"] for r in rows if (r[field] if field else r)["pixels"]]
         return [active[0], active[-1]]
 
-    report = {"version": 1, "verdict": verdict, "reason": reason, "asset": candidate["asset"],
+    return {"version": 1, "verdict": verdict, "reason": reason, "asset": candidate["asset"],
               "visibleSpan": visible_span(None), "baselineSpan": visible_span("reference") if base else None,
               "baseline": base["asset"] if base else None, "control": bool(control),
               "settings": {k: v for k, v in candidate.items() if k not in {"dir", "frames", "error"}},
@@ -259,7 +258,17 @@ def render_report(args):
               "firstFlaggedFrame": next((r["index"] for r in rows if r.get("delta", {}).get("failed")), None),
               "maxDifferenceFrame": max(range(len(rows)), key=lambda i: rows[i]["delta"]["peakError"])
                                     if base and any(r["delta"]["peakError"] for r in rows) else None,
-              "keyframes": keys, "frames": rows}
+              "frames": rows}
+
+
+def render_report(args):
+    candidate = read_run(args.capture)
+    base = read_run(args.baseline) if args.baseline else None
+    control = read_run(args.control) if args.control else None
+    out = Path(args.out).resolve()
+    report = score_captures(candidate, base, control, args, out)
+    verdict, reason, rows = report["verdict"], report["reason"], report["frames"]
+    report["keyframes"] = write_sheet(candidate, rows, out, args.tiles)
     if args.video:
         report["video"] = write_video(candidate, out)
     encoded = json.dumps(report, ensure_ascii=False, allow_nan=False)

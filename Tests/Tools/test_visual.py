@@ -5,6 +5,7 @@ import sys
 import shutil
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 from PIL import Image, ImageDraw
@@ -66,6 +67,17 @@ class VisualTests(unittest.TestCase):
         stream = json.loads(result)["streams"][0]
         self.assertEqual(stream["nb_frames"], "3")
         self.assertEqual(stream["r_frame_rate"], "15/1")
+
+    def test_readonly_scores_match_rendered_control(self):
+        a, a2, b = self.make_run("A"), self.make_run("A2"), self.make_run("B", brightness=201)
+        files = sorted(self.root.rglob("*"))
+        limits = SimpleNamespace(noise=6, max_mae=2, max_changed=.02, min_overlap=.97)
+        check = visual.score_captures(visual.read_run(b), visual.read_run(a), visual.read_run(a2), limits)
+        self.assertEqual(files, sorted(self.root.rglob("*")))
+        report = self.run_case(0, b, "--baseline", a, "--control", a2)
+        self.assertEqual(check["verdict"], report["verdict"])
+        for row, written in zip(check["frames"], report["frames"]):
+            self.assertEqual(row, {k: written[k] for k in row})
 
     def test_exact(self):
         data = self.run_case(0, self.make_run("B"), "--baseline", self.make_run("A"))
