@@ -24,11 +24,18 @@ namespace UE::DreamFX::Editor::Channel
 			: TEXT("/Script/Niagara.NiagaraDataInterfaceDataChannelRead"));
 	}
 
+	static bool CheckChannelBinding(UNiagaraDataInterface* DI, UNiagaraDataChannelAsset* Asset, bool bWriter, bool bInitialize);
+
 	static bool BoundInterface(UNiagaraNodeInput& Node, UNiagaraDataChannelAsset* Asset, bool bWriter, bool bInitialize)
 	{
 		const auto* Object = FindFProperty<FObjectProperty>(Node.GetClass(), TEXT("DataInterface"));
 		auto* DI = Object ? Cast<UNiagaraDataInterface>(Object->GetObjectPropertyValue_InContainer(&Node)) : nullptr;
-		if (!DI || DI->GetOuter() != &Node || DI->GetClass() != InterfaceClass(bWriter) || Node.IsExposed()) { return false; }
+		return DI && DI->GetOuter() == &Node && !Node.IsExposed() && CheckChannelBinding(DI, Asset, bWriter, bInitialize);
+	}
+
+	static bool CheckChannelBinding(UNiagaraDataInterface* DI, UNiagaraDataChannelAsset* Asset, bool bWriter, bool bInitialize)
+	{
+		if (!DI || DI->GetClass() != InterfaceClass(bWriter)) { return false; }
 		auto* Ref = FindFProperty<FObjectProperty>(DI->GetClass(), TEXT("Channel"));
 		if (!Ref || Ref->PropertyClass != UNiagaraDataChannelAsset::StaticClass()) { return false; }
 		auto Flag = [&](FName Name, bool Expected)
@@ -128,7 +135,9 @@ namespace UE::DreamFX::Editor::Channel
 		auto* Input = DICreator.CreateNode();
 		Input->Usage = ENiagaraInputNodeUsage::Parameter;
 		Input->ExposureOptions.bExposed = false;
-		Input->Input = FNiagaraVariable(FNiagaraTypeDefinition(Class), FName(*(TEXT("DFX_") + Script.GetName())));
+		// An unqualified name is prefixed only by the translator for standalone
+		// modules, leaving the compiler's object table unable to find the interface.
+		Input->Input = FNiagaraVariable(FNiagaraTypeDefinition(Class), FName(*(TEXT("Emitter.DFX_") + Script.GetName())));
 		Input->NodePosX = -640;
 		Input->NodePosY = 180;
 		DICreator.Finalize();
@@ -258,6 +267,13 @@ namespace UE::DreamFX::Editor::Channel
 		if (Status != ENiagaraScriptCompileStatus::NCS_UpToDate && Status != ENiagaraScriptCompileStatus::NCS_UpToDateWithWarnings)
 		{
 			Error = FString::Printf(TEXT("Consumer compile status %d: %s"), int32(Status), *Script.GetVMExecutableData().ErrorMsg);
+			return false;
+		}
+		const auto& Defaults = Script.GetCachedDefaultDataInterfaces();
+		if (Defaults.Num() != 1 || !CheckChannelBinding(Defaults[0].DataInterface.Get(), Channel, bWriter, false))
+		{
+			Error = FString::Printf(TEXT("Compiled %s did not retain its channel binding (%d defaults)."),
+				*Script.GetName(), Defaults.Num());
 			return false;
 		}
 		return true;
