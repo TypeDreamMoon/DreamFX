@@ -61,6 +61,15 @@ On top of that, the 55-case corpus compares "the asset built from a fixture" aga
 rebuilt from its export". That catches **symmetric loss**: something dropped identically on both
 sides of a text comparison, and therefore invisible to it.
 
+## SimCache coverage
+
+A valid cache can contain zero observed positions throughout the window. L3 reports
+such a pair as `unobservable` and counts it as undecidable. A missing capture, a
+partially recorded emitter or two emitters sharing a series invalidates the run.
+If only one side produces particles, the discrepancy remains visible. For mixed CPU
+and GPU effects an exact L3 verdict covers the observed channels only. Use the
+[frame comparison](../tools/visual-regression.md) to check GPU and material output.
+
 ## Three measurement lessons
 
 > **Warning:**
