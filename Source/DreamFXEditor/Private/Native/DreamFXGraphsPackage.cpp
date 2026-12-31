@@ -1,0 +1,209 @@
+#include "Native/DreamFXGraphsInternal.h"
+
+#include "Adapter/DreamFXNiagaraAdapter.h"
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "Misc/PackageName.h"
+#include "NiagaraEmitter.h"
+#include "NiagaraEmitterHandle.h"
+#include "NiagaraScript.h"
+#include "NiagaraSystem.h"
+#include "NiagaraSystemFactoryNew.h"
+#include "UObject/StrongObjectPtr.h"
+
+namespace UE::DreamFX::Editor::ScratchGraphs
+{
+	static bool ValidName(const FString& Name)
+	{
+		return !Name.IsEmpty() && Name.Len() < NAME_SIZE && !Name.Equals(TEXT("None"), ESearchCase::IgnoreCase)
+			&& FName::IsValidXName(Name, INVALID_OBJECTNAME_CHARACTERS);
+	}
+
+	static bool NewTarget(const FString& Path)
+	{
+		return Path.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive)
+			&& FPackageName::IsValidLongPackageName(Path) && ValidName(FPackageName::GetShortName(Path))
+			&& !FindPackage(nullptr, *Path) && !FPackageName::DoesPackageExist(Path);
+	}
+
+	struct FDeclaration
+	{
+		FString Owner;
+		FString Name;
+		FString Identity;
+		FObject Document;
+		UNiagaraScript* Script = nullptr;
+		FWriteContext Writer;
+	};
+
+	static bool Declare(UNiagaraSystem& System, TArray<FDeclaration>& Declarations, FString& Error)
+	{
+		// No view model is held across calls. The shell is always new and may have empty stacks.
+		TMap<FString, UNiagaraScratchPadContainer*> Containers;
+		for (const FDeclaration& Decl : Declarations)
+		{
+			if (Decl.Owner == TEXT("system") || Containers.Contains(Decl.Owner)) { continue; }
+			const FString EmitterName = Decl.Owner.RightChop(8);
+			TArray<FString> Errors;
+			if (!FNiagaraAdapter::AddEmitter(&System, FName(*EmitterName), Errors))
+			{
+				Error = Decl.Owner + TEXT(": ") + FString::Join(Errors, TEXT(" / "));
+				return false;
+			}
+			for (const FNiagaraEmitterHandle& Handle : System.GetEmitterHandles())
+			{
+				if (Handle.GetName().ToString() != EmitterName) { continue; }
+				FVersionedNiagaraEmitterData* Data = Handle.GetInstance().GetEmitterData();
+				if (Data && Data->ScratchPads) { Containers.Add(Decl.Owner, Data->ScratchPads); }
+			}
+			if (!Containers.Contains(Decl.Owner))
+			{
+				Error = TEXT("Cannot create exact Scratch Pad owner ") + Decl.Owner;
+				return false;
+			}
+		}
+		for (FDeclaration& Decl : Declarations)
+		{
+			UNiagaraScratchPadContainer* Container = Containers.FindRef(Decl.Owner);
+			UObject* Outer = Container ? static_cast<UObject*>(Container) : &System;
+			if (FindObject<UObject>(Outer, *Decl.Name))
+			{
+				Error = TEXT("Private name already in use: ") + Decl.Identity;
+				return false;
+			}
+			Decl.Script = NewObject<UNiagaraScript>(Outer, FName(*Decl.Name), RF_Transactional);
+			if (Container) { Container->Scripts.Add(Decl.Script); }
+			else { System.ScratchPadScripts.Add(Decl.Script); }
+		}
+		return true;
+	}
+
+	static bool Rebuild(TArray<FDeclaration>& Declarations, FString& Error)
+	{
+		for (FDeclaration& Decl : Declarations)
+		{
+			for (const FDeclaration& Peer : Declarations)
+			{
+				if (&Peer != &Decl && (Peer.Owner == Decl.Owner || Peer.Owner == TEXT("system")))
+				{
+					Decl.Writer.Scripts.Add(Peer.Identity, Peer.Script);
+				}
+			}
+			if (!Decl.Writer.Populate(*Decl.Script, Decl.Document))
+			{
+				Error = Decl.Identity + TEXT(": ") + Decl.Writer.Error;
+				return false;
+			}
+		}
+		for (FDeclaration& Decl : Declarations)
+		{
+			if (!Decl.Writer.Check(*Decl.Script, Decl.Document))
+			{
+				Error = Decl.Identity + TEXT(": ") + Decl.Writer.Error;
+				return false;
+			}
+		}
+		return true;
+	}
+
+	bool RestoreGraphs(const FObject& Request, const FObject& Result, FString& Error)
+	{
+		Result->SetBoolField(TEXT("saved"), false);
+		Result->SetStringField(TEXT("scope"), TEXT("scratchScriptsOnly"));
+		const TSharedPtr<FJsonObject>* Catalog = nullptr;
+		const FArray* Graphs = nullptr;
+		const FArray* Gaps = nullptr;
+		bool bSave = false;
+		FString Target;
+		if (!Request->TryGetObjectField(TEXT("catalog"), Catalog)
+			|| !(*Catalog)->TryGetArrayField(TEXT("graphs"), Graphs) || Graphs->IsEmpty() || Graphs->Num() > 128
+			|| !(*Catalog)->TryGetArrayField(TEXT("gaps"), Gaps) || Gaps->Num()
+			|| (Request->HasField(TEXT("save")) && (!Request->HasTypedField<EJson::Boolean>(TEXT("save"))
+				|| !Request->TryGetBoolField(TEXT("save"), bSave))))
+		{
+			Error = TEXT("Provide a complete graph catalog with 1-128 scripts, no catalog gaps and an optional Boolean save flag.");
+			return false;
+		}
+		if (bSave && (!Request->TryGetStringField(TEXT("target"), Target) || !NewTarget(Target)))
+		{
+			Error = TEXT("Saving requires an unused /Game package path. Existing and unsaved targets are protected.");
+			return false;
+		}
+
+		TArray<FDeclaration> Declarations;
+		TSet<FString> Identities;
+		for (const FValue& Entry : *Graphs)
+		{
+			if (!Entry || Entry->Type != EJson::Object) { Error = TEXT("Invalid graph declaration."); return false; }
+			const FObject Row = Entry->AsObject().ToSharedRef();
+			FString Owner, Name;
+			if (!Row->TryGetStringField(TEXT("owner"), Owner) || !Row->TryGetStringField(TEXT("name"), Name)
+				|| !ValidName(Name) || (Owner != TEXT("system") && (!Owner.StartsWith(TEXT("emitter:"), ESearchCase::CaseSensitive)
+					|| !ValidName(Owner.RightChop(8)))))
+			{
+				Error = TEXT("Invalid name or owner. Only system and emitter:<name> can be created.");
+				return false;
+			}
+			const FString Identity = TEXT("private:") + Owner + TEXT("/") + Name;
+			if (Identities.Contains(Identity.ToLower()))
+			{
+				Error = TEXT("Ambiguous private declaration ") + Identity;
+				return false;
+			}
+			Identities.Add(Identity.ToLower());
+			Declarations.Add({ Owner, Name, Identity, Row, nullptr, {} });
+		}
+
+		// Compile in an isolated object first. Failed validation, unknown nodes and translation
+		// errors leave no package, no registry entry and no new file at the requested destination.
+		TStrongObjectPtr<UNiagaraSystem> System(NewObject<UNiagaraSystem>(GetTransientPackage(), NAME_None, RF_Transactional));
+		UNiagaraSystemFactoryNew::InitializeSystem(System.Get(), true);
+		if (!Declare(*System.Get(), Declarations, Error) || !Rebuild(Declarations, Error)) { return false; }
+		TArray<FString> Errors;
+		FCompileStateInfo State;
+		if (!FNiagaraAdapter::CompileAndWait(System.Get(), false, State, Errors) || State.bIsStale || State.bHasErrors)
+		{
+			Error = TEXT("Scratch Pad container compile failed: ") + State.StatusName + TEXT(" ") + FString::Join(Errors, TEXT(" / "));
+			return false;
+		}
+		if (!ReadScratchGraphs(*System.Get(), Result, Error)) { return false; }
+		const auto& Restored = Result->GetArrayField(TEXT("graphs"));
+		if (Restored.Num() != Declarations.Num() || Result->GetArrayField(TEXT("gaps")).Num())
+		{
+			Error = TEXT("Scratch Pad owner catalog changed after compilation.");
+			return false;
+		}
+		for (const auto& Entry : Restored)
+		{
+			const auto& Row = Entry->AsObject();
+			const FString Owner = Row->GetStringField(TEXT("owner"));
+			const FString Name = Row->GetStringField(TEXT("name"));
+			const auto* Decl = Declarations.FindByPredicate([&](const FDeclaration& D) { return D.Owner == Owner && D.Name == Name; });
+			if (!Decl || Row->GetArrayField(TEXT("gaps")).Num()
+				|| !FJsonValue::CompareEqual(*Row->TryGetField(TEXT("graph")), *Decl->Document->TryGetField(TEXT("graph"))))
+			{
+				Error = TEXT("Semantic graph changed after system compile: ") + Owner + TEXT("/") + Name;
+				return false;
+			}
+		}
+		Result->SetStringField(TEXT("compileStatus"), State.StatusName);
+		if (!bSave) { return true; }
+		if (!NewTarget(Target)) { Error = TEXT("The target was claimed during graph compilation."); return false; }
+		UPackage* Package = CreatePackage(*Target);
+		const FString Asset = FPackageName::GetShortName(Target);
+		if (!Package || !System->Rename(*Asset, Package, REN_DontCreateRedirectors | REN_NonTransactional | REN_DoNotDirty))
+		{
+			Error = TEXT("Could not move the verified container into its new package.");
+			return false;
+		}
+		System->SetFlags(RF_Public | RF_Standalone);
+		Result->SetStringField(TEXT("asset"), System->GetPathName());
+		if (FPackageName::DoesPackageExist(Target) || !FNiagaraAdapter::SaveSystem(System.Get(), Errors))
+		{
+			Error = TEXT("Save failed. The new container remains in memory: ") + Target + TEXT(" ") + FString::Join(Errors, TEXT(" / "));
+			return false;
+		}
+		FAssetRegistryModule::AssetCreated(System.Get());
+		Result->SetBoolField(TEXT("saved"), true);
+		return true;
+	}
+}

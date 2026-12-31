@@ -38,3 +38,23 @@ is saved by this entry point. Ordinary module generation remains unchanged.
 
 `DreamFX.Native.Graphs.Vortex` checks unknown nodes, a broken wire, conflicting source
 forms, recovery, the native input default and native wire counts.
+
+## Restoring the script catalog
+
+`restoreGraphs` accepts the entire result of `readGraph` as `catalog`. By default it
+builds and compiles a transient system. To save, explicitly send `save: true` and
+`target` with a new package name under `/Game/`. The response includes `saved`,
+`compileStatus` on success and `scope: "scratchScriptsOnly"`.
+
+This creates a **script container**. It contains the declared system scripts and blank
+emitter owners for the declared emitter scripts. It does not copy system settings,
+module stacks, renderer configuration or runtime bindings. Never replace an effect
+with the container. The normal managed rebuild and loss review still apply to effects.
+Inherited scripts require their original parents and remain inspection-only.
+
+The catalog must contain 1–128 full documents, with unambiguous names within each
+owner. The action rejects a catalog with gaps and checks the destination again after
+compilation. Invalid input and translation errors create no target package. If saving
+itself fails, the error identifies the new in-memory container for inspection.
+`DreamFX.Native.Graphs.CompileRecovery` verifies two translation failures followed
+by a clean transient compile.

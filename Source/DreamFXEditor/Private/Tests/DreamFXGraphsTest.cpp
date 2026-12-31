@@ -4,6 +4,7 @@
 
 #include "Native/DreamFXGraphs.h"
 #include "DreamFXParser.h"
+#include "Misc/PackageName.h"
 #include "Generation/DreamFXGenerator.h"
 #include "Generation/DreamFXGraphSurgeon.h"
 #include "Generation/DreamFXModuleGenerator.h"
@@ -177,6 +178,82 @@ bool FDreamFXRestoreScratchVortex::RunTest(const FString& Parameters)
 		}
 	}
 	TestEqual(TEXT("native wires agree"), Inputs, Original->GetIntegerField(TEXT("edgeCount")));
+	return true;
+}
+
+namespace UE::DreamFX::Editor::ScratchTests
+{
+	static TSharedPtr<FJsonObject> Refetch(const TSharedRef<FJsonObject>& Input)
+	{
+		TSharedPtr<FJsonObject> Output;
+		FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text(Input)), Output);
+		return Output;
+	}
+
+	static TSharedPtr<FJsonObject> HlslProperties(const TSharedRef<FJsonObject>& Document)
+	{
+		for (const auto& Item : Document->GetObjectField(TEXT("graph"))->GetArrayField(TEXT("nodes")))
+		{
+			const auto& Props = Item->AsObject()->GetObjectField(TEXT("properties"));
+			if (Props->HasField(TEXT("CustomHlsl"))) { return Props; }
+		}
+		return nullptr;
+	}
+
+	static TSharedRef<FJsonObject> Catalog(const TArray<TSharedPtr<FJsonValue>>& Scripts)
+	{
+		auto Result = MakeShared<FJsonObject>();
+		Result->SetArrayField(TEXT("graphs"), Scripts);
+		Result->SetArrayField(TEXT("gaps"), TArray<TSharedPtr<FJsonValue>>{});
+		return Result;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXScratchRecovery,
+	"DreamFX.Native.Graphs.CompileRecovery",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXScratchRecovery::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	const auto Document = MakeShared<FJsonObject>();
+	if (!ScratchTests::Vortex(*this, Document)) { return false; }
+	const auto Props = ScratchTests::HlslProperties(Document);
+	if (!Props) { AddError(TEXT("Missing HLSL node.")); return false; }
+	const FString Good = Props->GetStringField(TEXT("CustomHlsl"));
+	const FString Target = TEXT("/Game/DreamFXAutomation/NS_ScratchRecovery_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	auto Request = MakeShared<FJsonObject>();
+	Request->SetStringField(TEXT("action"), TEXT("restoreGraphs"));
+	Request->SetStringField(TEXT("target"), Target);
+	Request->SetBoolField(TEXT("save"), true);
+	const auto Row = MakeShared<FJsonValueObject>(Document);
+	Request->SetObjectField(TEXT("catalog"), ScratchTests::Catalog({ Row, Row }));
+	FString Error;
+	TestFalse(TEXT("duplicate owner blocked"), RunGraphAction(Request, MakeShared<FJsonObject>(), Error));
+	TestTrue(TEXT("duplicate identity reported"), Error.Contains(TEXT("Ambiguous")));
+	Request->SetObjectField(TEXT("catalog"), ScratchTests::Catalog({ Row }));
+	Props->SetStringField(TEXT("CustomHlsl"), Good + TEXT("\nDreamFXMissingSwirlFunction();"));
+	AddExpectedError(TEXT("DreamFXMissingSwirlFunction|Error compiling|Compile failed|Vector VM|向量VM"),
+		EAutomationExpectedErrorFlags::Contains, 0);
+	for (int32 Attempt = 0; Attempt < 2; ++Attempt)
+	{
+		const auto Failure = MakeShared<FJsonObject>();
+		TestFalse(TEXT("broken HLSL blocked"), RunGraphAction(Request, Failure, Error));
+		if (!TestTrue(TEXT("failed during compile"), Error.Contains(TEXT("Compile failed"))))
+		{
+			AddError(TEXT("Unexpected restore failure: ") + Error);
+			return false;
+		}
+		TestFalse(TEXT("no false success"), Failure->GetBoolField(TEXT("saved")));
+		TestFalse(TEXT("no file"), FPackageName::DoesPackageExist(Target));
+		TestNull(TEXT("failed compile does not allocate target"), FindPackage(nullptr, *Target));
+	}
+	Props->SetStringField(TEXT("CustomHlsl"), Good);
+	Request->RemoveField(TEXT("save"));
+	const auto Result = MakeShared<FJsonObject>();
+	if (!RunGraphAction(Request, Result, Error)) { AddError(Error); return false; }
+	TestFalse(TEXT("transient by default"), Result->GetBoolField(TEXT("saved")));
+	TestNull(TEXT("preview does not allocate target"), FindPackage(nullptr, *Target));
 	return true;
 }
 

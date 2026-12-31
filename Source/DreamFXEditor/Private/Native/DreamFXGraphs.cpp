@@ -361,6 +361,7 @@ namespace UE::DreamFX::Editor
 			Error = TEXT("Provide a graph action on the game thread.");
 			return false;
 		}
+		if (Action == TEXT("restoreGraphs")) { return RestoreGraphs(Request, Result, Error); }
 		const bool bOutline = Action == TEXT("graphOutline");
 		if ((!bOutline && Action != TEXT("readGraph")) || !Request->TryGetStringField(TEXT("asset"), Asset))
 		{
