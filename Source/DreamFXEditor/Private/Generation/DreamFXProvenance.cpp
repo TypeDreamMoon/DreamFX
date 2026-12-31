@@ -148,6 +148,16 @@ namespace UE::DreamFX::Editor
 		return true;
 	}
 
+	void FProvenance::InvalidateBuild(UObject* Asset)
+	{
+		if (FMetaData* MetaData = GetPackageMetaData(Asset); MetaData && MetaData->HasValue(Asset, KeySourceHash))
+		{
+			MetaData->SetValue(Asset, KeySourceHash, TEXT(""));
+			MetaData->RemoveValue(Asset, KeyGenerator);
+			MetaData->RemoveValue(Asset, KeyPlanDigest);
+		}
+	}
+
 	void FProvenance::Clear(UObject* Asset)
 	{
 		if (FMetaData* MetaData = GetPackageMetaData(Asset))

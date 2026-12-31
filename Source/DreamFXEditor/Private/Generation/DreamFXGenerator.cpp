@@ -5286,7 +5286,7 @@ namespace UE::DreamFX::Editor
 			FLossReview Review;
 			if (Pending.Options.bSave || Pending.Options.bSafetyPreflight)
 			{
-				if ((!Pending.Options.ConfirmedLossId.IsEmpty() && Diagnostics.HasErrors())
+				if (Diagnostics.HasErrors()
 					|| !FBuildSafetyGate::CheckBeforeSave(System, Pending.PreBuildFacts, Pending.Declared,
 						Pending.Options, Review, System->GetOutermost()->GetName(), Pending.SourceFilePath,
 						Pending.SourceHash, Pending.HeaderLocation, Diagnostics))
@@ -5319,12 +5319,23 @@ namespace UE::DreamFX::Editor
 				}
 			}
 
+			if (Diagnostics.HasErrors()) { return false; }
+			FProvenanceStamp Previous;
+			const bool bPreviouslyManaged = Pending.Options.bSave && FProvenance::Read(System, Previous);
 			FProvenance::Write(System, Stamp);
 			if (Pending.Options.bSave)
 			{
 				Errors.Reset();
 				if (!FNiagaraAdapter::SaveSystem(System, Errors))
 				{
+					// SavePackage needs the new stamp inside the package. On failure the
+					// unsaved object must not pass a hash hit or acquire a new source owner.
+					if (bPreviouslyManaged)
+					{
+						FProvenance::Write(System, Previous);
+						FProvenance::InvalidateBuild(System);
+					}
+					else { FProvenance::Clear(System); }
 					ReportAdapterErrors(Errors, TEXT("DFX5030"), Pending.HeaderLocation, Diagnostics);
 					return false;
 				}
