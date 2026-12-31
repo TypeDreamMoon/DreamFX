@@ -6,18 +6,21 @@
 #include "Decompiler/DreamFXDecompiler.h"
 #include "Diff/DreamFXAssetFacts.h"
 #include "DreamFXParser.h"
+#include "Engine/World.h"
+#include "FXSystem.h"
 #include "Generation/DreamFXGenerator.h"
 #include "Interfaces/IPluginManager.h"
 #include "Misc/App.h"
 #include "Misc/FileHelper.h"
 #include "Misc/ScopeExit.h"
+#include "NiagaraComponent.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraEmitterInstance.h"
 #include "NiagaraScript.h"
 #include "NiagaraSystem.h"
 #include "NiagaraSystemInstance.h"
-#include "NiagaraWorldManager.h"
+#include "NiagaraSystemInstanceController.h"
 #include "PreviewScene.h"
 #include "UObject/GCObjectScopeGuard.h"
 #include "UObject/Package.h"
@@ -41,33 +44,53 @@ namespace UE::DreamFX::Editor::EventPairTests
 		}
 		FPreviewScene Scene(FPreviewScene::ConstructionValues().SetTransactional(false));
 		UWorld* World = Scene.GetWorld();
-		FNiagaraSystemInstancePtr Instance;
-		if (!World || !FNiagaraWorldManager::Get(World)
-			|| !FNiagaraSystemInstance::AllocateSystemInstance(Instance, *World, System) || !Instance)
+		if (!Test.TestTrue(TEXT("S07 has a private preview scene"), World && World->Scene)) { return false; }
+		if (!World->FXSystem)
 		{
-			Test.AddError(TEXT("Could not create a Niagara CPU simulation."));
-			return false;
+			World->FXSystem = FFXSystemInterface::Create(World->GetFeatureLevel(), World->Scene);
 		}
+		if (!World->FXSystem) { Test.AddError(TEXT("S07 could not initialize preview FX.")); return false; }
+
+		// Bind the component's override store and owner parameters as normal play does.
+		// A bare system instance has neither, and can complete on the very first tick.
+		UNiagaraComponent* Component = NewObject<UNiagaraComponent>(World);
+		Component->SetAutoActivate(false);
+		Component->SetForceSolo(true);
+		Component->SetAllowScalability(false);
+		Component->SetAsset(&System);
+		Scene.AddComponent(Component, FTransform::Identity);
 		ON_SCOPE_EXIT
 		{
-			Instance->Deactivate(true);
-			FNiagaraSystemInstance::DeallocateSystemInstance(Instance);
+			// The next edit rebuilds this exact asset. Release all bindings before
+			// leaving the preview world so it cannot keep a previous simulation live.
+			Component->DeactivateImmediate();
+			Component->SetAsset(nullptr);
+			Scene.RemoveComponent(Component);
 		};
-		Instance->Init(/*bInForceSolo=*/true);
-		Instance->Activate();
-		if (Instance->GetEmitters().Num() != 2 || Instance->IsComplete())
-		{
-			Test.AddError(FString::Printf(TEXT("S07 activation failed: state=%d emitters=%d"),
-				static_cast<int32>(Instance->GetActualExecutionState()), Instance->GetEmitters().Num()));
-			return false;
-		}
+		Component->Activate(true);
+		if (!Test.TestTrue(TEXT("S07 Niagara component activated"), Component->IsActive())) { return false; }
+
 		FString History;
 		for (int32 Frame = 0; Frame < 12; ++Frame)
 		{
-			Instance->AdvanceSimulation(1, 1.f / 60.f);
-			Instance->WaitForConcurrentTickAndFinalize();
-			int32 Receiver = 0;
-			int32 Source = 0;
+			Component->AdvanceSimulation(1, 1.f / 60.f);
+			const auto Controller = Component->GetSystemInstanceController();
+			if (!Controller || !Controller->IsValid() || !Controller->IsSolo())
+			{
+				Test.AddError(FString::Printf(TEXT("S07 lost its solo controller at frame %d.%s"), Frame, *History));
+				return false;
+			}
+			Controller->WaitForConcurrentTickAndFinalize();
+			const FNiagaraSystemInstance* Instance = Controller->IsValid() && Controller->IsSolo()
+				? Controller->GetSoloSystemInstance() : nullptr;
+			if (!Instance || Instance->GetEmitters().Num() != 2)
+			{
+				Test.AddError(FString::Printf(TEXT("S07 needs two live emitters at frame %d.%s"), Frame, *History));
+				return false;
+			}
+			History += FString::Printf(TEXT(" age=%.4f"), Instance->GetAge());
+			int32 Receiver = INDEX_NONE;
+			int32 Source = INDEX_NONE;
 			for (const FNiagaraEmitterInstanceRef& Emitter : Instance->GetEmitters())
 			{
 				const FName Name = Emitter->GetEmitterHandle().GetName();
@@ -75,6 +98,11 @@ namespace UE::DreamFX::Editor::EventPairTests
 					static_cast<int32>(Emitter->GetExecutionState()), Emitter->GetNumParticles());
 				if (Name == TEXT("Receiver")) { Receiver = Emitter->GetNumParticles(); }
 				if (Name == TEXT("Source")) { Source = Emitter->GetNumParticles(); }
+			}
+			if (Receiver == INDEX_NONE || Source == INDEX_NONE)
+			{
+				Test.AddError(TEXT("Missing named receiver or source.") + History);
+				return false;
 			}
 			if (Receiver > 0)
 			{

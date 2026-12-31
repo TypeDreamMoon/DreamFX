@@ -169,7 +169,9 @@ receiver first. Both stacks consume LocationEvent with different spawn counts an
 scales. Asset facts include the native configuration and separate rapid iteration and compiled
 facts by script order. `DreamFX.Events.Pair` checks the assets, editing and failure recovery.
 Run `DreamFX.Events.PairRuntime` on a rendering RHI for the actual CPU simulation.
-Unreal 5.8 refuses Niagara activation with `-NullRHI` even for CPU scripts. It expects the first
+Unreal 5.8 refuses Niagara activation with `-NullRHI` even for CPU scripts. Each measurement
+activates a solo `UNiagaraComponent` in a private preview world and advances it at 60 Hz.
+The receiver has no independent spawner. The test expects the first
 batch of three events to spawn nine particles, then twelve after changing and reordering the
 second handler, then three after removing it. `DreamFX.Incremental.Equivalence.Relay` adds
 saved-package reloads and compares incremental writes to full builds. `DreamFX.Events.Routes`
