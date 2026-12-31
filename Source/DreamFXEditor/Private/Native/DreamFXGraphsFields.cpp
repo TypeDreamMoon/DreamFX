@@ -28,7 +28,10 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			TEXT("/Script/NiagaraEditor.NiagaraNodeFunctionCall"),
 			TEXT("/Script/NiagaraEditor.NiagaraNodeIf"),
 			TEXT("/Script/NiagaraEditor.NiagaraNodeStaticSwitch"),
-			TEXT("/Script/NiagaraEditor.NiagaraNodeSelect")
+			TEXT("/Script/NiagaraEditor.NiagaraNodeSelect"),
+			TEXT("/Script/NiagaraEditor.NiagaraNodeConvert"),
+			TEXT("/Script/NiagaraEditor.NiagaraNodeUsageSelector"),
+			TEXT("/Script/NiagaraEditor.NiagaraNodeSimTargetSelector")
 		};
 		return Paths.Contains(ClassPath);
 	}

@@ -91,3 +91,12 @@ or their defaults fail post-compile comparison.
 `DreamFX.Native.Graphs.PrivateFunction` exercises a forward call to a private
 function with a Boolean switch, a self-cycle, a bad owner and recovery.
 A dynamic input is also part of the four-generation package test.
+
+## Conversions and simulation selectors
+
+Convert nodes preserve ordered sub-property paths, pin references, type flags and
+property IDs. Invalid components, mistyped endpoints and duplicate destinations
+are rejected. The component regression extracts Y from a float3 and also attempts
+to read a missing component. Usage and simulation-target selectors preserve every
+option. A standalone function compile uses the CPU branch. A GPU consumer still
+requires separate shader and image checks.

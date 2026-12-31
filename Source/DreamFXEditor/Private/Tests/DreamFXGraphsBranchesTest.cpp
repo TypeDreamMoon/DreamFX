@@ -6,6 +6,8 @@
 #include "EdGraph/EdGraphPin.h"
 #include "NiagaraGraph.h"
 #include "NiagaraNodeOp.h"
+#include "NiagaraNodeInput.h"
+#include "Generation/DreamFXGraphSurgeon.h"
 #include "NiagaraNodeFunctionCall.h"
 #include "NiagaraSystem.h"
 #include "NiagaraNodeOutput.h"
@@ -104,7 +106,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXGraphBranches,
 bool FDreamFXGraphBranches::RunTest(const FString& Parameters)
 {
 	using namespace UE::DreamFX::Editor;
-	for (const FString Kind : { FString(TEXT("If")), FString(TEXT("Select")), FString(TEXT("StaticSwitch")) })
+	for (const FString Kind : { FString(TEXT("If")), FString(TEXT("Select")), FString(TEXT("StaticSwitch")),
+		FString(TEXT("SimTargetSelector")), FString(TEXT("UsageSelector")) })
 	{
 		UNiagaraScript* Script = NewObject<UNiagaraScript>();
 		FGCObjectScopeGuard Guard(Script);
@@ -114,7 +117,7 @@ bool FDreamFXGraphBranches::RunTest(const FString& Parameters)
 		const int32 First = Kind == TEXT("If") ? 1 : 0;
 		Branch->GetInputPin(First)->DefaultValue = TEXT("3.25");
 		Branch->GetInputPin(First + 1)->DefaultValue = TEXT("7.5");
-		if (Kind != TEXT("StaticSwitch"))
+		if (Kind == TEXT("If") || Kind == TEXT("Select"))
 		{
 			FGraphNodeCreator<UNiagaraNodeOp> Creator(*Graph);
 			auto* Invert = Creator.CreateNode();
@@ -216,6 +219,66 @@ bool FDreamFXGraphPrivateCall::RunTest(const FString& Parameters)
 	if (!RunGraphAction(Request, Result, Error)) { AddError(Error); return false; }
 	TestTrue(TEXT("private reference and switch pins intact"),
 		FJsonValue::CompareEqual(*Input->TryGetField(TEXT("graphs")), *Result->TryGetField(TEXT("graphs"))));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXGraphConvert,
+	"DreamFX.Native.Graphs.ConvertComponent",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXGraphConvert::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	FString Error;
+	auto Surgeon = FGraphSurgeon::Create(Error);
+	if (!Surgeon) { AddError(Error); return false; }
+	auto* Script = NewObject<UNiagaraScript>();
+	FGCObjectScopeGuard Guard(Script);
+	auto* Graph = BranchTests::Function(*Script);
+	FGraphNodeCreator<UNiagaraNodeInput> Creator(*Graph);
+	auto* Input = Creator.CreateNode();
+	Input->Usage = ENiagaraInputNodeUsage::Parameter;
+	Input->Input = FNiagaraVariable(FNiagaraTypeDefinition::GetVec3Def(), TEXT("Axis"));
+	Creator.Finalize();
+	UClass* Class = FindObject<UClass>(nullptr, TEXT("/Script/NiagaraEditor.NiagaraNodeConvert"));
+	if (!Class || !Class->IsChildOf(UNiagaraNode::StaticClass())) { AddError(TEXT("Missing Convert.")); return false; }
+	auto* Convert = NewObject<UNiagaraNode>(Graph, Class, NAME_None, RF_Transactional);
+	Graph->AddNode(Convert, false, false);
+	Convert->CreateNewGuid();
+	Convert->PostPlacedNewNode();
+	Convert->AllocateDefaultPins();
+	auto* Vector = Surgeon->AddTypedPin(*Convert, EGPD_Input, FNiagaraTypeDefinition::GetVec3Def(), TEXT("Axis"));
+	auto* Scalar = Surgeon->AddTypedPin(*Convert, EGPD_Output, FNiagaraTypeDefinition::GetFloatDef(), TEXT("Y"));
+	if (!Vector || !Scalar) { AddError(TEXT("Missing convert ports.")); return false; }
+	const auto* Connections = FindFProperty<FArrayProperty>(Class, TEXT("Connections"));
+	const auto* Row = Connections ? CastField<FStructProperty>(Connections->Inner) : nullptr;
+	if (!Row) { AddError(TEXT("Missing component connection schema.")); return false; }
+	FScriptArrayHelper Rows(Connections, Connections->ContainerPtrToValuePtr<void>(Convert));
+	Rows.Resize(1);
+	const auto Connect = [&](const TCHAR* Side, UEdGraphPin* Pin, FName Part)
+	{
+		const auto* Id = FindFProperty<FStructProperty>(Row->Struct, FName(*(FString(Side) + TEXT("PinId"))));
+		const auto* Path = FindFProperty<FArrayProperty>(Row->Struct, FName(*(FString(Side) + TEXT("Path"))));
+		if (!Id || Id->Struct != TBaseStructure<FGuid>::Get() || !Path || !CastField<FNameProperty>(Path->Inner)) { return false; }
+		*Id->ContainerPtrToValuePtr<FGuid>(Rows.GetRawPtr(0)) = Pin->PinId;
+		*Path->ContainerPtrToValuePtr<TArray<FName>>(Rows.GetRawPtr(0)) = { Part };
+		return true;
+	};
+	if (!Connect(TEXT("Source"), Vector, TEXT("Y")) || !Connect(TEXT("Destination"), Scalar, TEXT("Value")))
+	{
+		AddError(TEXT("Invalid component path schema."));
+		return false;
+	}
+	Input->GetOutputPin(0)->MakeLinkTo(Vector);
+	Scalar->MakeLinkTo(BranchTests::Output(*Graph)->GetInputPin(0));
+	Graph->NotifyGraphChanged();
+	const auto Good = MakeShared<FJsonObject>();
+	if (!ReadScriptGraph(*Script, TEXT("standalone"), Good, Error)) { AddError(Error); return false; }
+	if (!Connect(TEXT("Source"), Vector, TEXT("Unknown"))) { return false; }
+	const auto Broken = MakeShared<FJsonObject>();
+	if (!ReadScriptGraph(*Script, TEXT("standalone"), Broken, Error)) { AddError(Error); return false; }
+	TestFalse(TEXT("unknown vector component rejected"), RestoreScriptGraph(*NewObject<UNiagaraScript>(), Broken, Error));
+	if (!RestoreScriptGraph(*NewObject<UNiagaraScript>(), Good, Error)) { AddError(Error); return false; }
 	return true;
 }
 

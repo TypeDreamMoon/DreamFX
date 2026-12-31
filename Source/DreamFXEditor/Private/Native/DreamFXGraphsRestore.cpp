@@ -168,6 +168,8 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		if (Ids.Num() != Vars.Num()) { return false; }
 		const int32 Options = Count->GetPropertyValue_InContainer(&Node);
 		if (Options < 1 || Options > 4096) { return false; }
+		if (ClassName == TEXT("NiagaraNodeSimTargetSelector") && Options != 2) { return false; }
+		if (ClassName == TEXT("NiagaraNodeUsageSelector") && Options != int32(ENiagaraScriptGroup::Max)) { return false; }
 		const int32 Selector = Options * Vars.Num();
 		const bool bHasSelector = OutputOffset == Selector + 1;
 		if (ClassName == TEXT("NiagaraNodeSelect"))
@@ -189,6 +191,50 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			}
 		}
 		return true;
+	}
+
+	static bool ValidateConvert(UNiagaraNode& Node)
+	{
+		const auto* Connections = FindFProperty<FArrayProperty>(Node.GetClass(), TEXT("Connections"));
+		const auto* Row = Connections ? CastField<FStructProperty>(Connections->Inner) : nullptr;
+		if (!Row || Row->Struct->GetFName() != TEXT("NiagaraConvertConnection")) { return false; }
+		const auto* Schema = GetDefault<UEdGraphSchema_Niagara>();
+		TSet<FString> Destinations;
+		auto Endpoint = [&](const void* Data, EEdGraphPinDirection Direction, FNiagaraTypeDefinition& Type)
+		{
+			const bool bSource = Direction == EGPD_Input;
+			const auto* Id = FindFProperty<FStructProperty>(Row->Struct, bSource ? TEXT("SourcePinId") : TEXT("DestinationPinId"));
+			const auto* Path = FindFProperty<FArrayProperty>(Row->Struct, bSource ? TEXT("SourcePath") : TEXT("DestinationPath"));
+			if (!Id || Id->Struct != TBaseStructure<FGuid>::Get() || !Path || !CastField<FNameProperty>(Path->Inner)) { return false; }
+			const FGuid PinId = *Id->ContainerPtrToValuePtr<FGuid>(Data);
+			const auto* Pin = Node.Pins.FindByPredicate([&](const UEdGraphPin* Candidate) { return Candidate->PinId == PinId; });
+			if (!Pin || (*Pin)->Direction != Direction || (*Pin)->PinType.PinSubCategory == TEXT("DynamicAddPin")) { return false; }
+			Type = UEdGraphSchema_Niagara::PinToTypeDefinition(*Pin);
+			FString Key = PinId.ToString();
+			for (FName Part : *Path->ContainerPtrToValuePtr<TArray<FName>>(Data))
+			{
+				const auto* Struct = Type.GetScriptStruct();
+				const auto* Property = Struct ? Struct->FindPropertyByName(Part) : nullptr;
+				if (!Property || !Schema->IsValidNiagaraPropertyType(Property)) { return false; }
+				Type = Schema->GetTypeDefForProperty(Property);
+				Key += TEXT("/") + Part.ToString();
+			}
+			if (!bSource)
+			{
+				if (Destinations.Contains(Key)) { return false; }
+				Destinations.Add(Key);
+			}
+			return Type.IsValid();
+		};
+		FScriptArrayHelper Rows(Connections, Connections->ContainerPtrToValuePtr<void>(&Node));
+		for (int32 I = 0; I < Rows.Num(); ++I)
+		{
+			FNiagaraTypeDefinition Source, Destination;
+			if (!Endpoint(Rows.GetRawPtr(I), EGPD_Input, Source) || !Endpoint(Rows.GetRawPtr(I), EGPD_Output, Destination)
+				|| (!FNiagaraTypeDefinition::TypesAreAssignable(Destination, Source)
+					&& !FNiagaraTypeDefinition::IsLossyConversion(Source, Destination))) { return false; }
+		}
+		return Rows.Num() > 0;
 	}
 
 	static bool ValidateNode(UNiagaraNode& Node, const UNiagaraScript& Script, int32& Outputs)
@@ -249,6 +295,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 				if (Probe->Pins[I]->Direction != Node.Pins[I]->Direction || Probe->Pins[I]->PinName != Node.Pins[I]->PinName) { return false; }
 			}
 		}
+		else if (Node.GetClass()->GetName() == TEXT("NiagaraNodeConvert")) { return ValidateConvert(Node); }
 		else if (Node.GetClass()->FindPropertyByName(TEXT("OutputVars")))
 		{
 			return ValidateBranch(Node);
