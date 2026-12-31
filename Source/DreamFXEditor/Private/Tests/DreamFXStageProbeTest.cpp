@@ -5,6 +5,9 @@
 #include "Adapter/DreamFXNiagaraAdapter.h"
 #include "DreamFXParser.h"
 #include "Generation/DreamFXGenerator.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/EngineVersionComparison.h"
+#include "NiagaraShared.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraGraph.h"
@@ -382,5 +385,57 @@ bool FDreamFXStageRecoveryTest::RunTest(const FString& Parameters)
 	}
 	return CheckIdentities() && TestEqual(TEXT("corrected stage applied"), Stages[1].NumIterationsText, FString(TEXT("3")));
 }
+
+#if !UE_VERSION_OLDER_THAN(5, 7, 0)
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXTraversalScopeTest,
+	"DreamFX.Reorder.TraversalScope", EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXTraversalScopeTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	auto* Variable = IConsoleManager::Get().FindConsoleVariable(TEXT("fx.Niagara.EnableTraversalCache"), false);
+	if (!TestNotNull(TEXT("registered Niagara traversal switch"), Variable)) { return false; }
+	auto Priority = [Variable]() { return uint32(Variable->GetFlags() & ECVF_SetByMask); };
+	auto Check = [&]()
+	{
+		const int32 Before = Variable->GetInt();
+		const uint32 Original = Priority();
+		const FString Default = Variable->GetDefaultValue();
+		uint32 Active = 0;
+		{
+			FNiagaraAdapter::FTraversalCacheOffScope Outer;
+			Active = Priority();
+			TestEqual(TEXT("cache disabled in outer scope"), Variable->GetInt(), 0);
+			{
+				FNiagaraAdapter::FTraversalCacheOffScope Inner;
+				TestEqual(TEXT("Niagara sees the nested override"), GbNiagaraEnableTraversalCache, 0);
+			}
+			TestEqual(TEXT("inner scope did not release outer override"), Variable->GetInt(), 0);
+			TestEqual(TEXT("nested priority"), Priority(), Active);
+		}
+		AddInfo(FString::Printf(TEXT("Traversal value %d -> 0 -> %d, priority %08x -> %08x -> %08x"),
+			Before, Variable->GetInt(), Original, Active, Priority()));
+		return TestEqual(TEXT("restored effective value"), Variable->GetInt(), Before)
+			&& TestEqual(TEXT("restored Niagara reference"), GbNiagaraEnableTraversalCache, Before)
+			&& TestEqual(TEXT("restored original priority"), Priority(), Original)
+			&& TestEqual(TEXT("constructor value unchanged"), Variable->GetDefaultValue(), Default);
+	};
+	if (!Check()) { return false; }
+	if (Priority() < uint32(ECVF_SetByPluginHighPriority))
+	{
+		const int32 Initial = Variable->GetInt();
+		const uint32 Original = Priority();
+		const FName Other(TEXT("DreamFX.Test.ExistingTraversalSetting"));
+		Variable->Set(1, ECVF_SetByPluginHighPriority, Other);
+		const bool bRestored = Check();
+		Variable->Unset(ECVF_SetByPluginHighPriority, Other);
+		if (!bRestored || !TestEqual(TEXT("previous override released independently"), Priority(), Original)
+			|| !TestEqual(TEXT("initial setting intact"), Variable->GetInt(), Initial)) { return false; }
+	}
+	return true;
+}
+
+#endif
 
 #endif // WITH_AUTOMATION_TESTS
