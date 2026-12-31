@@ -5157,8 +5157,8 @@ namespace UE::DreamFX::Editor
 			if (!HasCurrentSavedPackage(Package, Reason))
 			{
 				FProvenance::InvalidateBuild(System);
-				Diagnostics.Warning(TEXT("DFX5030"), Pending.HeaderLocation,
-					TEXT("Disk revision changed. Preserve both versions and review before saving: ") + Reason);
+				Diagnostics.Error(TEXT("DFX5030"), Pending.HeaderLocation,
+					FString::Printf(TEXT("Disk revision changed. Preserve both versions and review before saving. %s"), *Reason));
 				return;
 			}
 
