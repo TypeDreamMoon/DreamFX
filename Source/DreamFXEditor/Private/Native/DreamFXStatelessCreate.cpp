@@ -86,13 +86,28 @@ namespace UE::DreamFX::Editor::Stateless
 			FString Kind;
 			const TArray<TSharedPtr<FJsonValue>>* Array = nullptr;
 			if (!Spec.TryGetObjectField(Name, Object) || (*Object)->Values.Num() != 2
-				|| !(*Object)->TryGetStringField(TEXT("mode"), Kind) || !(*Object)->TryGetArrayField(TEXT("values"), Array))
+				|| !(*Object)->TryGetStringField(TEXT("mode"), Kind))
 			{
 				return Refuse(Error, FString(Name) + TEXT(" requires exactly mode and values."));
 			}
+			if (Width == 4 && Kind == TEXT("Binding"))
+			{
+				FString Parameter;
+				if (!(*Object)->TryGetStringField(TEXT("parameter"), Parameter) || Parameter != TEXT("User.SparkTint"))
+				{
+					return Refuse(Error, TEXT("color binding requires the declared User.SparkTint color."));
+				}
+				Mode = ENiagaraDistributionMode::Binding;
+				return true;
+			}
+			if (!(*Object)->TryGetArrayField(TEXT("values"), Array))
+			{
+				return Refuse(Error, FString(Name) + TEXT(" requires a channel array."));
+			}
+			const bool bGradient = Width == 4 && Kind == TEXT("ColorGradient");
 			const bool bRange = Kind == TEXT("UniformRange") || Kind == TEXT("NonUniformRange");
 			const bool bUniform = Kind == TEXT("UniformRange") || Kind == TEXT("UniformConstant");
-			if ((!bRange && !bUniform && Kind != TEXT("NonUniformConstant"))
+			if ((!bRange && !bUniform && !bGradient && Kind != TEXT("NonUniformConstant"))
 				|| (!bUniform && Width == 1) || (bUniform && Width == 3))
 			{
 				return Refuse(Error, FString(Name) + TEXT(" does not support ") + Kind);
@@ -101,7 +116,15 @@ namespace UE::DreamFX::Editor::Stateless
 				? (bRange ? ENiagaraDistributionMode::UniformRange : ENiagaraDistributionMode::UniformConstant)
 				: (bRange ? ENiagaraDistributionMode::NonUniformRange : ENiagaraDistributionMode::NonUniformConstant);
 			const int32 Count = bUniform ? 1 : Width;
-			if (Array->Num() != Count * (bRange ? 2 : 1))
+			if (bGradient)
+			{
+				if (Array->Num() < 8 || Array->Num() > 32 || Array->Num() % 4 != 0)
+				{
+					return Refuse(Error, TEXT("ColorGradient requires two to eight RGBA stops."));
+				}
+				Mode = ENiagaraDistributionMode::ColorGradient;
+			}
+			else if (Array->Num() != Count * (bRange ? 2 : 1))
 			{
 				return Refuse(Error, FString(Name) + TEXT(" has the wrong channel count."));
 			}
@@ -111,7 +134,7 @@ namespace UE::DreamFX::Editor::Stateless
 				if (!Item || Item->Type != EJson::Number || !Item->TryGetNumber(Number)
 					|| !FMath::IsFinite(Number) || Number < Low || Number > High
 					|| (bInteger && static_cast<int32>(Number) != Number)
-					|| (Values.Num() >= Count && Number < Values[Values.Num() - Count]))
+					|| (bRange && Values.Num() >= Count && Number < (*Array)[Values.Num() - Count]->AsNumber()))
 				{
 					return Refuse(Error, FString(Name) + TEXT(" has an invalid channel or inverted range."));
 				}
@@ -134,7 +157,29 @@ namespace UE::DreamFX::Editor::Stateless
 				return Refuse(Error, FString(Name) + TEXT(" disallows this distribution mode."));
 			}
 			Native->Mode = Mode;
-			Native->ChannelConstantsAndRanges = Values;
+			if (Mode == ENiagaraDistributionMode::Binding)
+			{
+				Native->ParameterBinding = FNiagaraVariableBase(FNiagaraTypeDefinition::GetColorDef(), FName(TEXT("User.SparkTint")));
+				return true;
+			}
+			if (Mode == ENiagaraDistributionMode::ColorGradient)
+			{
+				Native->SetLookupValueMode(static_cast<uint8>(ENiagaraDistributionInitialLookupValueMode::Random));
+				Native->ChannelCurves.Reset();
+				Native->ChannelCurves.SetNum(4);
+				const int32 Stops = Values.Num() / 4;
+				for (int32 Channel = 0; Channel < 4; ++Channel)
+				{
+					FRichCurve& Curve = Native->ChannelCurves[Channel];
+					for (int32 Index = 0; Index < Stops; ++Index)
+					{
+						const float Time = static_cast<float>(Index) / (Stops - 1);
+						const FKeyHandle Key = Curve.AddKey(Time, Values[Index * 4 + Channel]);
+						Curve.SetKeyInterpMode(Key, RCIM_Linear);
+					}
+				}
+			}
+			else { Native->ChannelConstantsAndRanges = Values; }
 			Native->UpdateValuesFromDistribution();
 			return true;
 		}
@@ -335,7 +380,9 @@ namespace UE::DreamFX::Editor::Stateless
 			"SpriteSizeMode = Uniform, UniformSpriteSize = 8.0); SystemLocation(); } "
 			"ParticleUpdate = { ParticleState(); } SpriteRenderer Glow { FacingMode = FaceCamera; } } ");
 		const FString Slot = TEXT("Emitter Sparks {} ");
-		const FString Source = FString(TEXT("System(Name=\"NS_S08\", Root=\"Game\") { "))
+		const FString Properties = Spec.Color.Mode == ENiagaraDistributionMode::Binding
+			? TEXT("Properties = { Color SparkTint = (1.0, 0.5, 0.125, 1.0); } ") : TEXT("");
+		const FString Source = FString(TEXT("System(Name=\"NS_S08\", Root=\"Game\") { ")) + Properties
 			+ (Spec.bFirst ? Slot + Standard : Standard + Slot) + TEXT("}");
 		FDocument Document;
 		FDiagnosticSink Diagnostics;
@@ -361,6 +408,15 @@ namespace UE::DreamFX::Editor::Stateless
 		{
 			Refuse(Error, TEXT("Unexpected system or emitter order during transient generation."));
 			return nullptr;
+		}
+		if (Spec.Color.Mode == ENiagaraDistributionMode::Binding)
+		{
+			const FNiagaraVariableBase Tint(FNiagaraTypeDefinition::GetColorDef(), FName(TEXT("User.SparkTint")));
+			if (!System->GetExposedParameters().FindParameterOffset(Tint))
+			{
+				Refuse(Error, TEXT("Could not resolve the User.SparkTint color parameter."));
+				return nullptr;
+			}
 		}
 		if (!Attach(*System.Get(), Handles[Index], Spec, Error)) { return nullptr; }
 		FCompileStateInfo State;
@@ -400,6 +456,23 @@ namespace UE::DreamFX::Editor::Stateless
 		Result->SetBoolField(TEXT("create"), HasShape());
 		Result->SetObjectField(TEXT("example"), Example());
 		Result->SetStringField(TEXT("material"), SpritePath);
+		FSpecObject Modes = MakeShared<FJsonObject>();
+		for (const TCHAR* Field : { TEXT("rate"), TEXT("burst"), TEXT("duration"), TEXT("lifetime"),
+			TEXT("size"), TEXT("velocity"), TEXT("color") })
+		{
+			const FString Key = Field;
+			TArray<TSharedPtr<FJsonValue>> Allowed;
+			auto Add = [&](const TCHAR* Name) { Allowed.Add(MakeShared<FJsonValueString>(Name)); };
+			if (Key != TEXT("velocity")) { Add(TEXT("UniformConstant")); Add(TEXT("UniformRange")); }
+			if (Key == TEXT("size") || Key == TEXT("velocity") || Key == TEXT("color"))
+			{
+				Add(TEXT("NonUniformConstant"));
+				Add(TEXT("NonUniformRange"));
+			}
+			if (Key == TEXT("color")) { Add(TEXT("ColorGradient")); Add(TEXT("Binding")); }
+			Modes->SetArrayField(Key, Allowed);
+		}
+		Result->SetObjectField(TEXT("distributionModes"), Modes);
 #else
 		Result->SetBoolField(TEXT("create"), false);
 #endif

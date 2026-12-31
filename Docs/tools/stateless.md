@@ -79,8 +79,8 @@ Render and compare frames separately on a graphics host.
 
 Creation is limited to new `/Game/DreamFXStateless/NS_<name>` packages. A loaded or saved target
 blocks the operation. Use a new name to try another complete spec. These packages have no source
-ownership stamp. No source changes or per-module edits are supported. Other templates, bindings,
-expressions, curves and unverified engine versions remain read-only. A missing engine capability
+ownership stamp. No source changes or per-module edits are supported. Other templates, arbitrary parameter bindings,
+expressions, other curve shapes and unverified engine versions remain read-only. A missing engine capability
 refuses creation with `DFX8017`. Run `DreamFX.Native.Stateless.Validation` for rejection and recovery.
 
 `DreamFX.Native.Stateless.MixedReload` uses a unique test package, requests Sparks first,
@@ -88,3 +88,18 @@ disables Rate and selects quality mask 31. It inspects the native runtime values
 sides of an unload, garbage collection and reload. It checks that neither an in-memory
 nor an on-disk collision permits a second write. The test removes its own unchanged file.
 Rendering, hardware execution and visual equivalence require separate graphics tests.
+
+## More initial colors
+
+`schema.distributionModes` lists the permitted modes for each spark field. For a gradient,
+replace only the `color` object with the following value.
+
+```json
+{"mode":"ColorGradient","values":[1,0,0,1, 0,0.75,0,1, 0,0,1,1]}
+```
+
+Supply two to eight linear RGBA stops, evenly spaced on [0, 1]. Niagara samples a
+random initial color from this gradient at spawn. For a user parameter, use
+`{"mode":"Binding","parameter":"User.SparkTint"}`. This declares a system-local
+color defaulting to (1, 0.5, 0.125, 1) and binds the initializer to it. Other names
+are rejected. MixedReload runs separate Constant, Gradient and Binding cases.

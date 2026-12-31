@@ -37,7 +37,7 @@ namespace UE::DreamFX::Editor::StatelessTests
 
 	// Read runtime Min/Max and the color values directly. Comparing only the editor channels or
 	// re-exported text would miss a failure to refresh Niagara's runtime distribution storage.
-	static bool Check(FAutomationTestBase& Test, UNiagaraSystem& System)
+	static bool Check(FAutomationTestBase& Test, UNiagaraSystem& System, const FString& Variant)
 	{
 		const auto& Handles = System.GetEmitterHandles();
 		if (!Test.TestEqual(TEXT("emitter count"), Handles.Num(), 2)) { return false; }
@@ -107,8 +107,25 @@ namespace UE::DreamFX::Editor::StatelessTests
 		Test.TestTrue(TEXT("lifetime range"), Lifetime && Lifetime->IsRange() && Lifetime->Min == 0.35f && Lifetime->Max == 0.7f);
 		Test.TestTrue(TEXT("uniform sprite size"), Size && Size->Mode == ENiagaraDistributionMode::UniformRange
 			&& Size->Min == FVector2f(2, 2) && Size->Max == FVector2f(5, 5));
-		Test.TestTrue(TEXT("color runtime values"), Color && Color->Mode == ENiagaraDistributionMode::NonUniformConstant
-			&& Color->Values.Num() == 2 && Color->Values[0] == FLinearColor(1, 0.5f, 0.125f, 1) && Color->Values[0] == Color->Values[1]);
+		if (Variant == TEXT("Gradient"))
+		{
+			Test.TestTrue(TEXT("random initial gradient with preserved curve keys"), Color && Color->IsGradient()
+				&& Color->LookupValueMode == static_cast<uint8>(ENiagaraDistributionInitialLookupValueMode::Random)
+				&& Color->ChannelCurves.Num() == 4 && Color->ChannelCurves[1].GetNumKeys() == 3
+				&& Color->ChannelCurves[1].Eval(0.5f) == 0.75f && Color->Values.Num() >= 3
+				&& Color->Values[0].Equals(FLinearColor(1, 0, 0, 1)) && Color->Values.Last().Equals(FLinearColor(0, 0, 1, 1)));
+		}
+		else if (Variant == TEXT("Binding"))
+		{
+			const FNiagaraVariableBase Tint(FNiagaraTypeDefinition::GetColorDef(), FName(TEXT("User.SparkTint")));
+			Test.TestTrue(TEXT("local user color resolves"), Color && Color->IsBinding()
+				&& Color->ParameterBinding == Tint && System.GetExposedParameters().FindParameterOffset(Tint));
+		}
+		else
+		{
+			Test.TestTrue(TEXT("color runtime values"), Color && Color->Mode == ENiagaraDistributionMode::NonUniformConstant
+				&& Color->Values.Num() == 2 && Color->Values[0] == FLinearColor(1, 0.5f, 0.125f, 1) && Color->Values[0] == Color->Values[1]);
+		}
 		Test.TestTrue(TEXT("velocity range and enabled state"), Speed && Speed->Mode == ENiagaraDistributionMode::NonUniformRange
 			&& Speed->Min == FVector3f(-65, -65, 40) && Speed->Max == FVector3f(65, 65, 120)
 			&& Active && Active->GetPropertyValue_InContainer(Add));
@@ -116,9 +133,15 @@ namespace UE::DreamFX::Editor::StatelessTests
 	}
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXStatelessReloadTest,
+IMPLEMENT_COMPLEX_AUTOMATION_TEST(FDreamFXStatelessReloadTest,
 	"DreamFX.Native.Stateless.MixedReload",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+void FDreamFXStatelessReloadTest::GetTests(TArray<FString>& Names, TArray<FString>& Commands) const
+{
+	Names = { TEXT("Constant"), TEXT("Gradient"), TEXT("Binding") };
+	Commands = Names;
+}
 
 bool FDreamFXStatelessReloadTest::RunTest(const FString& Parameters)
 {
@@ -132,6 +155,23 @@ bool FDreamFXStatelessReloadTest::RunTest(const FString& Parameters)
 	Spec->SetBoolField(TEXT("rateEnabled"), false);
 	Spec->SetBoolField(TEXT("statelessFirst"), true);
 	Spec->SetNumberField(TEXT("qualityMask"), 31);
+	const auto Color = Spec->GetObjectField(TEXT("color"));
+	if (Parameters == TEXT("Gradient"))
+	{
+		Color->SetStringField(TEXT("mode"), TEXT("ColorGradient"));
+		TArray<TSharedPtr<FJsonValue>> Stops;
+		for (double Value : { 1., 0., 0., 1., 0., 0.75, 0., 1., 0., 0., 1., 1. })
+		{
+			Stops.Add(MakeShared<FJsonValueNumber>(Value));
+		}
+		Color->SetArrayField(TEXT("values"), Stops);
+	}
+	else if (Parameters == TEXT("Binding"))
+	{
+		Color->SetStringField(TEXT("mode"), TEXT("Binding"));
+		Color->RemoveField(TEXT("values"));
+		Color->SetStringField(TEXT("parameter"), TEXT("User.SparkTint"));
+	}
 	const FString Name = TEXT("NS_Automation_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
 	const FString Target = TEXT("/Game/DreamFXStateless/") + Name;
 	const FString Path = Target + TEXT(".") + Name;
@@ -159,7 +199,7 @@ bool FDreamFXStatelessReloadTest::RunTest(const FString& Parameters)
 		else { AddError(TEXT("Fixture changed unexpectedly. Preserved ") + File); }
 	};
 	UNiagaraSystem* Before = FindObject<UNiagaraSystem>(nullptr, *Path);
-	if (!TestNotNull(TEXT("created system"), Before) || !StatelessTests::Check(*this, *Before)) { return false; }
+	if (!TestNotNull(TEXT("created system"), Before) || !StatelessTests::Check(*this, *Before, Parameters)) { return false; }
 	TestFalse(TEXT("reject existing asset"), RunStatelessAction(Request, MakeShared<FJsonObject>(), Error));
 	TestTrue(TEXT("collision explained"), Error.Contains(TEXT("already exists")));
 	FText UnloadError;
@@ -187,7 +227,7 @@ bool FDreamFXStatelessReloadTest::RunTest(const FString& Parameters)
 		AddError(State.StatusName + TEXT(" ") + FString::Join(Errors, TEXT(" | ")));
 		return false;
 	}
-	return StatelessTests::Check(*this, *After);
+	return StatelessTests::Check(*this, *After, Parameters);
 }
 
 #endif

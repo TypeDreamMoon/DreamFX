@@ -73,6 +73,16 @@ bool FDreamFXStatelessValidationTest::RunTest(const FString& Parameters)
 	if (!TestTrue(TEXT("5.8 creation shape"), Schema->GetBoolField(TEXT("create")))) { return false; }
 	const auto Spec = Schema->GetObjectField(TEXT("example"));
 	Request->SetObjectField(TEXT("spec"), Spec);
+	const auto Color = Spec->GetObjectField(TEXT("color"));
+	Color->SetStringField(TEXT("mode"), TEXT("ColorGradient"));
+	Refused(TEXT("single-stop gradient"));
+	Color->SetStringField(TEXT("mode"), TEXT("NonUniformConstant"));
+	const auto InvalidBinding = MakeShared<FJsonObject>();
+	InvalidBinding->SetStringField(TEXT("mode"), TEXT("Binding"));
+	InvalidBinding->SetStringField(TEXT("parameter"), TEXT("User.Missing"));
+	Spec->SetObjectField(TEXT("color"), InvalidBinding);
+	Refused(TEXT("undeclared color parameter"));
+	Spec->SetObjectField(TEXT("color"), Color);
 	const auto Rate = Spec->GetObjectField(TEXT("rate"));
 	Rate->SetStringField(TEXT("mode"), TEXT("Binding"));
 	Refused(TEXT("binding without authoring support"));
