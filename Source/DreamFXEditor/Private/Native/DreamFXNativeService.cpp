@@ -1,6 +1,7 @@
 #include "Native/DreamFXNativeService.h"
 
 #include "Dom/JsonObject.h"
+#include "Native/DreamFXAssetBatch.h"
 #include "Native/DreamFXCapabilities.h"
 #include "Native/DreamFXChannel.h"
 #include "Native/DreamFXGraphs.h"
@@ -62,6 +63,8 @@ namespace UE::DreamFX::Editor
 				{ TEXT("readGraph"), &RunGraphAction },
 				{ TEXT("restoreGraphs"), &RunGraphAction, EMode::Write },
 				{ TEXT("stateless"), &RunStatelessAction, EMode::Stateless },
+				{ TEXT("previewAssetBatch"), &RunAssetBatchAction },
+				{ TEXT("createAssetBatch"), &RunAssetBatchAction, EMode::Write },
 				{ TEXT("readSupport"), &RunSupportAction },
 				{ TEXT("previewSupport"), &RunSupportAction },
 				{ TEXT("createSupport"), &RunSupportAction, EMode::Write },
@@ -131,7 +134,7 @@ namespace UE::DreamFX::Editor
 		{
 			FString Op;
 			if (!Request->TryGetStringField(TEXT("operation"), Op)) { return true; }
-			return Op != TEXT("inspect") && Op != TEXT("validate") && Op != TEXT("schema");
+			return Op != TEXT("inspect") && Op != TEXT("validate") && Op != TEXT("schema") && Op != TEXT("previewCopy");
 		}
 		return Entry->Mode == NativeDispatch::EMode::Write;
 	}
