@@ -2752,7 +2752,7 @@ namespace UE::DreamFX::Editor
 			[EmitterName](const FNiagaraEmitterHandle& Handle) { return Handle.GetName() == EmitterName; });
 		if (Existing)
 		{
-#if UE_VERSION_OLDER_THAN(5, 8, 0)
+#if UE_VERSION_OLDER_THAN(5, 7, 0)
 			Existing->GetInstance() = Versioned;
 #else
 			Existing->SetInstance(Versioned);
@@ -4046,6 +4046,15 @@ namespace UE::DreamFX::Editor
 		return true;
 	}
 
+	static auto BindingOwner(const FVersionedNiagaraEmitter& Instance)
+	{
+#if UE_VERSION_OLDER_THAN(5, 7, 0)
+		return Instance;
+#else
+		return Instance.ToBase();
+#endif
+	}
+
 	bool FNiagaraAdapter::SetRendererBinding(const FStackAddress& RendererAddress, const FString& BindingName,
 		FName TargetParameter, TArray<FString>& OutErrors)
 	{
@@ -4075,7 +4084,7 @@ namespace UE::DreamFX::Editor
 
 		FNiagaraVariableAttributeBinding* Binding =
 			BindingProperty->ContainerPtrToValuePtr<FNiagaraVariableAttributeBinding>(Renderer);
-		Binding->SetValue(TargetParameter, Handle->GetInstance().ToBase(), Renderer->GetCurrentSourceMode());
+		Binding->SetValue(TargetParameter, BindingOwner(Handle->GetInstance()), Renderer->GetCurrentSourceMode());
 
 		// The renderer caches derived state off its bindings; without this the change is invisible to
 		// the compiled system until something else happens to trigger a refresh.
@@ -6190,16 +6199,9 @@ namespace UE::DreamFX::Editor
 			// source mode and the cached display name -- against the emitter it is bound on. The
 			// Emitter source mode is the one the engine itself sets a stage's EnabledBinding up
 			// with (UNiagaraSimulationStageGeneric::PostInitProperties); a stage is per emitter,
-			// not per particle. ToBase() because the FVersionedNiagaraEmitter overload is deprecated.
-#if UE_VERSION_OLDER_THAN(5, 8, 0)
-			// Before 5.8 the versioned overload IS the API rather than the deprecated one, and there is
-			// no ToBase to call. Same three arguments, one fewer hop.
-			Stage->EnabledBinding.SetValue(FName(*Spec.EnabledBinding), Instance,
+			// with (UNiagaraSimulationStageGeneric::PostInitProperties). A stage is per emitter.
+			Stage->EnabledBinding.SetValue(FName(*Spec.EnabledBinding), BindingOwner(Instance),
 				ENiagaraRendererSourceDataMode::Emitter);
-#else
-			Stage->EnabledBinding.SetValue(FName(*Spec.EnabledBinding), Instance.ToBase(),
-				ENiagaraRendererSourceDataMode::Emitter);
-#endif
 		}
 
 		const FSimulationStageExecutionSettings& Execution = Spec.Execution;
@@ -6217,13 +6219,8 @@ namespace UE::DreamFX::Editor
 		}
 		if (!Execution.ParticleIterationStateBinding.IsEmpty())
 		{
-#if UE_VERSION_OLDER_THAN(5, 8, 0)
-			Stage->ParticleIterationStateBinding.SetValue(FName(*Execution.ParticleIterationStateBinding), Instance,
+			Stage->ParticleIterationStateBinding.SetValue(FName(*Execution.ParticleIterationStateBinding), BindingOwner(Instance),
 				ENiagaraRendererSourceDataMode::Particles);
-#else
-			Stage->ParticleIterationStateBinding.SetValue(FName(*Execution.ParticleIterationStateBinding), Instance.ToBase(),
-				ENiagaraRendererSourceDataMode::Particles);
-#endif
 		}
 		if (Execution.GpuDispatchForceLinear.IsSet())
 		{
