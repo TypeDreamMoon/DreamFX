@@ -45,7 +45,9 @@ declaration and resume a pending edit. A changed revision requires another read.
 
 A supported local literal has an input below its full scope. Enter the replacement using DreamFX
 syntax and click **Review edit**. This asks the service to check the exact revision and compile
-an isolated copy. Inspect the old and new values and the detailed evidence. Choose **Revise** to
+an isolated copy. Check the highlighted current and proposed values above the destination.
+Hover over a dependency or consumer name to see all listed paths. **Details** shows the
+complete review response. Choose **Revise** to
 invalidate the review and change the value. A failed preview keeps your proposed text.
 
 For a generated system, select the project source declaration. Linked inputs, ambiguous names and

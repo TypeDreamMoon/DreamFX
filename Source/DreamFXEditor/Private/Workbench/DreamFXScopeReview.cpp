@@ -361,6 +361,28 @@ namespace UE::DreamFX::Editor
 				[ Label(WB("未写入", "Unsaved"), T.Muted, 9) ]
 			]
 		];
+		const FText Difference = FText::FromString(Proposal->GetStringField(TEXT("oldValue")) + TEXT("   →   ")
+			+ Proposal->GetStringField(TEXT("newValue")));
+		FString Name;
+		Selection.Detail->TryGetStringField(TEXT("name"), Name);
+		Body->AddSlot().AutoHeight().Padding(0,0,0,8)
+		[
+			SNew(SBorder).BorderImage(&T.Card).Padding(FMargin(12,10))
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().FillWidth(1)
+					[ Label(FText::FromString(Name), T.Text, 10, true) ]
+					+ SHorizontalBox::Slot().AutoWidth()
+					[ Label(WB("当前值  →  预演值", "Current  →  Proposed"), T.Muted, 9) ]
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0,5,0,0)
+				[ SNew(STextBlock).Tag("ReviewDiff").Text(Difference).ToolTipText(Difference)
+					.AutoWrapText(true).ColorAndOpacity(T.Accent).Font(FTheme::Font(15, true)) ]
+			]
+		];
 		Row(WB("更改范围", "Destination"), Destination, T.Text);
 		Row(WB("目标", "Target"), FText::FromString(TargetName), T.Soft);
 		FString Type;
@@ -373,11 +395,31 @@ namespace UE::DreamFX::Editor
 		{
 			Row(WB("所在行", "Source line"), FText::AsNumber(Line), T.Text);
 		}
-		const TArray<TSharedPtr<FJsonValue>>* Dependencies = nullptr;
-		if (Proposal->TryGetArrayField(TEXT("dependencies"), Dependencies))
+		auto References = [&](const TCHAR* Field, const FText& Caption)
 		{
-			Row(WB("依赖项", "Dependencies"), FText::AsNumber(Dependencies->Num()), T.Soft);
-		}
+			const TArray<TSharedPtr<FJsonValue>>* Items = nullptr;
+			if (!Proposal->TryGetArrayField(Field, Items)) { return; }
+			TArray<FString> Names;
+			for (const auto& Item : *Items)
+			{
+				FString Path;
+				if (Item && Item->TryGetString(Path) && !Path.IsEmpty()) { Names.Add(Path); }
+			}
+			if (Names.Num() != Items->Num() || Names.IsEmpty()) { Row(Caption, FText::AsNumber(Items->Num()), T.Soft); return; }
+			const FString Preview = FString::Join(Names, TEXT("\n"));
+			const FString Short = FPaths::GetCleanFilename(Names[0]);
+			const FString Display = Names.Num() == 1 ? Short : FString::Printf(TEXT("%s   +%d"), *Short, Names.Num() - 1);
+			Body->AddSlot().AutoHeight().Padding(0,4)
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(.33f).VAlign(VAlign_Center)[ Label(Caption, T.Muted, 9) ]
+				+ SHorizontalBox::Slot().FillWidth(.67f).VAlign(VAlign_Center)
+				[ SNew(STextBlock).Text(FText::FromString(Display)).ToolTipText(FText::FromString(Preview))
+					.ColorAndOpacity(T.Soft).Font(FTheme::Font(10, true)).OverflowPolicy(ETextOverflowPolicy::Ellipsis) ]
+			];
+		};
+		References(TEXT("dependencies"), WB("依赖项", "Dependencies"));
+		References(TEXT("consumers"), WB("引用方", "Consumers"));
 		const FString Revision = Selection.Detail->GetStringField(TEXT("revision"));
 		Row(WB("读取版本", "Revision"), FText::FromString(Revision.Left(12)), T.Soft);
 		const auto View = SNew(SScrollBox);
@@ -476,10 +518,13 @@ namespace UE::DreamFX::Editor
 		auto View = SNew(SVerticalBox);
 		if (Selection.Proposal)
 		{
-			const FText Diff = FText::FromString(Selection.Original + TEXT("   →   ")
-				+ Selection.Proposal->GetStringField(TEXT("newValue")));
-			View->AddSlot().AutoHeight().Padding(0,0,0,6)
-			[ SNew(STextBlock).Tag("ReviewDiff").Text(Diff).AutoWrapText(true).ColorAndOpacity(T.Text).Font(FTheme::Font(10, true)) ];
+			if (Selection.bRawProposal || !Selection.Problem.IsEmpty())
+			{
+				const FText Diff = FText::FromString(Selection.Original + TEXT("   →   ")
+					+ Selection.Proposal->GetStringField(TEXT("newValue")));
+				View->AddSlot().AutoHeight().Padding(0,0,0,6)
+				[ SNew(STextBlock).Tag("ReviewDiff").Text(Diff).AutoWrapText(true).ColorAndOpacity(T.Text).Font(FTheme::Font(10, true)) ];
+			}
 			auto Actions = SNew(SHorizontalBox);
 			Actions->AddSlot().FillWidth(1)
 			[ Press("ReviseValue", "Edit", WB("继续编辑", "Revise"), [this]{ Selection.Proposal.Reset(); Layout(); }, T.Subtle) ];
