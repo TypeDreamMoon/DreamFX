@@ -39,11 +39,17 @@ emitter, or `` `<unresolved GUID>` `` for a stale source identifier. Both rebuil
 unresolved source reports `DFX5036` because the handler never fires. See the
 [system reference](dfs.md) for the full event-source contract.
 
-> **Warning:**
->
-> **One `OnEvent` block per emitter** ([DFX5031](../diagnostics/DFX5xxx.md#dfx5031)). DreamFX
-> addresses the event stack through the same rails as the other four, and those can reach exactly one
-> handler. An emitter that should react to two event streams becomes two emitters.
+### Distinguishing handlers
+
+Use a distinct `Id` for **each** handler when an emitter declares several. A single handler can
+omit `Id` for compatibility. Use an identifier such as `Id = Front` or `Id = Back`. Aliases are
+case-insensitive and scoped to the receiving emitter. Exports use the equivalent quoted 32-digit
+Niagara script usage GUID. Keep the id with the block when moving it or changing its source.
+A duplicate id, or mixing named and unnamed handlers, fails with `DFX5200`.
+
+A `from` or `Parent` override that declares any event handlers replaces the complete group in
+declaration order. Omitting all of them keeps the inherited group. The same rule applies to
+native `inherits`.
 
 An event *generator* usually needs `RequiresPersistentIDs = true` in the source emitter's `Settings`,
 because it reads `Particles.ID`; without it the build reports the engine's own stack issue

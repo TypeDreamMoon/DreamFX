@@ -27,7 +27,7 @@ namespace UE::DreamFX
 
 		/** Reserved: named GPU simulation stage (`Stage <name> = {}`). Parsed, rejected at lowering in v1. */
 		SimulationStage,
-		/** Reserved: event handler stack (`OnEvent <name> = {}`). Parsed, rejected at lowering in v1. */
+		/** An OnEvent stack, identified by its handler id within the emitter. */
 		EventHandler,
 	};
 
@@ -344,6 +344,9 @@ namespace UE::DreamFX
 		TOptional<int32> MaxEventsPerFrame;
 		TOptional<bool> RandomSpawnNumber;
 		TOptional<int32> MinSpawnNumber;
+
+		/** Stable ParticleEventScript identity within this emitter. Zero is the legacy singleton. */
+		FGuid UsageId;
 	};
 
 	/** An integer fallback and an optional parameter overriding it, as stored by Niagara. */
