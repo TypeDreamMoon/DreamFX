@@ -1,4 +1,5 @@
 #include "Native/DreamFXGraphsInternal.h"
+#include "Native/DreamFXPackageRevision.h"
 
 #include "Misc/PackageName.h"
 #include "NiagaraScript.h"
@@ -9,6 +10,67 @@
 
 namespace UE::DreamFX::Editor::ScratchGraphs
 {
+	static bool Snapshot(const UObject& Object, FDependencies::FEntry& Entry, FString& Error)
+	{
+		const UPackage* Package = Object.GetOutermost();
+		if (Package->IsDirty())
+		{
+			Error = TEXT("Save the dirty external dependency before restoring: ") + Object.GetPathName();
+			return false;
+		}
+		if (!Object.IsAsset() || !FPackageName::DoesPackageExist(Package->GetName(), &Entry.Filename))
+		{
+			Error = TEXT("Unsaved external dependency: ") + Object.GetPathName();
+			return false;
+		}
+		if (!HasCurrentSavedPackage(Package, Error))
+		{
+			Error = Object.GetPathName() + TEXT(": ") + Error;
+			return false;
+		}
+		Entry.Object = &Object;
+		Entry.Bytes = FMD5Hash::HashFile(*Entry.Filename);
+		if (!Entry.Bytes.IsValid()) { Error = TEXT("Unreadable dependency: ") + Object.GetPathName(); return false; }
+		return true;
+	}
+
+	bool FDependencies::Capture(const UObject& Object, FString& Error)
+	{
+		const FString Path = Object.GetPathName();
+		if (Path.StartsWith(TEXT("/Script/"))) { return true; }
+		if (const FEntry* Known = Entries.Find(Path))
+		{
+			if (Known->Object.Get() == &Object) { return true; }
+			Error = TEXT("Dependency replaced while staging: ") + Path;
+			return false;
+		}
+		FEntry Entry;
+		if (!Snapshot(Object, Entry, Error)) { return false; }
+		Entries.Add(Path, MoveTemp(Entry));
+		return true;
+	}
+
+	bool FDependencies::Verify(FString& Error) const
+	{
+		for (const auto& Pair : Entries)
+		{
+			const auto* Object = Pair.Value.Object.Get();
+			if (!Object || Object->GetPathName() != Pair.Key)
+			{
+				Error = TEXT("External dependency moved or unloaded during restore: ") + Pair.Key;
+				return false;
+			}
+			FEntry Current;
+			if (!Snapshot(*Object, Current, Error)) { return false; }
+			if (Current.Filename != Pair.Value.Filename || Current.Bytes != Pair.Value.Bytes)
+			{
+				Error = TEXT("External dependency changed during restore: ") + Pair.Key;
+				return false;
+			}
+		}
+		return true;
+	}
+
 	bool FWriteContext::IsRegistered(const UObject* Type)
 	{
 		if (!Type) { return false; }
@@ -67,7 +129,8 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			Value = LoadObject<UObject>(nullptr, *Path);
 			if (Value && !Value->IsAsset()) { Value = nullptr; }
 		}
-		return (Value && Value->GetPathName() == Path) || Fail(TEXT("Cannot resolve exact dependency ") + Path);
+		if (!Value || Value->GetPathName() != Path) { return Fail(TEXT("Cannot resolve exact dependency ") + Path); }
+		return !Dependencies || Dependencies->Capture(*Value, Error);
 	}
 
 	// Rebuild only reflected fields of a specifically admitted node, script settings, pin type or

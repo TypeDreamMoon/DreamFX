@@ -13,6 +13,7 @@
 #include "NiagaraEmitterHandle.h"
 #include "PackageTools.h"
 #include "UObject/ReferenceChainSearch.h"
+#include "UObject/SavePackage.h"
 #include "Generation/DreamFXGenerator.h"
 #include "Generation/DreamFXGraphSurgeon.h"
 #include "Generation/DreamFXModuleGenerator.h"
@@ -683,6 +684,71 @@ bool FDreamFXGraphScriptFields::RunTest(const FString& Parameters)
 	TestTrue(TEXT("movie change affects revision"), Check(TEXT("PreviewMoviePath")) != First);
 	Path->Reset();
 	if (!CompareMaterializedScript(*Original, *Existing, Error)) { AddError(Error); return false; }
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXGraphDependencies,
+	"DreamFX.Native.Graphs.DependencyRevision",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXGraphDependencies::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX;
+	using namespace UE::DreamFX::Editor;
+	const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	const FString Module = TEXT("DreamFXAutomation/M_GraphDependency_") + Suffix;
+	const FString Target = TEXT("/Game/DreamFXAutomation/NS_GraphDependency_") + Suffix;
+	const FString Casename = FString::Printf(TEXT("Module(Name=\"%s\",Root=\"Game\"){Settings={Usage=[ParticleUpdate];}")
+		TEXT("Body={Particles.SpriteRotation = 1.25;}}"), *Module);
+	FDiagnosticSink Diagnostics;
+	FDocument Parsed;
+	if (!FParser::ParseText(Casename, TEXT("Dependency.dfm"), Parsed, Diagnostics))
+	{
+		AddError(Diagnostics.FormatAll());
+		return false;
+	}
+	FGenerateOptions Options;
+	Options.bSave = false;
+	Options.bForce = true;
+	const auto Generated = FModuleGenerator::Generate(Parsed, Options, Diagnostics);
+	if (!Generated.bSucceeded || !Generated.Script) { AddError(Diagnostics.FormatAll()); return false; }
+	UNiagaraScript* Dependency = Generated.Script;
+	FGCObjectScopeGuard Guard(Dependency);
+	const auto Document = MakeShared<FJsonObject>();
+	if (!ScratchTests::Vortex(*this, Document)) { return false; }
+	Document->GetObjectField(TEXT("graph"))->GetObjectField(TEXT("settings"))->SetStringField(
+		TEXT("DeprecationRecommendation"), Dependency->GetPathName());
+	auto Request = MakeShared<FJsonObject>();
+	Request->SetStringField(TEXT("action"), TEXT("restoreGraphs"));
+	Request->SetObjectField(TEXT("catalog"), ScratchTests::Catalog({ MakeShared<FJsonValueObject>(Document) }));
+	Request->SetStringField(TEXT("target"), Target);
+	FString Error;
+	if (!RunGraphAction(Request, MakeShared<FJsonObject>(), Error)) { AddError(Error); return false; }
+	Request->SetBoolField(TEXT("save"), true);
+	TestFalse(TEXT("unsaved public dependency blocked"), RunGraphAction(Request, MakeShared<FJsonObject>(), Error));
+	TestTrue(TEXT("names the unsaved package"), Error.Contains(Module));
+	TestNull(TEXT("no target on missing dependency"), FindPackage(nullptr, *Target));
+
+	UPackage* Package = Dependency->GetOutermost();
+	const FString File = FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension());
+	FSavePackageArgs Args;
+	Args.TopLevelFlags = RF_Public | RF_Standalone;
+	Args.Error = GWarn;
+	if (FPackageName::DoesPackageExist(Package->GetName()) || !UPackage::SavePackage(Package, Dependency, *File, Args))
+	{
+		AddError(TEXT("Could not persist the private test dependency."));
+		return false;
+	}
+	ScratchGraphs::FDependencies Captured;
+	if (!Captured.Capture(*Dependency, Error) || !Captured.Verify(Error)) { AddError(Error); return false; }
+	Package->SetDirtyFlag(true);
+	TestFalse(TEXT("dirty after capture rejected"), Captured.Verify(Error));
+	TestTrue(TEXT("specific dependency diagnostic"), Error.Contains(TEXT("dirty")) && Error.Contains(Module));
+	TestFalse(TEXT("dirty on entry rejected"), RunGraphAction(Request, MakeShared<FJsonObject>(), Error));
+	TestTrue(TEXT("dirty dependency untouched"), Package->IsDirty());
+	TestNull(TEXT("dirty dependency creates no target"), FindPackage(nullptr, *Target));
+	Package->SetDirtyFlag(false); // owned fixture, no data changed
+	TestTrue(TEXT("unchanged original bytes accepted after recovery"), Captured.Verify(Error));
 	return true;
 }
 

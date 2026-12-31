@@ -3,6 +3,7 @@
 #include "Native/DreamFXGraphs.h"
 #include "Dom/JsonValue.h"
 #include "UObject/StrongObjectPtr.h"
+#include "Misc/SecureHash.h"
 
 namespace UE::DreamFX::Editor::ScratchGraphs
 {
@@ -50,8 +51,22 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		bool bActive = false;
 	};
 
+	struct FDependencies
+	{
+		struct FEntry
+		{
+			TWeakObjectPtr<const UObject> Object;
+			FString Filename;
+			FMD5Hash Bytes;
+		};
+		TMap<FString, FEntry> Entries;
+		bool Capture(const UObject& Object, FString& Error);
+		bool Verify(FString& Error) const;
+	};
+
 	struct FWriteContext
 	{
+		FDependencies* Dependencies = nullptr;
 		TMap<FString, FGuid> Tokens;
 		TSet<const UObject*> RegisteredTypes;
 		bool IsRegistered(const UObject* Type);
@@ -69,7 +84,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 
 	using FScriptTable = TMap<FString, UNiagaraScript*>;
 	bool BuildConsumer(const FString& Source, const FScriptTable& Scripts,
-		TStrongObjectPtr<UNiagaraSystem>& Output, FString& Error);
+		TStrongObjectPtr<UNiagaraSystem>& Output, FDependencies* Dependencies, FString& Error);
 	bool ExportConsumer(UNiagaraSystem& System, const FObject& Result, FString& Error);
 	bool CheckReferences(UNiagaraSystem& System, FString& Error);
 	bool RestoreGraphs(const FObject& Request, const FObject& Result, FString& Error);

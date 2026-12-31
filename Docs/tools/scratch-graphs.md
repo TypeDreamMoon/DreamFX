@@ -217,3 +217,15 @@ the review document. For validation rules the digest includes the rule class
 and its editable settings. No rule instance, preview file or upgrade code is
 created from the digest. `DreamFX.Native.Graphs.NonDefaultScriptFields` covers
 an installed validation rule, a severity change, two movie paths and recovery.
+
+## Saving with external dependencies
+
+A transient compile can inspect an unsaved graph in memory. When `save` is true,
+external assets referenced by graph fields, defaults and consumer module calls
+must already be saved, clean, and loaded from the current disk revision. The
+action captures object identity and package contents before compiling and checks
+them again before creating and saving the target. Native types under `/Script/`
+and scoped private declarations are resolved separately. A stale, missing or
+dirty dependency aborts the save. The action never saves the dependencies.
+`DreamFX.Native.Graphs.DependencyRevision` exercises an unsaved public script,
+a dirty saved script, dirtiness after capture and recovery.

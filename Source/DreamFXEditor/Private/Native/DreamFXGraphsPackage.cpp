@@ -169,6 +169,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			return false;
 		}
 
+		FDependencies Dependencies;
 		TArray<FDeclaration> Declarations;
 		TSet<FString> Identities;
 		for (const FValue& Entry : *Graphs)
@@ -191,6 +192,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			}
 			Identities.Add(Identity.ToLower());
 			Declarations.Add({ Owner, Name, Identity, Row, nullptr, {} });
+			Declarations.Last().Writer.Dependencies = bSave ? &Dependencies : nullptr;
 		}
 
 		// Compile in an isolated object first. Failed validation, unknown nodes and translation
@@ -210,7 +212,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			FScriptTable Scripts;
 			for (const auto& Decl : Declarations) { Scripts.Add(Decl.Identity, Decl.Script); }
 			TStrongObjectPtr<UNiagaraSystem> Consumer;
-			if (!BuildConsumer(Source, Scripts, Consumer, Error)) { return false; }
+			if (!BuildConsumer(Source, Scripts, Consumer, bSave ? &Dependencies : nullptr, Error)) { return false; }
 			System.Reset(Consumer.Get());
 			Result->SetStringField(TEXT("scope"), TEXT("consumerSystem"));
 		}
@@ -244,6 +246,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		if (bConsumer && !ExportConsumer(*System.Get(), Result, Error)) { return false; }
 		Result->SetStringField(TEXT("compileStatus"), State.StatusName);
 		if (!bSave) { return true; }
+		if (!Dependencies.Verify(Error)) { return false; }
 		if (!NewTarget(Target)) { Error = TEXT("The target was claimed during graph compilation."); return false; }
 		UPackage* Package = CreatePackage(*Target);
 		const FString Asset = FPackageName::GetShortName(Target);
@@ -257,6 +260,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		if (bConsumer && !CheckReferences(*System.Get(), Error)) { return false; }
 		Result->SetStringField(TEXT("asset"), System->GetPathName());
 		FAssetRegistryModule::AssetCreated(System.Get());
+		if (!Dependencies.Verify(Error)) { return false; }
 		if (FPackageName::DoesPackageExist(Target) || !FNiagaraAdapter::SaveSystem(System.Get(), Errors))
 		{
 			Error = TEXT("Save failed. The new container remains in memory: ") + Target + TEXT(" ") + FString::Join(Errors, TEXT(" / "));

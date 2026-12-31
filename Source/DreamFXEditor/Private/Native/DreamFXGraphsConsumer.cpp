@@ -18,6 +18,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 	struct FConsumerCheck
 	{
 		FModuleLibrary Library;
+		FDependencies* Dependencies = nullptr;
 		TArray<FString> Calls;
 		FString Error;
 
@@ -49,8 +50,11 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			};
 			if (bDynamic || !Stock.Contains(Name)) { return Reject(TEXT("Unsupported consumer script ") + Name); }
 			const UNiagaraScript* Module = Library.FindModule(Name, Error);
-			return (Module && Module->GetOutermost()->GetName().StartsWith(TEXT("/Niagara/")))
-				|| Reject(TEXT("Expected an installed Niagara module: ") + Name);
+			if (!Module || !Module->GetOutermost()->GetName().StartsWith(TEXT("/Niagara/")))
+			{
+				return Reject(TEXT("Expected an installed Niagara module: ") + Name);
+			}
+			return !Dependencies || Dependencies->Capture(*Module, Error);
 		}
 
 		bool Value(const FValuePtr& Input, const FString& Owner, int32 Depth = 0)
@@ -271,11 +275,12 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 	}
 
 	bool BuildConsumer(const FString& Source, const FScriptTable& Scripts,
-		TStrongObjectPtr<UNiagaraSystem>& Output, FString& Error)
+		TStrongObjectPtr<UNiagaraSystem>& Output, FDependencies* Dependencies, FString& Error)
 	{
 		FScriptScope Scope(Scripts);
 		if (!Scope.bActive) { Error = TEXT("A graph transfer is already active."); return false; }
 		FConsumerCheck Check;
+		Check.Dependencies = Dependencies;
 		FDocument Document;
 		if (!Check.Parse(Source, Document)) { Error = Check.Error; return false; }
 		Document.Name = TEXT("DreamFXGraphPreview/NS_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
