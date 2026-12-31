@@ -281,6 +281,15 @@ namespace UE::DreamFX::Capture
 			return TEXT("Niagara system did not activate.");
 		}
 
+		if (!bCommandlet)
+		{
+			// The component was registered while inactive. In a running editor its
+			// deferred proxy may otherwise arrive after this synchronous inspection.
+			World->SendAllEndOfFrameUpdates();
+			if (!Component->GetSceneProxy()) { Component->RecreateRenderState_Concurrent(); }
+			FlushRenderingCommands();
+		}
+
 		bool bAnyVisible = false;
 		for (int32 Tick = 1; Tick <= Settings.TickForFrame(Settings.Frames - 1); ++Tick)
 		{
@@ -310,6 +319,8 @@ namespace UE::DreamFX::Capture
 				{
 					Controller->WaitForConcurrentTickAndFinalize();
 				}
+				if (!Component->GetSceneProxy() && Component->IsActive()) { Component->RecreateRenderState_Concurrent(); }
+				Component->MarkRenderDynamicDataDirty();
 			}
 			World->SendAllEndOfFrameUpdates();
 			// A mesh renderer may request its material usage permutation only when
@@ -369,8 +380,9 @@ namespace UE::DreamFX::Capture
 							for (const auto& Emitter : Instance->GetEmitters()) { Alive += Emitter->GetNumParticles(); }
 							Frame->SetNumberField(TEXT("age"), Instance->GetAge());
 							Frame->SetNumberField(TEXT("particles"), Alive);
-							UE_LOG(LogDreamFXCapture, Display, TEXT("Sample %d age %.3f particles %d visible %d"),
-								Frames.Num(), Instance->GetAge(), Alive, Count);
+							UE_LOG(LogDreamFXCapture, Display, TEXT("Sample %d age %.3f particles %d visible %d proxy=%d shown=%d FX=%d"),
+								Frames.Num(), Instance->GetAge(), Alive, Count, Component->GetSceneProxy() != nullptr,
+								Component->ShouldRender(), World->Scene->GetFXSystem() != nullptr);
 						}
 					}
 				}
