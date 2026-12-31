@@ -80,7 +80,7 @@ namespace UE::DreamFX::Editor
 			Facts.bCommandlet = IsRunningCommandlet();
 			Facts.bAutomation = GIsAutomationTesting;
 			Facts.bProceduralSave = SaveContext.IsProceduralSave() || SaveContext.IsCooking();
-			Facts.bAutoSave = SaveContext.IsFromAutoSave();
+			Facts.bAutoSave = (SaveContext.GetSaveFlags() & SAVE_FromAutosave) != 0;
 			Facts.bPlaySession = GEditor != nullptr && GEditor->PlayWorld != nullptr;
 			Facts.bDrivenByTest = GPullOnSaveDrivenByTest;
 

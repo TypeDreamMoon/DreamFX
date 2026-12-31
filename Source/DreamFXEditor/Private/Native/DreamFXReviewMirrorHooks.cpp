@@ -110,7 +110,7 @@ namespace UE::DreamFX::Editor::ReviewMirror
 		Facts.bCommandlet = IsRunningCommandlet();
 		Facts.bAutomation = GIsAutomationTesting;
 		Facts.bProceduralSave = Context.IsProceduralSave() || Context.IsCooking();
-		Facts.bAutoSave = Context.IsFromAutoSave();
+		Facts.bAutoSave = (Context.GetSaveFlags() & SAVE_FromAutosave) != 0;
 		Facts.bPlaySession = GEditor && GEditor->PlayWorld;
 		ForEachObjectWithPackage(Package, [&Selected, Facts](UObject* Object)
 		{
