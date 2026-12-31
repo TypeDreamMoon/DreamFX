@@ -49,7 +49,9 @@ Review the preview, keep the target, type and ordered fields unchanged, switch t
 to `channelCreate` and add the returned `previewId`. A changed declaration or occupied
 destination requires another review. Creation uses Niagara's default Global transfer
 settings. The declaration covers the field schema only. It cannot clone non-default
-transfer settings or subclass behavior.
+transfer settings or subclass behavior. The service reports these differences in
+`gaps`. Preview and creation reject unsupported declaration properties, including
+transfer settings.
 
 The editor builds a fresh owned channel, requests a native layout refresh, then stages
 a single package under `Saved/DreamFX/Channels/`. It moves the package without replacement
@@ -67,6 +69,8 @@ before selecting a fresh target. No rollback deletes an existing asset. Run
 
 Use the expected consumer schema, including order, when probing an existing asset.
 That lets the service catch a renamed field or a type change before sending any data.
+To pin the native revision as well, pass the last `channelRead` response's
+`channelVersion` as `expectedVersion`. A mismatch also blocks the probe.
 
 ```json
 {

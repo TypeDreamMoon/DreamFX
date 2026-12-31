@@ -105,6 +105,10 @@ bool FDreamFXChannelSchemaTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Missing path identified"), Error.Contains(Path));
 
 	Request = ChannelTests::Declaration(Path);
+	Request->SetBoolField(TEXT("keepPreviousFrameData"), false);
+	TestFalse(TEXT("Unsupported transfer setting rejected"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
+	TestTrue(TEXT("Names the ignored property"), Error.Contains(TEXT("keepPreviousFrameData")));
+	Request->RemoveField(TEXT("keepPreviousFrameData"));
 	const auto& Fields = Request->GetArrayField(TEXT("fields"));
 	Fields[1]->AsObject()->SetStringField(TEXT("name"), TEXT("hitid"));
 	TestFalse(TEXT("FName collision rejected"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
@@ -206,6 +210,12 @@ bool FDreamFXChannelProbeTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Missing asset blocks consumer"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
 	if (!Fixture.CreateAsset(Error)) { AddError(Error); return false; }
 	ON_SCOPE_EXIT { TestTrue(TEXT("Delete only the unchanged probe fixture"), Fixture.RemoveOwnFile()); };
+	Request->SetStringField(TEXT("expectedVersion"), TEXT("old-version"));
+	TestFalse(TEXT("Stale dependency rejected"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
+	TestTrue(TEXT("Version conflict diagnosed"), Error.Contains(TEXT("version")));
+	const auto* Asset = Fixture.Find();
+	if (!Asset || !Asset->Get()) { AddError(TEXT("No native channel.")); return false; }
+	Request->SetStringField(TEXT("expectedVersion"), Asset->Get()->GetVersion().ToString());
 	const auto& Fields = Request->GetArrayField(TEXT("fields"));
 	Fields[0]->AsObject()->SetStringField(TEXT("name"), TEXT("NewId"));
 	TestFalse(TEXT("Consumer with renamed field rejected"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));

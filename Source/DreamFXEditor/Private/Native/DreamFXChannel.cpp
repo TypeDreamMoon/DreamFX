@@ -198,6 +198,16 @@ namespace UE::DreamFX::Editor::Channel
 		TArray<TSharedPtr<FJsonValue>> Fields, NativeFields, Gaps;
 		TSet<FName> Names;
 		if (!bGlobal) { Gaps.Add(MakeShared<FJsonValueString>(TEXT("Only Global channels support creation and probing."))); }
+		else
+		{
+			const UNiagaraDataChannel* Defaults = GetDefault<UNiagaraDataChannel_Global>();
+			if (Channel.KeepPreviousFrameData() != Defaults->KeepPreviousFrameData()
+				|| Channel.ShouldEnforceTickGroupReadWriteOrder() != Defaults->ShouldEnforceTickGroupReadWriteOrder()
+				|| Channel.GetFinalWriteTickGroup() != Defaults->GetFinalWriteTickGroup())
+			{
+				Gaps.Add(MakeShared<FJsonValueString>(TEXT("Non-default transfer settings are read-only.")));
+			}
+		}
 		if (!Channel.IsValid() || Channel.GetVariables().Num() > MaxFields)
 		{
 			Gaps.Add(MakeShared<FJsonValueString>(TEXT("Invalid layout or unsupported field count.")));
@@ -281,7 +291,16 @@ namespace UE::DreamFX::Editor
 			if (!ParseDeclaration(*Request, Decl, Error)) { return false; }
 			auto* Asset = ResolveAsset(Decl.Package, Error);
 			if (!Asset || !Decl.Matches(Asset, Error)) { return false; }
-			return Probe(Decl, *Asset, **Payload, *Result, Error);
+			if (Request->HasField(TEXT("expectedVersion")))
+			{
+				FString Expected;
+				if (!Request->TryGetStringField(TEXT("expectedVersion"), Expected) || Expected != Asset->Get()->GetVersion().ToString())
+				{
+					Error = TEXT("Channel version changed. Re-read the asset before probing.");
+					return false;
+				}
+			}
+			return Channel::Probe(Decl, *Asset, **Payload, *Result, Error);
 		}
 		if (Action == TEXT("channelPreview") || Action == TEXT("channelCreate"))
 		{
@@ -294,10 +313,17 @@ namespace UE::DreamFX::Editor
 			FString Filename;
 			Request->TryGetStringField(TEXT("target"), Decl.Package);
 			if (!ParseDeclaration(*Request, Decl, Error) || !TargetAvailable(Decl.Package, Filename, Error)) { return false; }
-			if (Request->HasField(TEXT("asset")))
+			// Do not let a caller believe transfer options or other native properties
+			// were applied when creation currently supports default settings only.
+			for (const auto& Entry : Request->Values)
 			{
-				Error = TEXT("A channel declaration accepts a new target only. Remove 'asset'.");
-				return false;
+				const FString Key(Entry.Key);
+				if (Key != TEXT("action") && Key != TEXT("protocol") && Key != TEXT("requestId")
+					&& Key != TEXT("target") && Key != TEXT("channelType") && Key != TEXT("fields") && Key != TEXT("previewId"))
+				{
+					Error = TEXT("Unsupported channel declaration property: ") + Key;
+					return false;
+				}
 			}
 			const FString Id = Decl.Fingerprint();
 			if (Action == TEXT("channelCreate"))
@@ -308,7 +334,7 @@ namespace UE::DreamFX::Editor
 					Error = TEXT("Missing or stale previewId. Review channelPreview again.");
 					return false;
 				}
-				return Create(Decl, Storage, *Result, Error);
+				return Channel::Create(Decl, Storage, *Result, Error);
 			}
 			Result->SetStringField(TEXT("previewId"), Id);
 			Result->SetStringField(TEXT("target"), Decl.Package);
