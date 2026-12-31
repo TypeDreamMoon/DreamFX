@@ -4122,6 +4122,9 @@ namespace UE::DreamFX::Editor
 		//   2) FixedBounds fails on the same call that flips bFixedBounds from false to true.
 		// Apply the toggle flags first, then the remaining JSON, and write an inactive
 		// FixedTickDeltaTime directly via reflection so authored values round-trip losslessly.
+		// RandomSeed also has EditConditionHides on bDeterminism. An inactive
+		// stored seed must survive a round trip even when the provider hides it.
+		TOptional<int32> DeferredSeed;
 		bool bHasDeferredFixedTickDeltaTime = false;
 		float DeferredFixedTickDeltaTime = 0.0f;
 		bool bHasDeferredFixedBounds = false;
@@ -4133,6 +4136,25 @@ namespace UE::DreamFX::Editor
 			{
 				TSharedRef<FJsonObject> Toggles = MakeShared<FJsonObject>();
 				bool bVal = false;
+				bool bDeterminism = System->NeedsDeterminism();
+				if (Parsed->TryGetBoolField(TEXT("bDeterminism"), bDeterminism))
+				{
+					Toggles->SetBoolField(TEXT("bDeterminism"), bDeterminism);
+					Parsed->RemoveField(TEXT("bDeterminism"));
+				}
+				if (!bDeterminism && Parsed->HasField(TEXT("RandomSeed")))
+				{
+					double Seed = 0;
+					if (!Parsed->HasTypedField<EJson::Number>(TEXT("RandomSeed"))
+						|| !Parsed->TryGetNumberField(TEXT("RandomSeed"), Seed) || !FMath::IsFinite(Seed)
+						|| Seed < MIN_int32 || Seed > MAX_int32 || int32(Seed) != Seed)
+					{
+						OutErrors.Add(TEXT("RandomSeed must be a signed 32-bit integer."));
+						return false;
+					}
+					DeferredSeed = int32(Seed);
+					Parsed->RemoveField(TEXT("RandomSeed"));
+				}
 				bool bEffectiveFixedBounds = System->bFixedBounds != 0;
 				if (Parsed->TryGetBoolField(TEXT("bFixedBounds"), bVal))
 				{
@@ -4196,6 +4218,22 @@ namespace UE::DreamFX::Editor
 			UNiagaraExternalEditUtilities::SetSystemData(System, Data, Context);
 			if (!Drain(Context, OutErrors))
 			{
+				return false;
+			}
+		}
+		if (DeferredSeed.IsSet() && System->GetRandomSeed() != DeferredSeed.GetValue())
+		{
+			const auto* Seed = FindFProperty<FIntProperty>(UNiagaraSystem::StaticClass(), TEXT("RandomSeed"));
+			if (!Seed || System->NeedsDeterminism())
+			{
+				OutErrors.Add(TEXT("Cannot preserve inactive RandomSeed on this system."));
+				return false;
+			}
+			System->Modify();
+			Seed->SetPropertyValue_InContainer(System, DeferredSeed.GetValue());
+			if (System->GetRandomSeed() != DeferredSeed.GetValue())
+			{
+				OutErrors.Add(TEXT("Inactive RandomSeed did not survive the native write."));
 				return false;
 			}
 		}
