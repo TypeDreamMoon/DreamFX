@@ -10,6 +10,8 @@
 #include "NiagaraNodeFunctionCall.h"
 #include "NiagaraNodeOutput.h"
 #include "NiagaraNodeOp.h"
+#include "NiagaraNodeDataSetBase.h"
+#include "NiagaraNodeWriteDataSet.h"
 #include "UObject/UnrealType.h"
 #include "NiagaraScript.h"
 #include "NiagaraScriptSource.h"
@@ -283,6 +285,64 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			&& OutputCount == Signature.Outputs.Num() + int32(Signature.bRequiresExecPin);
 	}
 
+	static bool Typed(const UEdGraphPin* Pin, const FNiagaraTypeDefinition& Type)
+	{
+		return Pin && UEdGraphSchema_Niagara::PinToTypeDefinition(Pin) == Type;
+	}
+
+	static bool ValidateDataSet(UNiagaraNodeDataSetBase& Node)
+	{
+		const auto* Write = Cast<UNiagaraNodeWriteDataSet>(&Node);
+		if (!Node.ExternalStructAsset || !Node.ExternalStructAsset->IsA<UScriptStruct>()
+			|| Node.DataSet.Type != ENiagaraDataSetType::Event || Node.DataSet.Name != Node.ExternalStructAsset->GetFName()
+			|| Node.Variables.IsEmpty() || Node.Pins.Num() != Node.Variables.Num() + (Write ? 3 : 2)
+			|| !Typed(Node.GetInputPin(0), FNiagaraTypeDefinition::GetParameterMapDef())
+			|| !Typed(Node.GetOutputPin(0), FNiagaraTypeDefinition::GetParameterMapDef())) { return false; }
+		if (Write && (Write->EventName.IsNone() || !Typed(Node.GetInputPin(1), FNiagaraTypeDefinition::GetBoolDef()))) { return false; }
+		TSet<FName> Names;
+		for (int32 I = 0; I < Node.Variables.Num(); ++I)
+		{
+			const auto& Variable = Node.Variables[I];
+			const auto* Port = Write ? Node.GetInputPin(I + 2) : Node.GetOutputPin(I + 1);
+			if (!Typed(Port, Variable.GetType()) || Port->PinName != Variable.GetName()
+				|| Names.Contains(Variable.GetName())) { return false; }
+			Names.Add(Variable.GetName());
+		}
+		// The engine knows how to resolve an event UStruct, including LWC conversion.
+		// A refresh means it had to repair the serialized payload, so reject that candidate.
+		return !static_cast<UNiagaraNode&>(Node).RefreshFromExternalChanges();
+	}
+
+	static bool ValidateLoopIndices(UNiagaraGraph& Graph)
+	{
+		for (UEdGraphNode* Node : Graph.Nodes)
+		{
+			if (Node->GetClass()->GetName() != TEXT("NiagaraNodeParameterMapForIndex")) { continue; }
+			// There is no explicit loop GUID. Only accept an unambiguous downstream owner.
+			TSet<UEdGraphNode*> Owners, Visited;
+			TArray<UEdGraphNode*> Pending = { Node };
+			while (Pending.Num())
+			{
+				UEdGraphNode* Current = Pending.Pop();
+				if (Visited.Contains(Current)) { continue; }
+				Visited.Add(Current);
+				const FString Kind = Current->GetClass()->GetName();
+				if (Kind == TEXT("NiagaraNodeParameterMapFor") || Kind == TEXT("NiagaraNodeParameterMapForWithContinue"))
+				{
+					Owners.Add(Current);
+					continue;
+				}
+				for (UEdGraphPin* Port : Current->Pins)
+				{
+					if (Port->Direction != EGPD_Output) { continue; }
+					for (UEdGraphPin* Peer : Port->LinkedTo) { Pending.Add(Peer->GetOwningNode()); }
+				}
+			}
+			if (Owners.Num() != 1) { return false; }
+		}
+		return true;
+	}
+
 	static bool ValidateNode(UNiagaraNode& Node, const UNiagaraScript& Script, int32& Outputs)
 	{
 		if (const auto* Output = Cast<UNiagaraNodeOutput>(&Node))
@@ -353,10 +413,21 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		{
 			return ValidateBranch(Node);
 		}
-		else if (Node.GetClass()->GetName().StartsWith(TEXT("NiagaraNodeParameterMap")))
+		else if (auto* DataSet = Cast<UNiagaraNodeDataSetBase>(&Node)) { return ValidateDataSet(*DataSet); }
+		else if (Node.GetClass()->GetName() == TEXT("NiagaraNodeParameterMapForIndex"))
 		{
-			const UEdGraphPin* Map = Node.GetInputPin(0);
-			if (!Map || UEdGraphSchema_Niagara::PinToTypeDefinition(Map) != FNiagaraTypeDefinition::GetParameterMapDef()) { return false; }
+			return Node.Pins.Num() == 1 && Typed(Node.GetOutputPin(0), FNiagaraTypeDefinition::GetIntDef());
+		}
+		else if (Node.GetClass()->GetName().StartsWith(TEXT("NiagaraNodeParameterMap"))
+			|| Node.GetClass()->GetName() == TEXT("NiagaraNodeOutputTag"))
+		{
+			const FString Kind = Node.GetClass()->GetName();
+			if (!Typed(Node.GetInputPin(0), FNiagaraTypeDefinition::GetParameterMapDef())) { return false; }
+			if (Kind != TEXT("NiagaraNodeParameterMapGet") && !Typed(Node.GetOutputPin(0), FNiagaraTypeDefinition::GetParameterMapDef())) { return false; }
+			if (Kind.StartsWith(TEXT("NiagaraNodeParameterMapFor"))
+				&& !Typed(Node.GetInputPin(1), FNiagaraTypeDefinition::GetIntDef())) { return false; }
+			if (Kind == TEXT("NiagaraNodeParameterMapForWithContinue")
+				&& !Typed(Node.GetInputPin(2), FNiagaraTypeDefinition::GetBoolDef())) { return false; }
 		}
 		return true;
 	}
@@ -471,6 +542,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			if (!ValidateNode(*Node, Script, Outputs)) { return Fail(TEXT("Signature or pin mismatch at ") + Id + TEXT(" ") + Path); }
 		}
 		if (Outputs != 1 || !Ports.Link(*this, *Graph)) { return Fail(TEXT("Expected one matching output.")); }
+		if (!ValidateLoopIndices(*Graph)) { return Fail(TEXT("A Map For Index must feed exactly one loop.")); }
 		const FArray* Layout = nullptr;
 		if (Document->TryGetArrayField(TEXT("layout"), Layout))
 		{

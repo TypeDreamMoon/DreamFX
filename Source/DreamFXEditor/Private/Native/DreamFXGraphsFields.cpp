@@ -33,7 +33,13 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			TEXT("/Script/NiagaraEditor.NiagaraNodeSelect"),
 			TEXT("/Script/NiagaraEditor.NiagaraNodeConvert"),
 			TEXT("/Script/NiagaraEditor.NiagaraNodeUsageSelector"),
-			TEXT("/Script/NiagaraEditor.NiagaraNodeSimTargetSelector")
+			TEXT("/Script/NiagaraEditor.NiagaraNodeSimTargetSelector"),
+			TEXT("/Script/NiagaraEditor.NiagaraNodeParameterMapFor"),
+			TEXT("/Script/NiagaraEditor.NiagaraNodeParameterMapForWithContinue"),
+			TEXT("/Script/NiagaraEditor.NiagaraNodeParameterMapForIndex"),
+			TEXT("/Script/NiagaraEditor.NiagaraNodeReadDataSet"),
+			TEXT("/Script/NiagaraEditor.NiagaraNodeWriteDataSet"),
+			TEXT("/Script/NiagaraEditor.NiagaraNodeOutputTag")
 		};
 		return Paths.Contains(ClassPath);
 	}

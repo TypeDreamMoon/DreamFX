@@ -111,3 +111,15 @@ a fresh **default** curve, vector curve, color curve, float array or int32 array
 A customized instance stays read-only. `DreamFX.Native.Graphs.CurveFunction` covers
 the installed float curve sampler, an unknown function version and a non-default
 curve input. Variadic effects and GPU execution need separate consumer tests.
+
+## Map loops, event payloads and tags
+
+Parameter Map For, For With Continue, For Index and Output Tag retain their ordered
+ports. An index must have exactly one reachable loop owner. Read Data Set and Write
+Data Set require a declared event payload struct. Port names and types are checked
+against its ordered variables. Niagara must accept the struct without repairing it.
+
+`DreamFX.Native.Graphs.MapLoops` covers a detached loop index and recovery.
+`DreamFX.Native.Graphs.EventPayload` covers a mismatched event field and a one-float
+event read/write pair. Standalone module translation cannot establish GPU loop
+behavior or runtime event delivery. Test the consumer system for those claims.
