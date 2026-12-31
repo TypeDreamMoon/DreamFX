@@ -4,6 +4,8 @@
 
 #include "Dom/JsonObject.h"
 #include "DreamFXParser.h"
+#include "Editor.h"
+#include "ScopedTransaction.h"
 #include "EdGraph/EdGraphPin.h"
 #include "EdGraph/EdGraphSchema.h"
 #include "Native/DreamFXGraphs.h"
@@ -48,19 +50,26 @@ namespace UE::DreamFX::Editor::StandaloneTests
 		const FString Root = TEXT("/Game/DreamFXAutomation/Standalone_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
 		TMap<FString, FMD5Hash> Files;
 
+		bool Unchanged(const FString& Package) const
+		{
+			const auto* Loaded = FindPackage(nullptr, *Package);
+			const auto* Hash = Files.Find(Package);
+			return Test.TestTrue(TEXT("Standalone fixture is clean and unchanged: ") + Package,
+				(!Loaded || !Loaded->IsDirty()) && Hash && Hash->IsValid() && FMD5Hash::HashFile(*File(Package)) == *Hash);
+		}
+
 		~FFixture()
 		{
+			// A consumer can still open a parent while its async linker is being
+			// flushed. Drain the complete dependency set before removing any file.
+			if (Files.IsEmpty() || !DropAll(/*bRequireLoaded=*/false)) { return; }
+			for (const auto& Entry : Files) { if (!Unchanged(Entry.Key)) { return; } }
 			for (const auto& Entry : Files)
 			{
-				if (UPackage* Package = FindPackage(nullptr, *Entry.Key)) { ResetLoaders(Package); }
-				const FString Path = File(Entry.Key);
-				if (Entry.Value.IsValid() && FMD5Hash::HashFile(*Path) == Entry.Value)
-				{
-					Test.TestTrue(TEXT("remove only the unchanged test package"), IFileManager::Get().Delete(*Path));
-				}
-				else { Test.AddError(TEXT("Unexpected change to test package ") + Entry.Key); }
+				if (!Unchanged(Entry.Key) || !Test.TestTrue(TEXT("remove only the unchanged test package"),
+					IFileManager::Get().Delete(*File(Entry.Key)))) { return; }
 			}
-			IFileManager::Get().DeleteDirectory(*FPaths::GetPath(File(Root / TEXT("Fixture"))));
+			IFileManager::Get().DeleteDirectory(*FPaths::GetPath(File(Root / TEXT("Fixture"))), false, false);
 		}
 
 		bool Fresh(const FString& Package)
@@ -77,23 +86,27 @@ namespace UE::DreamFX::Editor::StandaloneTests
 			return true;
 		}
 
-		bool DropAll()
+		bool DropAll(bool bRequireLoaded = true)
 		{
 			TArray<UPackage*> Packages;
 			for (const auto& Entry : Files)
 			{
+				if (!Unchanged(Entry.Key)) { return false; }
 				UPackage* Package = FindPackage(nullptr, *Entry.Key);
+				if (!bRequireLoaded && !Package) { continue; }
 				if (!Test.TestNotNull(TEXT("package is loaded before unload"), Package)) { return false; }
 				Packages.Add(Package);
 			}
-			FText Why;
-			UPackageTools::UnloadPackages(Packages, Why);
+			if (Packages.IsEmpty()) { return true; }
+			UPackageTools::FUnloadPackageParams Options(Packages);
+			Options.bResetTransBuffer = false;
+			UPackageTools::UnloadPackages(Options);
 			CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
 			for (const auto& Entry : Files)
 			{
 				if (FindObject<UObject>(nullptr, *ObjectPath(Entry.Key)))
 				{
-					Test.AddError(TEXT("Cannot claim a reload, asset stayed resident: ") + Entry.Key + TEXT(" ") + Why.ToString());
+					Test.AddError(TEXT("Cannot claim a reload, asset stayed resident: ") + Entry.Key + TEXT(" ") + Options.OutErrorMessage.ToString());
 					return false;
 				}
 			}
@@ -147,8 +160,12 @@ namespace UE::DreamFX::Editor::StandaloneTests
 				*Package.RightChop(6), *Emitter);
 			FDocument Document;
 			FDiagnosticSink Diagnostics;
-			if (!FParser::ParseText(Text, Filename, Document, Diagnostics)
-				|| !FGenerator::Generate(Document, FGenerateOptions(), Diagnostics).bSucceeded)
+			if (!GEditor || GEditor->IsTransactionActive() || GUndo) { Test.AddError(TEXT("Cannot isolate consumer history.")); return false; }
+			FScopedTransaction Record(FText::FromString(TEXT("DreamFX isolated parent consumer")));
+			const bool bBuilt = FParser::ParseText(Text, Filename, Document, Diagnostics)
+				&& FGenerator::Generate(Document, FGenerateOptions(), Diagnostics).bSucceeded;
+			Record.Cancel();
+			if (!bBuilt)
 			{
 				Test.AddError(Diagnostics.FormatAll());
 				return false;
