@@ -283,8 +283,11 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 				{
 					UNiagaraSystem* Snapshot = Stage->Component()->GetAsset();
 					const bool bDirty = Original->GetOutermost()->IsDirty();
-					if (!Click(TEXT("Review")) || !CheckScope(TEXT("AssetOutline"), TEXT("system"), TEXT("managed")) ||
-						!CheckScope(TEXT("SourceOutline"), TEXT("/user/Size"), TEXT("float Size = 7.0")))
+					if (!Click(TEXT("Review")) || !CheckScope(TEXT("AssetOutline"), TEXT("system"), TEXT("managed"))
+						|| !Click(TEXT("InspectFields")) || !Shown(TEXT("ScopeFieldList")) || Shown(TEXT("ScopeDetails"))
+						|| !Capture(TEXT("SystemFields_") + RunId)
+						|| !Click(TEXT("InspectFields")) || !Shown(TEXT("ScopeDetails")) || Shown(TEXT("ScopeFieldList"))
+						|| !CheckScope(TEXT("SourceOutline"), TEXT("/user/Size"), TEXT("float Size = 7.0")))
 					{
 						return Fail(TEXT("failed to read asset and source scopes in the workbench"));
 					}
@@ -447,6 +450,7 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 			}
 			Test.TestEqual(TEXT("localized panel preserves reviewed difference"), Diff->GetText().ToString(), FString(TEXT("7.0   →   9.25")));
 			Test.TestTrue(TEXT("review leaves source intact"), Session.Source.IsCurrent());
+			if (!Capture(TEXT("ReviewLiteral_") + RunId)) { return false; }
 			// SimulateClick calls the handler even if disabled. Guard both UI and dispatch.
 			if (!Click(TEXT("PublishValue")) || !Session.Source.IsCurrent() || !Shown(TEXT("ReviewDiff"))) { return false; }
 			return Click(TEXT("ReviseValue")) && !Shown(TEXT("ReviewDiff")) && Click(TEXT("DiscardValue"));

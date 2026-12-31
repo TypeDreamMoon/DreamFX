@@ -33,6 +33,12 @@ and a declaration that changed since the list was read. Refresh the outline to r
 
 ## Preview one literal
 
+**Fields** shows the settings registry for a system or emitter. On a module or input
+it queries the active stack on an isolated system, including enum choices and the
+effects of static switches. Hover over an input for its options. The selected input
+is highlighted using the editor theme. Choose **Details** to return to the same
+declaration and resume a pending edit. A changed revision requires another read.
+
 A supported local literal has an input below its full scope. Enter the replacement using DreamFX
 syntax and click **Review edit**. This asks the service to check the exact revision and compile
 an isolated copy. Inspect the old and new values and the detailed evidence. Choose **Revise** to
