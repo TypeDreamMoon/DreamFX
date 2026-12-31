@@ -22,6 +22,19 @@ Non-loopback listener settings, nonlocal peers, requests without the token and
 requests carrying an Origin header are refused. Prefer `DREAM_MCP_TOKEN` to command-line
 credentials if you need a caller-supplied token.
 
+The first live DreamFX endpoint owns discovery for the project. A second editor or
+host leaves that record alone. Close the owning endpoint before starting a replacement.
+A clean shutdown removes only a record whose PID and random instance ID both match.
+If a host loses its parent or accepts shutdown, it withdraws discovery before exiting.
+Engine pre-exit and module shutdown retry any unfinished cleanup. An interrupted
+process can leave a stale record, which a later startup can replace once the recorded
+process is gone. Unrecognized records block startup.
+
+UE HTTPServer exposes a process-wide start operation. DreamFX checks discovery
+ownership and reserves its route before invoking it. Enabling the endpoint can
+also start listeners registered by other plugins. DreamFX removes only its own route
+when it exits.
+
 ## Read and preview
 
 The MCP action names are lowercase. Use `read-scope` for the Bridge's `readScope`

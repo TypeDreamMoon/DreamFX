@@ -1,10 +1,10 @@
 #include "Bridge/DreamFXMcpEndpoint.h"
 
+#include "Bridge/DreamFXMcpDiscovery.h"
 #include "Bridge/DreamFXMcpProtocol.h"
 #include "Containers/Ticker.h"
 #include "DreamFXModule.h"
 #include "Native/DreamFXNativeService.h"
-#include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformProcess.h"
 #include "HttpServerModule.h"
@@ -12,7 +12,7 @@
 #include "IPAddress.h"
 #include "Misc/CommandLine.h"
 #include "Misc/ConfigCacheIni.h"
-#include "Misc/FileHelper.h"
+#include "Misc/CoreDelegates.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "Serialization/JsonReader.h"
@@ -27,24 +27,6 @@ namespace UE::DreamFX::Editor::Mcp
 		return Text;
 	}
 
-	static FString DiscoveryPath()
-	{
-		return FPaths::ProjectSavedDir() / TEXT("DreamMCP/fx.json");
-	}
-
-	static uint32 DiscoveryOwner()
-	{
-		FString Text;
-		TSharedPtr<FJsonObject> Object;
-		uint32 Pid = 0;
-		if (FFileHelper::LoadFileToString(Text, *DiscoveryPath())
-			&& FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Object) && Object)
-		{
-			Object->TryGetNumberField(TEXT("pid"), Pid);
-		}
-		return Pid;
-	}
-
 	struct FEndpoint
 	{
 		FSession Session;
@@ -56,22 +38,15 @@ namespace UE::DreamFX::Editor::Mcp
 		double NextParentCheck = 0.0;
 		double ExitTime = 0.0;
 
-		bool Publish(uint32 Port)
+		FDiscovery Discovery{FPaths::ProjectSavedDir() / TEXT("DreamMCP/fx.json")};
+		FDelegateHandle PreExit;
+
+		void Withdraw()
 		{
-			const auto Entry = Session.Hello();
-			Entry->SetNumberField(TEXT("pid"), FPlatformProcess::GetCurrentProcessId());
-			Entry->SetNumberField(TEXT("port"), Port);
-			Entry->SetStringField(TEXT("token"), Token);
-			Entry->SetStringField(TEXT("route"), TEXT("/dream/fx"));
-			Entry->SetStringField(TEXT("startedAt"), FDateTime::UtcNow().ToIso8601());
-			const FString Path = DiscoveryPath();
-			IFileManager& Files = IFileManager::Get();
-			const FString Temp = Path + TEXT(".") + FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT(".tmp");
-			if (!Files.MakeDirectory(*FPaths::GetPath(Path), true)) { return false; }
-			if (FFileHelper::SaveStringToFile(Encode(Entry), *Temp, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)
-				&& Files.Move(*Path, *Temp, true)) { return true; }
-			Files.Delete(*Temp, false, false, true);
-			return false;
+			if (!Discovery.Withdraw())
+			{
+				UE_LOG(LogDreamFX, Warning, TEXT("Unable to verify or withdraw the DreamFX discovery record."));
+			}
 		}
 
 		FObject Handle(const FHttpServerRequest& Request, int32& Code)
@@ -148,6 +123,8 @@ namespace UE::DreamFX::Editor::Mcp
 			}
 			if (Session.bHost && ExitTime > 0 && Now >= ExitTime)
 			{
+				// Tick returning false expires its weak handle before module shutdown.
+				Withdraw();
 				FPlatformMisc::RequestExit(false);
 				return false;
 			}
@@ -167,18 +144,6 @@ namespace UE::DreamFX::Editor::Mcp
 		bool Start()
 		{
 			const TCHAR* Command = FCommandLine::Get();
-			const uint32 Owner = DiscoveryOwner();
-			if (Owner && Owner != FPlatformProcess::GetCurrentProcessId() && FPlatformProcess::IsApplicationRunning(Owner))
-			{
-				// A second host cannot claim an editor's or another host's discovery file.
-				// A newly opened editor can take over an idle host via the normal protocol.
-				if (Session.bHost) { return false; }
-				FString Text, Mode;
-				TSharedPtr<FJsonObject> Entry;
-				if (!FFileHelper::LoadFileToString(Text, *DiscoveryPath())
-					|| !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Entry) || !Entry
-					|| !Entry->TryGetStringField(TEXT("mode"), Mode) || Mode != TEXT("host")) { return false; }
-			}
 			Session.bAllowWrites = !Session.bHost && FParse::Param(Command, TEXT("DreamFXMCPWrite"));
 			Token = FPlatformMisc::GetEnvironmentVariable(TEXT("DREAM_MCP_TOKEN"));
 			if (Token.IsEmpty()) { FParse::Value(Command, TEXT("DreamMCPToken="), Token); }
@@ -201,33 +166,55 @@ namespace UE::DreamFX::Editor::Mcp
 			GConfig->GetString(TEXT("HTTPServer.Listeners"), TEXT("DefaultBindAddress"), DefaultAddress, GEngineIni);
 			GConfig->GetArray(TEXT("HTTPServer.Listeners"), TEXT("ListenerOverrides"), Overrides, GEngineIni);
 			if (!IsLoopbackConfig(Port, DefaultAddress, Overrides)) { return false; }
-			FHttpServerModule& Server = FHttpServerModule::Get();
-			Server.StartAllListeners();
-			const uint32 End = FMath::Min(65536u, Port + 16);
-			for (; Port < End; ++Port)
+			const auto Entry = Session.Hello();
+			Entry->SetStringField(TEXT("token"), Token);
+			Entry->SetStringField(TEXT("route"), TEXT("/dream/fx"));
+			Entry->SetStringField(TEXT("startedAt"), FDateTime::UtcNow().ToIso8601());
+			if (!Discovery.Publish(Entry, [&]()
 			{
-				if (!IsLoopbackConfig(Port, DefaultAddress, Overrides)) { continue; }
-				Router = Server.GetHttpRouter(Port, /*bFailOnBindFailure=*/true);
-				if (Router) { break; }
-			}
-			if (!Router) { return false; }
-			Route = Router->BindRoute(FHttpPath(TEXT("/dream/fx")),
-				EHttpServerRequestVerbs::VERB_GET | EHttpServerRequestVerbs::VERB_POST,
-				FHttpRequestHandler::CreateRaw(this, &FEndpoint::Respond));
-			if (!Route || !Publish(Port)) { return false; }
+				// HTTPServer exposes a process-wide start only. Wait until we have
+				// ownership and a route. Never stop another plugin's listeners.
+				FHttpServerModule& Server = FHttpServerModule::Get();
+				bool bStarted = false;
+				const uint32 End = FMath::Min(65536u, Port + 16);
+				for (; Port < End; ++Port)
+				{
+					if (!IsLoopbackConfig(Port, DefaultAddress, Overrides)) { continue; }
+					Router = Server.GetHttpRouter(Port, /*bFailOnBindFailure=*/true);
+					if (!Router) { continue; }
+					Route = Router->BindRoute(FHttpPath(TEXT("/dream/fx")),
+						EHttpServerRequestVerbs::VERB_GET | EHttpServerRequestVerbs::VERB_POST,
+						FHttpRequestHandler::CreateRaw(this, &FEndpoint::Respond));
+					if (!Route) { return false; }
+					if (!bStarted)
+					{
+						Server.StartAllListeners();
+						bStarted = true;
+						// A disabled HTTPServer can hand out an unbound router. Once
+						// started, it drops a failed listener and may replace its router.
+						if (Server.GetHttpRouter(Port, true) != Router)
+						{
+							Router->UnbindRoute(Route);
+							Route.Reset();
+							continue;
+						}
+					}
+					Entry->SetNumberField(TEXT("port"), Port);
+					return true;
+				}
+				return false;
+			})) { return false; }
+			PreExit = FCoreDelegates::OnEnginePreExit.AddRaw(this, &FEndpoint::Withdraw);
 			Ticker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FEndpoint::Tick));
 			return true;
 		}
 
 		void Stop()
 		{
-			const bool bPublished = Ticker.IsValid();
-			if (bPublished) { FTSTicker::GetCoreTicker().RemoveTicker(Ticker); }
+			if (PreExit.IsValid()) { FCoreDelegates::OnEnginePreExit.Remove(PreExit); }
+			Withdraw();
+			if (Ticker.IsValid()) { FTSTicker::GetCoreTicker().RemoveTicker(Ticker); }
 			if (Route && Router) { Router->UnbindRoute(Route); }
-			if (bPublished && DiscoveryOwner() == FPlatformProcess::GetCurrentProcessId())
-			{
-				IFileManager::Get().Delete(*DiscoveryPath());
-			}
 		}
 	};
 
