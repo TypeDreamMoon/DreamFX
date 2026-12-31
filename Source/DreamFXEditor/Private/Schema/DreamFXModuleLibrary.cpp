@@ -185,6 +185,10 @@ namespace UE::DreamFX::Editor
 	UNiagaraScript* FModuleLibrary::FindScript(const FString& Name, bool bDynamicInput, FString& OutError)
 	{
 		const FString Trimmed = Name.TrimStartAndEnd();
+		if (UsesGraphScripts() && Trimmed.StartsWith(TEXT("private:")))
+		{
+			return ResolveGraphScript(Trimmed, bDynamicInput, OutError);
+		}
 		if (Trimmed.IsEmpty())
 		{
 			OutError = TEXT("Empty module name.");
@@ -365,6 +369,7 @@ namespace UE::DreamFX::Editor
 			return FString();
 		}
 
+		if (const FString PrivateName = GraphScriptName(Script); !PrivateName.IsEmpty()) { return PrivateName; }
 		const FString PackageName = Script->GetOutermost()->GetName();
 
 		TArray<FString> Segments;
@@ -559,8 +564,15 @@ namespace UE::DreamFX::Editor
 		//
 		// Named for the library: several can be alive at once now (a cached one for builds, a local one
 		// for a decompile), and two probes sharing a fixed name would be one object edited by both.
-		ProbeSystem = FNiagaraAdapter::AcquireSystem(TEXT("/Temp/DreamFX"),
-			FString::Printf(TEXT("DreamFXSchemaProbe_%u"), Serial), bCreated, Errors);
+		if (UsesGraphScripts())
+		{
+			ProbeSystem = NewGraphProbeSystem();
+		}
+		else
+		{
+			ProbeSystem = FNiagaraAdapter::AcquireSystem(TEXT("/Temp/DreamFX"),
+				FString::Printf(TEXT("DreamFXSchemaProbe_%u"), Serial), bCreated, Errors);
+		}
 		if (ProbeSystem == nullptr)
 		{
 			bProbeSystemFailed = true;
