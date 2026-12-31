@@ -32,6 +32,8 @@ the same object through `FCompileStateInfo::Validation.ToJson()`.
 | `gpuTranslation` | Current GPU script IDs and translated HLSL on each combined compute script. Particle stubs do not require CPU bytecode. |
 | `shaderMap` | Finished, valid and complete compute maps covering the active permutations and matching the script and target. |
 | `gpuScripts` | Per-emitter script path, HLSL character count, target platform, permutation count, checks, raw errors and warnings. Niagara may spell an error as `err0r`. |
+| `gpuScripts[].idMismatches` | Which target, shader resource or map ID comparisons failed against the installed VM. |
+| `gpuScripts[].diagnosticRetry` | A strict check with valid translation, a failed map and no compiler text can ask Niagara to compile the same HLSL on a separate resource. `RecoveredErrors` identifies the additional diagnostics. A retry can never turn the original failure into success. |
 | `disabledGpuEmitters` | Handles deliberately excluded from the GPU checks. |
 | `executableErrors` | Missing, stale or failed scripts, with owner and available messages. |
 | `newShaderErrors` | Present when a comparable pre-edit snapshot was supplied. Compares the owner, script and exact message, preserving duplicate counts. Even an unchanged error still fails the strict check. |
@@ -56,7 +58,9 @@ pwsh -NoProfile -File Plugins/DreamFX/Tests/Tools/Test-GpuValidation.ps1 -Projec
 The script builds a copy of the GPU smoke sample on D3D12. It checks an unchanged build
 without `-Force`, injects an unknown HLSL function into the particle velocity input twice,
 then replaces it with another invalid function and checks the diagnostic count and symbol.
-Both failures must be in the shader layer with a passing VM and translation. Each refusal
+It revisits the first input with warm caches at the same script path and rejects diagnostics
+from the other input. Every invalid function must fail in the shader layer with a passing VM
+and translation. Each refusal
 must leave the last successful package hash and write time unchanged. A repaired build must
 pass again. Separate cases cover strict and ordinary NullRHI, CPU-only and disabled GPU
 emitters. The script ends with `S03: OK` only after all checks complete.

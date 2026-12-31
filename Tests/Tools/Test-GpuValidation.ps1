@@ -103,8 +103,16 @@ function Invoke-GpuCase {
             !$row.finished -or $row.permutations -lt 1 -or $row.platform -ne $report.target -or $row.errors.Count)) {
             throw "$Name lacks a complete, current target ShaderMap. See $log"
         }
-        if ($Symbol -and (!($row.errors -match $Symbol) -or ($row.valid -and $row.complete))) {
-            throw "$Name missing raw shader error for $Symbol. See $log"
+        if ($Symbol) {
+            $other = if ($Symbol -ceq 'DfxMissingAlpha') { 'DfxMissingBravo' } else { 'DfxMissingAlpha' }
+            if (!($row.errors -cmatch $Symbol) -or ($row.valid -and $row.complete) -or
+                !($report.newShaderErrors -cmatch $Symbol) -or ($row.errors -cmatch $other) -or
+                ($report.newShaderErrors -cmatch $other) -or $row.diagnosticRetry -notin 'NotRun', 'RecoveredErrors') {
+                throw "$Name missing or mismatched raw shader error for $Symbol. See $log"
+            }
+            Write-Host "S03 $Name diagnostic retry $($row.diagnosticRetry)"
+        } elseif ($row.diagnosticRetry -ne 'NotRun') {
+            throw "$Name unexpectedly recompiled for diagnostics. See $log"
         }
     }
     $signature = Get-PackageSignature
@@ -121,6 +129,14 @@ if ($first.gpuScripts[0].errors.Count -ne $second.gpuScripts[0].errors.Count -or
     $second.gpuScripts[0].errors.Count -ne $changed.gpuScripts[0].errors.Count -or
     ($changed.gpuScripts[0].errors -match 'DfxMissingAlpha')) {
     throw "S03 could not establish equal counts with a replaced diagnostic. See $dir"
+}
+# Revisit a warmed translation after a different failure at the same script path.
+# A replay of the last error by package or script would name Bravo here.
+$warm = Invoke-GpuCase 'WarmOriginal' $badA 'Failed' 'DfxMissingAlpha'
+if ($warm.gpuScripts[0].script -ne $first.gpuScripts[0].script -or
+    $warm.gpuScripts[0].hlslChars -ne $first.gpuScripts[0].hlslChars -or
+    $warm.gpuScripts[0].errors.Count -ne $first.gpuScripts[0].errors.Count) {
+    throw "S03 warm failure no longer matches the original compute script. See $dir"
 }
 $null = Invoke-GpuCase 'Recovered' $good 'Passed'
 $null = Invoke-GpuCase 'StrictNull' $good 'Unavailable' -NullRhi
