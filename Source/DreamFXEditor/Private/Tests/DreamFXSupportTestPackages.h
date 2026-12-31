@@ -3,6 +3,8 @@
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "HAL/FileManager.h"
+#include "HAL/PlatformFileManager.h"
+#include "HAL/PlatformProcess.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/PackageName.h"
 #include "Misc/SecureHash.h"
@@ -106,7 +108,7 @@ namespace UE::DreamFX::Editor::SupportTests
 				const FString& Path = Pair.Key;
 				// A saved asset may be resolved again by a dependent build without
 				// an explicit unload. Only release this test's unchanged, clean fixtures.
-				if (UPackage* Package = FindPackage(nullptr, *Path); Package && Package->GetLinker())
+				if (UPackage* Package = FindPackage(nullptr, *Path))
 				{
 					ResetLoaders(Package);
 				}
@@ -116,8 +118,21 @@ namespace UE::DreamFX::Editor::SupportTests
 				const FString& Path = Pair.Key;
 				if (!Unchanged(Path)) { continue; }
 				const FString File = FileFor(Path);
-				Test.TestTrue(TEXT("Removed isolated fixture asset: ") + Path,
-					IFileManager::Get().Delete(*File, true, false, false) && !IFileManager::Get().FileExists(*File));
+				IPlatformFile& Platform = FPlatformFileManager::Get().GetPlatformFile();
+				uint32 LastError = 0;
+				bool bDeleted = false;
+				// Discovery can have the newly saved file open briefly. A bounded retry
+				// must not widen the set of owned paths or delete a third-party edit.
+				for (int32 Attempt = 0; Attempt < 12; ++Attempt)
+				{
+					if (Attempt && !Unchanged(Path)) { return; }
+					if (Platform.DeleteFile(*File)) { bDeleted = true; break; }
+					LastError = FPlatformMisc::GetLastError();
+					if (LastError != 32 || !Platform.FileExists(*File)) { break; }
+					FPlatformProcess::SleepNoStats(0.025f);
+				}
+				Test.TestTrue(FString::Printf(TEXT("Removed isolated fixture %s (platform error %u)"), *Path, LastError),
+					bDeleted && !Platform.FileExists(*File));
 			}
 		}
 	};
