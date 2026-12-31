@@ -6,7 +6,11 @@
 #include "Dom/JsonObject.h"
 #include "HAL/FileManager.h"
 #include "Misc/PackageName.h"
+#include "Misc/ScopeExit.h"
+#include "Misc/SecureHash.h"
+#include "NiagaraParameterCollection.h"
 #include "Serialization/JsonSerializer.h"
+#include "UObject/ObjectSaveContext.h"
 #include "UObject/Package.h"
 
 namespace UE::DreamFX::Editor::AssetBatchTests
@@ -20,7 +24,26 @@ namespace UE::DreamFX::Editor::AssetBatchTests
 		const FString Id = FGuid::NewGuid().ToString(EGuidFormats::Digits);
 		const FString Root = TEXT("/Game/DreamFXAutomation/Batches/") + Id + TEXT("/");
 		FJson Result = MakeShared<FJsonObject>();
+		TMap<FString, FMD5Hash> Created;
 		explicit FFixture(FAutomationTestBase& InTest) : Test(InTest) {}
+
+		~FFixture()
+		{
+			for (const auto& Pair : Created)
+			{
+				if (Test.TestTrue(TEXT("Fixture still owns this file"), Pair.Value.IsValid() && Pair.Value == FMD5Hash::HashFile(*Pair.Key)))
+				{
+					Test.TestTrue(TEXT("Removed isolated fixture file"), IFileManager::Get().Delete(*Pair.Key, true, false, true));
+				}
+			}
+		}
+
+		bool Approve(const FJson& Req)
+		{
+			if (!Run(Req, TEXT("previewAssetBatch"))) { return false; }
+			Req->SetStringField(TEXT("reviewId"), Result->GetStringField(TEXT("reviewId")));
+			return true;
+		}
 
 		static FString FileFor(const FString& Path)
 		{
@@ -79,6 +102,23 @@ namespace UE::DreamFX::Editor::AssetBatchTests
 			Req->SetStringField(TEXT("action"), Action);
 			FString Error;
 			const bool bOK = RunAssetBatchAction(Req, Result, Error);
+			const FRows* Reports = nullptr;
+			if (Result->TryGetArrayField(TEXT("packages"), Reports))
+			{
+				for (const auto& Value : *Reports)
+				{
+					const auto EntryReport = Value->AsObject();
+					if (EntryReport->GetBoolField(TEXT("saved")))
+					{
+						const FString Path = EntryReport->GetStringField(TEXT("asset"));
+						if (Test.TestTrue(TEXT("Only fixture targets saved"), Path.StartsWith(Root)))
+						{
+							const FString File = FileFor(Path);
+							Created.Add(File, FMD5Hash::HashFile(*File));
+						}
+					}
+				}
+			}
 			if (!ExpectedError.IsEmpty())
 			{
 				return Test.TestFalse(TEXT("Invalid batch rejected"), bOK) &&
@@ -155,6 +195,117 @@ bool FDreamFXAssetBatchPreviewTest::RunTest(const FString&)
 	FX.NoAllocation(Effect);
 	FX.NoAllocation(Parent);
 	FX.NoAllocation(Child);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXAssetBatchCreateTest, "DreamFX.Native.AssetBatch.Create",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXAssetBatchCreateTest::RunTest(const FString&)
+{
+	using namespace UE::DreamFX::Editor::AssetBatchTests;
+	FFixture FX(*this);
+	const auto Parent = FX.Parent();
+	const auto Child = FX.Child();
+	const auto Effect = FX.Effect();
+	FFixture::Depends(Effect, Child);
+	const auto Request = FFixture::Request({Effect, Child, Parent});
+	FX.Run(Request, TEXT("createAssetBatch"), TEXT("reviewId"));
+	if (!FX.Approve(Request)) { return false; }
+	const auto Limit = Effect->GetObjectField(TEXT("declaration"))->GetArrayField(TEXT("settings"))[0]->AsObject();
+	Limit->SetNumberField(TEXT("maxDistance"), 900);
+	FX.Run(Request, TEXT("createAssetBatch"), TEXT("stale"));
+	const auto Override = Child->GetObjectField(TEXT("declaration"))->GetArrayField(TEXT("overrides"))[0]->AsObject();
+	Override->SetStringField(TEXT("type"), TEXT("int"));
+	FX.Run(Request, TEXT("createAssetBatch"), TEXT("Incompatible"));
+	TestFalse(TEXT("All targets checked before saving"), FX.Result->GetBoolField(TEXT("preflightPassed")));
+	FX.NoAllocation(Parent);
+	FX.NoAllocation(Child);
+	FX.NoAllocation(Effect);
+	Override->SetStringField(TEXT("type"), TEXT("float"));
+	TArray<FString> Saved;
+	const FDelegateHandle Listener = UPackage::PackageSavedWithContextEvent.AddLambda(
+		[&](const FString&, UPackage* Package, FObjectPostSaveContext)
+		{
+			if (Package && Package->GetName().StartsWith(FX.Root)) { Saved.Add(Package->GetName()); }
+		});
+	ON_SCOPE_EXIT { UPackage::PackageSavedWithContextEvent.Remove(Listener); };
+	if (!FX.Approve(Request) || !FX.Run(Request, TEXT("createAssetBatch"))) { return false; }
+	TestEqual(TEXT("All three saved"), int32(FX.Result->GetNumberField(TEXT("savedCount"))), 3);
+	if (!TestEqual(TEXT("Three native package save events"), Saved.Num(), 3)) { return false; }
+	TestEqual(TEXT("Pending dependency bound to exact parent bytes"), FX.Report(1)->GetStringField(TEXT("boundParentHash")),
+		FX.Report(2)->GetStringField(TEXT("fileHash")));
+	TestEqual(TEXT("Parent saved first"), Saved[0], Parent->GetStringField(TEXT("asset")));
+	TestEqual(TEXT("Child saved second"), Saved[1], Child->GetStringField(TEXT("asset")));
+	TestEqual(TEXT("Explicit ordering honored"), Saved[2], Effect->GetStringField(TEXT("asset")));
+	auto* Instance = FindObject<UNiagaraParameterCollectionInstance>(nullptr, *(Saved[1] + TEXT(".NPC_Child")));
+	if (!TestNotNull(TEXT("Bound instance"), Instance) || !TestNotNull(TEXT("Real collection"), Instance->GetParent())) { return false; }
+	TestEqual(TEXT("Bound parent path"), Instance->GetParent()->GetOutermost()->GetName(), Saved[0]);
+	const FNiagaraVariable Power(FNiagaraTypeDefinition::GetFloatDef(), Instance->GetParent()->ParameterNameFromFriendlyString(TEXT("Power")));
+	TestTrue(TEXT("Same-value override is explicit"), Instance->OverridesParameter(Power));
+	TestTrue(TEXT("Unspecified value inherited"), Instance->GetBoolParameter(TEXT("Enabled")));
+	FX.Run(Request, TEXT("createAssetBatch"), TEXT("Occupied"));
+	TestEqual(TEXT("No replay of earlier saves"), Saved.Num(), 3);
+	TestEqual(TEXT("Zero packages overwritten"), int32(FX.Result->GetNumberField(TEXT("savedCount"))), 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXAssetBatchStopTest, "DreamFX.Native.AssetBatch.StopAndRecover",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXAssetBatchStopTest::RunTest(const FString&)
+{
+	using namespace UE::DreamFX::Editor::AssetBatchTests;
+	FFixture FX(*this);
+	const auto ParentRequest = FFixture::Request({FX.Parent()});
+	if (!FX.Approve(ParentRequest) || !FX.Run(ParentRequest, TEXT("createAssetBatch"))) { return false; }
+	const FString ParentPath = FX.Root + TEXT("NPC_Parent");
+	auto* Parent = FindObject<UNiagaraParameterCollection>(nullptr, *(ParentPath + TEXT(".NPC_Parent")));
+	if (!TestNotNull(TEXT("Existing reference-only parent"), Parent)) { return false; }
+	const FString File = FFixture::FileFor(ParentPath);
+	const auto ParentHash = FMD5Hash::HashFile(*File);
+	const auto First = FX.Effect(TEXT("NET_First"));
+	const auto Child = FX.Child();
+	const auto Last = FX.Effect(TEXT("NET_Last"));
+	const auto Request = FFixture::Request({First, Child, Last});
+	if (!FX.Approve(Request)) { return false; }
+	// Simulate a native in-memory edit that missed its dirty flag. Even an overridden
+	// default participates in the review and must block the first save.
+	Parent->GetDefaultInstance()->SetFloatParameter(TEXT("Power"), 5.f);
+	FX.Run(Request, TEXT("createAssetBatch"), TEXT("stale"));
+	FX.NoAllocation(First);
+	Parent->GetDefaultInstance()->SetFloatParameter(TEXT("Power"), 4.f);
+	if (!FX.Approve(Request)) { return false; }
+	{
+		// A real save callback introduces an unsaved edit between two package commits.
+		const FDelegateHandle Listener = UPackage::PackageSavedWithContextEvent.AddLambda(
+			[&](const FString&, UPackage* Package, FObjectPostSaveContext)
+			{
+				if (Package && Package->GetName() == First->GetStringField(TEXT("asset")))
+				{
+					Parent->GetDefaultInstance()->SetFloatParameter(TEXT("Power"), 9.f);
+					Parent->GetOutermost()->SetDirtyFlag(true);
+				}
+			});
+		ON_SCOPE_EXIT { UPackage::PackageSavedWithContextEvent.Remove(Listener); };
+		FX.Run(Request, TEXT("createAssetBatch"), TEXT("unsaved"));
+	}
+	TestEqual(TEXT("Only first committed"), int32(FX.Result->GetNumberField(TEXT("savedCount"))), 1);
+	TestEqual(TEXT("Stopped at instance"), FX.Result->GetStringField(TEXT("stoppedAt")), Child->GetStringField(TEXT("asset")));
+	TestEqual(TEXT("First saved"), FX.Report(0)->GetStringField(TEXT("status")), FString(TEXT("saved")));
+	TestEqual(TEXT("Child failed"), FX.Report(1)->GetStringField(TEXT("status")), FString(TEXT("failed")));
+	TestEqual(TEXT("Unrelated later target skipped"), FX.Report(2)->GetStringField(TEXT("status")), FString(TEXT("skipped")));
+	TestTrue(TEXT("Unsaved edit retained"), Parent->GetOutermost()->IsDirty());
+	TestEqual(TEXT("No rollback of external edits"), Parent->GetDefaultInstance()->GetFloatParameter(TEXT("Power")), 9.f);
+	FX.NoAllocation(Child);
+	FX.NoAllocation(Last);
+	// Undo only this fixture's injected change, then approve the remaining targets separately.
+	Parent->GetDefaultInstance()->SetFloatParameter(TEXT("Power"), 4.f);
+	Parent->GetOutermost()->SetDirtyFlag(false);
+	const auto Remaining = FFixture::Request({Child, Last});
+	if (!FX.Approve(Remaining) || !FX.Run(Remaining, TEXT("createAssetBatch"))) { return false; }
+	TestEqual(TEXT("Two remaining packages saved"), int32(FX.Result->GetNumberField(TEXT("savedCount"))), 2);
+	TestTrue(TEXT("Existing parent bytes unchanged"), ParentHash.IsValid() && ParentHash == FMD5Hash::HashFile(*File));
 	return true;
 }
 #endif

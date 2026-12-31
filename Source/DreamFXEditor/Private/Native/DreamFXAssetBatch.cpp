@@ -29,6 +29,8 @@ namespace UE::DreamFX::Editor::AssetBatch
 		FObject Report = MakeShared<FJsonObject>();
 		FObject After = MakeShared<FJsonObject>();
 		bool bReady = false;
+		FString SavedHash;
+		FObject Bound = MakeShared<FJsonObject>();
 
 		void Status(const TCHAR* Value, const FString& Reason = FString()) const
 		{
@@ -297,6 +299,103 @@ namespace UE::DreamFX::Editor::AssetBatch
 		return Errors.IsEmpty() || Fail(Error, FString::Join(Errors, TEXT("\n")));
 	}
 
+	// Only the new parent package's hash is unknown at review time. Bind it to the
+	// exact package just written, keeping the rest of the approved snapshot untouched.
+	static FObject BindParent(const FEntry& Entry, const TArray<FEntry>& Entries)
+	{
+		if (Entry.ParentIndex == INDEX_NONE) { return Entry.After; }
+		const auto Parent = Entry.After->GetObjectField(TEXT("parentFacts"));
+		const auto Facts = MakeShared<FJsonObject>();
+		Facts->SetObjectField(TEXT("declaration"), Parent->GetObjectField(TEXT("declaration")));
+		Facts->SetArrayField(TEXT("gaps"), Parent->GetArrayField(TEXT("gaps")));
+		Facts->SetBoolField(TEXT("dirty"), false);
+		Facts->SetStringField(TEXT("fileHash"), Entries[Entry.ParentIndex].SavedHash);
+		const auto Bound = MakeShared<FJsonObject>();
+		Bound->SetObjectField(TEXT("parentFacts"), Facts);
+		Bound->SetObjectField(TEXT("declaration"), Entry.After->GetObjectField(TEXT("declaration")));
+		Bound->SetArrayField(TEXT("effective"), Entry.After->GetArrayField(TEXT("effective")));
+		Bound->SetArrayField(TEXT("gaps"), Entry.After->GetArrayField(TEXT("gaps")));
+		return Bound;
+	}
+
+	static FString FileHash(const FEntry& Entry)
+	{
+		const FString File = FPackageName::LongPackageNameToFilename(Entry.Path, FPackageName::GetAssetPackageExtension());
+		const auto Hash = FMD5Hash::HashFile(*File);
+		return Hash.IsValid() ? LexToString(Hash) : FString();
+	}
+
+	static bool VerifySaved(const FEntry& Entry, FString& Error)
+	{
+		if (Entry.SavedHash.IsEmpty() || Entry.SavedHash != FileHash(Entry))
+		{
+			return Fail(Error, TEXT("Saved file missing or changed: ") + Entry.Path);
+		}
+		const auto Current = MakeShared<FJsonObject>();
+		if (!RunSupportAction(Entry.SupportRequest(TEXT("readSupport")), Current, Error)) { return false; }
+		if (Current->GetBoolField(TEXT("dirty"))) { return Fail(Error, TEXT("New unsaved changes in ") + Entry.Path); }
+		for (const auto* Key : {TEXT("asset"), TEXT("saved"), TEXT("allocated"), TEXT("dirty")}) { Current->RemoveField(Key); }
+		return Canonical(Current).Equals(Canonical(Entry.Bound), ESearchCase::CaseSensitive) ||
+			Fail(Error, TEXT("Saved asset differs from review: ") + Entry.Path);
+	}
+
+	static bool SaveEntry(FEntry& Entry, const TArray<FEntry>& Entries, int32& SavedCount, FString& Error)
+	{
+		for (int32 Index : Entry.Dependencies)
+		{
+			if (!VerifySaved(Entries[Index], Error)) { return false; }
+		}
+		Entry.Bound = BindParent(Entry, Entries);
+		if (Entry.ParentIndex != INDEX_NONE)
+		{
+			Entry.Report->SetStringField(TEXT("boundParentHash"), Entries[Entry.ParentIndex].SavedHash);
+		}
+		const auto Preview = MakeShared<FJsonObject>();
+		if (!PreviewOne(Entry, Preview, Error)) { return false; }
+		const auto Current = Preview->GetObjectField(TEXT("after")).ToSharedRef();
+		if (!Canonical(Current).Equals(Canonical(Entry.Bound), ESearchCase::CaseSensitive))
+		{
+			return Fail(Error, TEXT("Target or dependency changed during the batch."));
+		}
+
+		const auto Create = Entry.SupportRequest(TEXT("createSupport"));
+		Create->SetStringField(TEXT("reviewId"), Preview->GetStringField(TEXT("reviewId")));
+		const auto Outcome = MakeShared<FJsonObject>();
+		const bool bOK = RunSupportAction(Create, Outcome, Error);
+		Entry.Report->SetBoolField(TEXT("allocated"), Outcome->GetBoolField(TEXT("allocated")));
+		const bool bSaved = Outcome->GetBoolField(TEXT("saved"));
+		Entry.Report->SetBoolField(TEXT("saved"), bSaved);
+		if (bSaved)
+		{
+			++SavedCount;
+			Entry.SavedHash = FileHash(Entry);
+			Entry.Report->SetStringField(TEXT("fileHash"), Entry.SavedHash);
+		}
+		if (!bOK) { return false; }
+		if (!bSaved) { return Fail(Error, TEXT("Creation returned without a saved package.")); }
+		return VerifySaved(Entry, Error);
+	}
+
+	static bool CreateBatch(TArray<FEntry>& Entries, const TArray<int32>& Order, const FObject& Result, FString& Error)
+	{
+		int32 SavedCount = 0;
+		for (int32 Index : Order)
+		{
+			FEntry& Entry = Entries[Index];
+			if (!SaveEntry(Entry, Entries, SavedCount, Error))
+			{
+				Entry.Status(TEXT("failed"), Error);
+				Result->SetNumberField(TEXT("savedCount"), SavedCount);
+				Result->SetStringField(TEXT("stoppedAt"), Entry.Path);
+				Error = Entry.Path + TEXT(": ") + Error;
+				return false;
+			}
+			Entry.Status(TEXT("saved"));
+			Result->SetNumberField(TEXT("savedCount"), SavedCount);
+		}
+		return true;
+	}
+
 	static FString ReviewId(const FObject& Result)
 	{
 		const auto Manifest = MakeShared<FJsonObject>();
@@ -321,10 +420,10 @@ namespace UE::DreamFX::Editor
 #else
 		Result->SetBoolField(TEXT("preflightPassed"), false);
 		Result->SetNumberField(TEXT("savedCount"), 0);
-		Result->RemoveField(TEXT("reviewId"));
+		for (const auto* Key : {TEXT("reviewId"), TEXT("stoppedAt"), TEXT("packages"), TEXT("order")}) { Result->RemoveField(Key); }
 		if (!IsInGameThread()) { return Support::Fail(Error, TEXT("Asset batches require the editor game thread.")); }
 		FString Action;
-		if (!Support::String(Request, TEXT("action"), Action) || Action != TEXT("previewAssetBatch"))
+		if (!Support::String(Request, TEXT("action"), Action) || (Action != TEXT("previewAssetBatch") && Action != TEXT("createAssetBatch")))
 		{
 			return Support::Fail(Error, TEXT("Unknown asset batch action."));
 		}
@@ -332,8 +431,19 @@ namespace UE::DreamFX::Editor
 		TArray<int32> Order;
 		if (!AssetBatch::Graph(Request, Result, Entries, Order, Error) ||
 			!AssetBatch::Preflight(Entries, Order, Result, Error)) { return false; }
-		Result->SetStringField(TEXT("reviewId"), AssetBatch::ReviewId(Result));
-		return true;
+		const FString Review = AssetBatch::ReviewId(Result);
+		if (Action == TEXT("previewAssetBatch"))
+		{
+			Result->SetStringField(TEXT("reviewId"), Review);
+			return true;
+		}
+		for (const auto& Entry : Entries) { Entry.Status(TEXT("skipped")); }
+		FString Approved;
+		if (!Support::String(Request, TEXT("reviewId"), Approved) || !Approved.Equals(Review, ESearchCase::CaseSensitive))
+		{
+			return Support::Fail(Error, TEXT("Missing or stale batch reviewId. Run previewAssetBatch again."));
+		}
+		return AssetBatch::CreateBatch(Entries, Order, Result, Error);
 #endif
 	}
 }

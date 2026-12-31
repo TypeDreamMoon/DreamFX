@@ -45,4 +45,20 @@ Use `previewAssetBatch` to plan a group of new [support assets](native-support.m
 
 Requests can contain 1–256 new effect types, collections and instances. Target identities and collection namespaces must be unique. Dependency spelling must match the package path exactly. The preview uses declarations for future parents and fingerprints saved external parents. It never allocates a target package. A preview token covers the project, order, paths, dependencies, effective values and native declarations.
 
-Run `DreamFX.Native.AssetBatch.Preview` for shared dependencies, cycles, duplicate targets and namespaces, projected values and incompatible overrides without package allocation.
+## Commit the reviewed batch
+
+After reviewing the whole result, send the same request with `action` set to `createAssetBatch` and the returned `reviewId` added at the top level. Use one writer per host. Creation repeats the entire preflight before the first save. Changed inputs or parent facts invalidate the review, even if the edit affected an overridden parent default.
+
+For each package the service checks previously committed prerequisites, runs the single-asset preview again and compares its complete result with the reviewed values. A new parent replaces the pending dependency with the exact hash of the saved package. Only a matching preview can proceed through the ordinary support-asset creation service. After saving, the service verifies file presence, records its fingerprint and reads back the in-memory asset. For cold reload verification, issue `readSupport` in a fresh process before using the result in production.
+
+## Failure and recovery
+
+Keep the returned report on failure. `savedCount` counts completed saves, including a package that subsequently failed verification. `stoppedAt` identifies the first failure during execution. `packages` retains the original review snapshot, including any `pending` marker. Each row records `status`, `saved`, `allocated`, and where available `fileHash`, `boundParentHash` and `error`.
+
+A failed save or verification stops all later packages. Earlier saves remain in place and later entries stay `skipped`. Inspect any failed target with `allocated` or `saved` set before continuing. Do not replay the original request. Preserve completed work and outstanding edits, then preview only the remaining vacant targets. Remove order-only edges to already finished targets. Keep the instance's native `parent` path, now a saved external dependency. Review the new plan before creating anything else.
+
+Run the `DreamFX.Native.AssetBatch` automation group in an isolated host.
+
+- `Preview` checks shared dependencies, cycles, duplicates and prospective values without package allocation.
+- `Create` observes native save events to check ordering and the bound parent hash, stale review rejection and replay refusal.
+- `StopAndRecover` edits an external fixture parent from a package-save callback. It checks partial success, preserved dirty data, skipped packages and a separately reviewed recovery.
