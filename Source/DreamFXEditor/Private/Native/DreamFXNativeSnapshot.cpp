@@ -6,6 +6,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Misc/SecureHash.h"
+#include "Native/DreamFXPackageRevision.h"
 #include "NiagaraDataInterface.h"
 #include "NiagaraEditorDataBase.h"
 #include "NiagaraEffectType.h"
@@ -184,6 +185,12 @@ namespace UE::DreamFX::Editor::NativeScopes
 				}
 			}
 			State += Package->GetName() + TEXT(":") + FileHash;
+			FString Reason;
+			if (!FileHash.IsEmpty() && !HasCurrentSavedPackage(Package, Reason))
+			{
+				if (Snapshot.DiskBlocker.IsEmpty()) { Snapshot.DiskBlocker = Reason; }
+				State += TEXT(":untrusted:") + Reason;
+			}
 			if (Package == Snapshot.System->GetOutermost())
 			{
 				Snapshot.Filename = Filename;

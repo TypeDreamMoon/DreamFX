@@ -14,6 +14,7 @@
 #include "Misc/SecureHash.h"
 #include "Native/DreamFXNativeScopes.h"
 #include "Native/DreamFXNativeSnapshot.h"
+#include "Native/DreamFXReviewMirror.h"
 #include "NiagaraSystem.h"
 #include "NiagaraSystemEditorData.h"
 #include "UObject/MetaData.h"
@@ -72,6 +73,29 @@ bool FDreamFXNativeTransactionTest::RunTest(const FString& Parameters)
 	Request->SetStringField(TEXT("scope"), TEXT("Gravity"));
 	Request->SetStringField(TEXT("action"), TEXT("readScope"));
 	FString Error;
+	{
+		const FIoHash SavedHash = Package->GetSavedHash();
+		Package->SetSavedHash(FIoHash::Zero);
+		ON_SCOPE_EXIT { Package->SetSavedHash(SavedHash); };
+		const FObject Stale = MakeShared<FJsonObject>();
+		if (!RunNativeScope(Request, Stale, Error)) { AddError(Error); return false; }
+		FString Why;
+		TestTrue(TEXT("a stale asset remains readable"), Stale->TryGetStringField(TEXT("diskBlocked"), Why) && Why.Contains(PackageName));
+		const FObject Review = MakeShared<FJsonObject>();
+		TestFalse(TEXT("no stale review publication"), ReviewMirror::Export(*System.Get(), Review, Error));
+		TestTrue(TEXT("refusal before opening a review path"), Error.Contains(PackageName) && !Review->HasField(TEXT("path")));
+		Request->SetStringField(TEXT("action"), TEXT("previewEdit"));
+		Request->SetStringField(TEXT("scope"), Stale->GetStringField(TEXT("scope")));
+		Request->SetStringField(TEXT("revision"), Stale->GetStringField(TEXT("revision")));
+		Request->SetStringField(TEXT("value"), TEXT("(0, 0, -440)"));
+		Request->SetStringField(TEXT("target"), TEXT("native"));
+		TestFalse(TEXT("a fresh token cannot authorize a stale package"), RunNativeScope(Request, MakeShared<FJsonObject>(), Error));
+		TestTrue(TEXT("name the stale asset"), Error.Contains(PackageName));
+		Request->SetStringField(TEXT("target"), TEXT("transient"));
+		if (!RunNativeScope(Request, MakeShared<FJsonObject>(), Error)) { AddError(Error); return false; }
+		TestTrue(TEXT("draft preserves the original"), !Package->IsDirty() && Original == FMD5Hash::HashFile(*File));
+		Request->SetStringField(TEXT("action"), TEXT("readScope"));
+	}
 	const FObject Read = MakeShared<FJsonObject>();
 	if (!RunNativeScope(Request, Read, Error)) { AddError(Error); return false; }
 	const FString Scope = Read->GetStringField(TEXT("scope"));

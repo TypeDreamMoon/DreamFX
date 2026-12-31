@@ -34,6 +34,8 @@ namespace UE::DreamFX::Editor::NativeScopes
 		FString Filename;
 		FString FileDigest;
 		FString Blocker;
+		// An untrusted disk baseline still permits inspection and a transient draft.
+		FString DiskBlocker;
 		TArray<TSharedPtr<FJsonValue>> Dependencies;
 		bool bDirty = false;
 		bool bManaged = false;

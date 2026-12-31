@@ -8,6 +8,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Misc/SecureHash.h"
+#include "Native/DreamFXPackageRevision.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraScript.h"
@@ -40,6 +41,8 @@ namespace UE::DreamFX::Editor::NativeScopes
 		}
 		UNiagaraSystem* System = Snapshot.System;
 		UPackage* Package = System->GetOutermost();
+		if (!Snapshot.DiskBlocker.IsEmpty()) { Error = Snapshot.DiskBlocker; return false; }
+		if (!HasCurrentSavedPackage(Package, Error)) { return false; }
 		if (Snapshot.bManaged || !Snapshot.Blocker.IsEmpty() || !Package->GetName().StartsWith(TEXT("/Game/"))
 			|| Package->GetName().Contains(TEXT("/Decompiled/")) || !System->IsAsset() || !System->HasAnyFlags(RF_Transactional)
 			|| !Package->IsFullyLoaded() || Package->HasAnyPackageFlags(PKG_Cooked | PKG_ContainsMap)
@@ -185,7 +188,8 @@ namespace UE::DreamFX::Editor::NativeScopes
 				bOK = Script->RapidIterationParameters.SetParameterData(reinterpret_cast<const uint8*>(&After), Variable, false);
 			}
 			Changed.Capture(*System);
-			bOK &= Changed.bDirty && !Changed.bManaged && Changed.Blocker.IsEmpty() && OutsideLiteral(Changed, Entry, Scripts) == Unselected;
+			bOK &= Changed.bDirty && !Changed.bManaged && Changed.Blocker.IsEmpty() && Changed.DiskBlocker.IsEmpty()
+				&& OutsideLiteral(Changed, Entry, Scripts) == Unselected;
 			for (UNiagaraScript* Script : Scripts) { bOK &= Matches(Script, After); }
 			if (!bOK)
 			{
@@ -308,7 +312,7 @@ namespace UE::DreamFX::Editor::NativeScopes
 		Result->SetBoolField(TEXT("dirty"), Saved.bDirty);
 		Result->SetStringField(TEXT("revision"), Saved.Revision(Entry.Path));
 		const FEntry* Value = Saved.Entries.FindByPredicate([&](const FEntry& Row) { return Row.Path == Entry.Path; });
-		if (!bRecorded || Saved.bDirty || !Value || !Value->Script || Saved.FileDigest.IsEmpty()
+		if (!bRecorded || Saved.bDirty || !Saved.DiskBlocker.IsEmpty() || !Value || !Value->Script || Saved.FileDigest.IsEmpty()
 			|| Saved.FileDigest == Snapshot.FileDigest || Compact(Value->Detail) != Compact(Entry.Detail))
 		{
 			Result->SetBoolField(TEXT("manualRecovery"), true);

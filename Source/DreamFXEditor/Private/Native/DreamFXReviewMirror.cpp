@@ -5,6 +5,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Native/DreamFXGraphs.h"
+#include "Native/DreamFXPackageRevision.h"
 #include "Native/DreamFXReviewMirrorStore.h"
 #include "NiagaraDataInterface.h"
 #include "NiagaraEmitter.h"
@@ -273,7 +274,10 @@ namespace UE::DreamFX::Editor::ReviewMirror
 			return false;
 		}
 		FString Text;
-		if (!BuildSnapshot(System, Result, Text, Error)) { return false; }
+		// BuildSnapshot is also used for in-memory inspection. Only publication
+		// requires a verified baseline for the saved package.
+		if (!HasCurrentSavedPackage(System.GetOutermost(), Error)
+			|| !BuildSnapshot(System, Result, Text, Error)) { return false; }
 		const FStore Store{FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("DreamFXReview"))};
 		const FString Previous = PreviousPackage(Package);
 		if (!Previous.IsEmpty())
@@ -282,7 +286,8 @@ namespace UE::DreamFX::Editor::ReviewMirror
 			UE_LOG(LogDreamFX, Display, TEXT("Review move %s -> %s. Inspect previous review for manual retirement."),
 				*Previous, *Package);
 		}
-		if (!Store.Publish(Package, Text, Result, Error, !Previous.IsEmpty())) { return false; }
+		if (!HasCurrentSavedPackage(System.GetOutermost(), Error)
+			|| !Store.Publish(Package, Text, Result, Error, !Previous.IsEmpty())) { return false; }
 		AcknowledgeMove(Package);
 		return true;
 	}

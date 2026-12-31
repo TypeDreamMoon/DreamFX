@@ -142,6 +142,7 @@ namespace UE::DreamFX::Editor
 		Result->SetBoolField(TEXT("managed"), Snapshot.bManaged);
 		if (Snapshot.bManaged) { Result->SetStringField(TEXT("source"), Snapshot.Source); }
 		if (!Snapshot.Blocker.IsEmpty()) { Result->SetStringField(TEXT("readOnlyReason"), Snapshot.Blocker); }
+		if (!Snapshot.DiskBlocker.IsEmpty()) { Result->SetStringField(TEXT("diskBlocked"), Snapshot.DiskBlocker); }
 		const FEntry* Entry = ResolveScope(Snapshot, Path, bRead || bOutline, Result, Error);
 		if (!Entry) { return false; }
 		Result->SetStringField(TEXT("scope"), Entry->Path);
