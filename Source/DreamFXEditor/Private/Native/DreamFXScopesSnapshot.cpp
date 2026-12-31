@@ -207,6 +207,7 @@ namespace UE::DreamFX::Editor::SourceScopes
 		IndexOfConsumers.Refresh(Paths);
 		TSet<FString> Affected;
 		IndexOfConsumers.FindDependents({ File }, Affected);
+		const TSet<FString>& Uncertain = IndexOfConsumers.GetUncertainParents();
 		Consumers = Affected.Array();
 		Consumers.Sort();
 
@@ -220,6 +221,9 @@ namespace UE::DreamFX::Editor::SourceScopes
 			Keys.Add(Digest(Dependency) + BytesHash(Other));
 		}
 		for (const FString& Consumer : Consumers) { Keys.Add(Digest(Consumer)); }
+		TArray<FString> Unknown = Uncertain.Array();
+		Unknown.Sort();
+		for (const FString& Path : Unknown) { Keys.Add(TEXT("?") + Digest(Path)); }
 		// A .dfm may be referenced through short-name lookup. A new match can change resolution.
 		for (const FString& Path : Paths)
 		{
@@ -288,6 +292,7 @@ namespace UE::DreamFX::Editor::SourceScopes
 			Keys.Add(Digest(Path) + Hash + (bModified ? TEXT("+") : TEXT("-")));
 		}
 		if (!Effective.DynamicMeshes.IsEmpty()) { ReadOnly = TEXT("DynamicMesh generation requires a separate build."); }
+		if (!Unknown.IsEmpty()) { ReadOnly = TEXT("Cannot verify possible source parents. Check ") + Unknown[0]; }
 		if (!Consumers.IsEmpty()) { ReadOnly = TEXT("Shared definition. Override it in a single consumer."); }
 		if (!FPaths::IsUnderDirectory(File, FDreamFXPaths::GetProjectSourceDirectory())
 			|| !Package.StartsWith(TEXT("/Game/")) || !File.EndsWith(TEXT(".dfs")))

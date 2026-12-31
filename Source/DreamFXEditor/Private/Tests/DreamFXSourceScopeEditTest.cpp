@@ -32,6 +32,7 @@ bool FDreamFXSourceScopeEditTest::RunTest(const FString& Parameters)
 	const FString Directory = Root / Name;
 	const FString File = Directory / (Name + TEXT(".dfs"));
 	const FString Shared = Directory / TEXT("Base.dfe");
+	const FString Broken = Directory / TEXT("Broken.dfs");
 	const FString Package = TEXT("/Game/DreamFXAutomation/") + Name;
 	const FString PackageFile = FPackageName::LongPackageNameToFilename(Package, FPackageName::GetAssetPackageExtension());
 	const FString EffectPackage = Package + TEXT("_Effect");
@@ -56,7 +57,7 @@ bool FDreamFXSourceScopeEditTest::RunTest(const FString& Parameters)
 	{
 		if (bOwnSidecar) { Files.Delete(*Sidecar, false, true, true); }
 		for (const FString& Backup : Backups) { Files.Delete(*Backup, false, true, true); }
-		for (const FString& Created : { File, Shared, PackageFile, EffectFile }) { Files.Delete(*Created, false, true, true); }
+		for (const FString& Created : { File, Shared, Broken, PackageFile, EffectFile }) { Files.Delete(*Created, false, true, true); }
 		Files.DeleteDirectory(*Directory, false, false);
 		if (!bExistingRoot) { Files.DeleteDirectory(*Root, false, false); }
 		FDreamFXPaths::InvalidateSourceRoots();
@@ -147,6 +148,21 @@ bool FDreamFXSourceScopeEditTest::RunTest(const FString& Parameters)
 	if (!TestTrue(TEXT("alter dependency"), Write(Shared, Dependency + TEXT("// edit")))
 		|| !Run(TEXT("applyEdit"), false) || !TestTrue(TEXT("dependency conflict"), Reply->HasField(TEXT("conflict")))
 		|| !TestTrue(TEXT("restore dependency"), Write(Shared, Dependency))) { return false; }
+	const FString BrokenChild = FString::Printf(TEXT("System(Name=\"Child\", Parent=\"%s\") { Emitter E {"), *Name);
+	if (!TestTrue(TEXT("incomplete child"), Write(Broken, BrokenChild))
+		|| !Run(TEXT("applyEdit"), false) || !TestTrue(TEXT("incomplete child conflict"), Reply->HasField(TEXT("conflict")))
+		|| !Run(TEXT("readScope"))) { return false; }
+	const auto& Consumers = Reply->GetArrayField(TEXT("consumers"));
+	if (!TestEqual(TEXT("one consumer"), Consumers.Num(), 1)
+		|| !TestTrue(TEXT("incomplete consumer remains visible"), FPaths::IsSamePath(Consumers[0]->AsString(), Broken))) { return false; }
+	Request->SetStringField(TEXT("revision"), Reply->GetStringField(TEXT("revision")));
+	if (!Run(TEXT("previewEdit"), false)) { return false; }
+	if (!TestTrue(TEXT("broken header"), Write(Broken, TEXT("System(Name=\"Child\", Parent=")))
+		|| !Run(TEXT("readScope")) || !TestTrue(TEXT("unknown parent blocks writes"), Reply->HasField(TEXT("diskBlocked")))) { return false; }
+	// An unrelated body error must not freeze all local edits. Even a name containing Parent is safe.
+	if (!TestTrue(TEXT("unrelated incomplete source"), Write(Broken, TEXT("System(Name=\"NotAParent\") { Emitter E {")))
+		|| !Run(TEXT("readScope")) || !TestFalse(TEXT("unrelated broken body"), Reply->HasField(TEXT("diskBlocked")))) { return false; }
+	Request->SetStringField(TEXT("revision"), Reply->GetStringField(TEXT("revision")));
 	bOwnSidecar = FFileHelper::SaveStringToFile(TEXT("changed package segment"), *Sidecar,
 		FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &Files, FILEWRITE_NoReplaceExisting);
 	if (!TestTrue(TEXT("stage a new segment"), bOwnSidecar) || !Run(TEXT("applyEdit"), false)

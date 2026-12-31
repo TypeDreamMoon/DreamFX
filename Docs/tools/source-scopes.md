@@ -26,7 +26,10 @@ Read the declaration before editing. Summaries are for display only.
   Each `text` is taken from a single physical `declaration` file. Read child scopes individually for
   inherited values. `local` identifies declarations in the requested file. `consumers` lists other
   discovered systems that reference this source, including transitive source parents. Override
-  shared declarations in the consuming system.
+  shared declarations in the consuming system. A syntax error in a consumer's body still protects
+  any parent named in its header. An unreadable file or an ambiguous parent header blocks disk
+  edits until the dependency can be checked. An unrelated broken body with a clear header does
+  not block other systems.
 - A full read also returns `value` where a declaration has a value, and `dependencies` including
   source parents, emitter fragments, the loaded system's Effect Type and stamped modules.
   Changing the Effect Type's live scalability settings, dirty flag or saved package invalidates a review. `literalCandidate`

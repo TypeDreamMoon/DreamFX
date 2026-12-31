@@ -12,10 +12,13 @@ namespace UE::DreamFX::Editor
 		void FindDependents(const TArray<FString>& ChangedFiles, TSet<FString>& OutSources) const;
 		/** Includes unresolved candidates: deleting and later recreating a dependency remains observable. */
 		void GetReferencedFiles(TArray<FString>& OutFiles) const;
-		void Reset() { DependenciesBySource.Reset(); TrackedSources.Reset(); }
+		/** Sources for which a new reverse lookup cannot rule out a parent. Safety checks only. */
+		const TSet<FString>& GetUncertainParents() const { return UncertainParents; }
+		void Reset() { DependenciesBySource.Reset(); TrackedSources.Reset(); UncertainParents.Reset(); }
 
 	private:
 		TMap<FString, TArray<FString>> DependenciesBySource;
 		TSet<FString> TrackedSources;
+		TSet<FString> UncertainParents;
 	};
 }
