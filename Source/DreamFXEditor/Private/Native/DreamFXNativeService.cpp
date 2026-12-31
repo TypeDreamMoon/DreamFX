@@ -74,7 +74,10 @@ namespace UE::DreamFX::Editor
 				{ TEXT("channelRead"), &RunChannelAction },
 				{ TEXT("channelPreview"), &RunChannelAction },
 				{ TEXT("channelCreate"), &RunChannelAction, EMode::Write },
-				{ TEXT("channelProbe"), &RunChannelAction }
+				{ TEXT("channelProbe"), &RunChannelAction },
+				{ TEXT("channelPairPreview"), &RunChannelAction },
+				{ TEXT("channelPairCreate"), &RunChannelAction, EMode::Write },
+				{ TEXT("channelPairVerify"), &RunChannelAction }
 			};
 			for (const auto& Route : Routes)
 			{
