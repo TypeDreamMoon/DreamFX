@@ -18,6 +18,18 @@ Use `-NoSave` for an in-memory check. `-Force` bypasses freshness only.
 Stop at [DFX8018](build-safety.md) and review the affected values before taking any further action.
 Check [rendered frames](visual-regression.md) separately.
 
+## CI
+
+Run the standard gate and the additional GPU failure and recovery test on an isolated test host.
+
+```powershell
+pwsh -NoProfile -File Plugins/DreamFX/.skill/ci.ps1 -StrictGpu -Project <project.uproject> -Engine <engine-root>
+```
+
+The job passes the explicit project and engine to `Tests/Tools/Test-GpuValidation.ps1`.
+It requires exit zero and the line `S03: OK` before reporting `ci: OK`. The GPU job writes packages,
+so `-SkipBuild` and `-CleanNew` are incompatible. Omit `-StrictGpu` to keep the regular headless gate.
+
 The driver checks running Unreal processes just before launch. It refuses the same project
 or a process whose project cannot be identified. Keep the host reserved for the full run.
 `Tests/Tools/Test-DriverModes.ps1` checks argument routing and simulated verdicts without Unreal.

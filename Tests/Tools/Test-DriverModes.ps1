@@ -93,6 +93,36 @@ try {
     foreach ($flag in '-run=DreamFXStrictGpuBuild',"-File=$source",'-StrictGpu','-Force','-NoSave','-d3d12','-AllowCommandletRendering','-RenderOffscreen') {
         Assert-Check ($state.arguments -contains $flag) "Missing argument $flag"
     }
+    # Exercise CI dispatch without invoking any child tools or running this fixture recursively.
+    function pwsh {
+        $state.steps += ,$args
+        $global:LASTEXITCODE = 0
+        if ($args[2] -like '*Test-GpuValidation.ps1') {
+            $global:LASTEXITCODE = $state.gpuExit
+            $state.gpuMarker
+        }
+    }
+    $ci = Join-Path $repo '.skill/ci.ps1'
+    $state.steps = @()
+    $null = & $ci @common 6>&1
+    $code = $LASTEXITCODE
+    Assert-Check ($code -eq 0 -and !($state.steps | Where-Object { $_[2] -like '*Test-GpuValidation.ps1' })) 'Default CI launched graphics'
+    foreach ($case in @(
+        @{ Exit = 9; Marker = 'S03: OK'; Expected = 9 },
+        @{ Exit = 0; Marker = 'incomplete'; Expected = 1 },
+        @{ Exit = 0; Marker = 'S03: OK'; Expected = 0 }
+    )) {
+        $state.steps = @()
+        $state.gpuExit = $case.Exit
+        $state.gpuMarker = $case.Marker
+        $output = & $ci @common -StrictGpu 6>&1 3>&1
+        $code = $LASTEXITCODE
+        $last = $state.steps[-1]
+        Assert-Check ($last[2] -like '*Test-GpuValidation.ps1' -and
+            ($last[3..6] -join '|') -ceq "-Project|$uproject|-Engine|$fixture") 'Wrong GPU test dispatch'
+        $completed = [string[]]$output -contains 'ci: OK'
+        Assert-Check ($code -eq $case.Expected -and $completed -eq ($code -eq 0)) "Invalid CI verdict $code / $completed (expected $($case.Expected)): $output"
+    }
     Write-Output 'Driver modes passed.'
 } finally {
     $relative = [IO.Path]::GetRelativePath($repo, (Resolve-Path -LiteralPath $fixture).ProviderPath)

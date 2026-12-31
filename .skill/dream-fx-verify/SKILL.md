@@ -79,6 +79,10 @@ pwsh -File Plugins/DreamFX/.skill/ci.ps1
 Runs lint, then build, then verify, and stops at the first failure with that step's exit code.
 `-SkipBuild` checks without writing; `-CleanNew` removes assets the build newly created.
 
+On a dedicated D3D12 test host, add `-StrictGpu -Project <project.uproject> -Engine <engine-root>`
+to include GPU shader failure and recovery. The default gate runs the offline driver fixtures
+and keeps Unreal on Null RHI.
+
 The verify step is the one worth having. It catches the case nobody notices: someone edited a `.dfs`,
 did not rebuild, and committed both. Build alone passes, because build fixes it.
 
