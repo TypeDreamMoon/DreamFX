@@ -47,7 +47,7 @@ from the multiple-handler case. A synthetic source test does not establish that
 the [large S05 family](native-s05.md) works. Unbound cells remain `not_run`.
 Only bind a test after verifying that it exercises that input and assertion.
 Bump `sampleVersion` when changing the inputs, assertions or denominators.
-Version 2 binds the actual ownership, recovery, consumer and graphics tests. The
+Version 3 adds four independent three-capture image checks to version 2. The
 Stateless reload's runtime cell remains unmeasured on Null RHI. S05 uses `kind: "outline"`
 with an evidence directory of complete [local job responses](native-s05.md).
 
@@ -58,7 +58,7 @@ Use a host-specific directory and preserve every failed attempt independently.
 
 ```json
 {
-  "sampleVersion": 2,
+  "sampleVersion": 3,
   "engine": "5.8.4",
   "build": "58902052",
   "distribution": "installed",
@@ -85,6 +85,36 @@ case signatures in order and a single final `S03: OK` line. The package hash and
 write time must stay unchanged during both groups of rejected writes. This run
 covers compilation, translation, the shader map and recovery. Use rendered frame
 comparisons to assess appearance.
+
+### Verify a rendered sample
+
+For `S03.smoke`, `S04.mesh`, `S04.combo` or `S08.mixed`, use the directory
+containing the original `reference`, `replay` and `current` captures. Each needs
+its own `capture.json` and PNGs. Record the two distinct asset paths and planned
+frame count. The combo also needs DreamShader in the enabled plugins. For example,
+replace the corresponding fields in the descriptor above with these values.
+
+```json
+{
+  "kind": "visual",
+  "sample": "S08.mixed",
+  "referenceAsset": "/Game/DreamFXStateless/NS_First",
+  "candidateAsset": "/Game/DreamFXStateless/NS_Second",
+  "frameCount": 48,
+  "rhi": "D3D12",
+  "gpu": "<exact graphics device from the capture>",
+  "evidence": "MixedFrames"
+}
+```
+
+Run `python -B Tests/Tools/native_baseline.py run.json --require S08.mixed/visual`.
+This mode uses Pillow and NumPy to reread the raw pixels with the fixed
+[visual regression defaults](visual-regression.md). Changing an HTML verdict
+or increasing a local preview tolerance cannot change the result. A frozen or
+inconsistent baseline prevents a pass. A matching image establishes only the
+rendered sample, independently of the reload and particle tests.
+
+### Retain observations
 
 Optional arrays preserve local observations. For example, add these fields to
 a descriptor when investigating an incomplete capture. The tool accepts

@@ -85,12 +85,18 @@ def gpu_evidence(lines):
     return dict(allPassed=ok, tests={"Test-GpuValidation.ps1": test}, faults=faults, packages=signatures)
 
 
-def evidence_for(run, path):
+def evidence_for(run, path, manifest):
     kind = run.get("kind", "automation")
     if kind == "automation":
         evidence = audit(path)
-        if {"Test-GpuValidation.ps1", "native_s05.jobs"} & evidence["tests"].keys():
+        if ({"Test-GpuValidation.ps1", "native_s05.jobs"} & evidence["tests"].keys()
+                or any(key.startswith("visual.") for key in evidence["tests"])):
             raise ValueError("a UE test cannot stand in for external validation")
+    elif kind == "visual":
+        from native_visual import audit_frames
+        family, name = run["sample"].split(".")
+        sample = manifest["samples"][family]["assets"][name]["visual"]
+        evidence = audit_frames(run, path, sample)
     elif kind == "outline":
         pages = audit_jobs(path)
         ok = run["exitCode"] == 0 and pages["withinBudget"]
@@ -115,7 +121,7 @@ def evidence_for(run, path):
 def summarize(descriptor, manifest, cells, require=()):
     run = read_json(descriptor.read_text(encoding="utf-8-sig"))
     validate(run, manifest["sampleVersion"])
-    evidence = evidence_for(run, descriptor.parent / run["evidence"])
+    evidence = evidence_for(run, descriptor.parent / run["evidence"], manifest)
     gaps = defaultdict(list)
     for gap in run.get("gaps", []):
         if gap["cell"] not in cells or gap["status"] not in STATES[:-1] or not gap["reason"].strip():

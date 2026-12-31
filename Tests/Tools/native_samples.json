@@ -1,5 +1,5 @@
 {
-  "sampleVersion": 2,
+  "sampleVersion": 3,
   "requiredPlugins": ["DreamFX", "Niagara"],
   "checks": {
     "read": "Read the nominated fields or scopes on the actual input.",
@@ -40,7 +40,8 @@
       "assets": {
         "smoke": {
           "extra": ["gpuTranslation", "gpuShaderMap", "gpuRecovery"],
-          "tests": {"Test-GpuValidation.ps1": ["gpuTranslation", "gpuShaderMap", "gpuRecovery", "compile"]}
+          "visual": {"baseline": "/DreamFX/Samples/NS_DreamFXGpuSmoke", "gpuEmitters": true},
+          "tests": {"Test-GpuValidation.ps1": ["gpuTranslation", "gpuShaderMap", "gpuRecovery", "compile"], "visual.S03.smoke": ["visual"]}
         }
       }
     },
@@ -49,8 +50,16 @@
       "procedure": "Build mesh geometry and the Astral Iris combo separately. Rebuild after changing one shared emitter. Sample the combo at 1.87 s.",
       "expected": "Preserve mesh streams, dependency edges, four materials and attack timing. Missing content must be reported.",
       "assets": {
-        "mesh": {"extra": ["gpuTranslation", "gpuShaderMap"]},
-        "combo": {"plugins": ["DreamShader"]}
+        "mesh": {
+          "extra": ["gpuTranslation", "gpuShaderMap"],
+          "visual": {"baseline": "/DreamFX/Samples/NS_DreamFXDynamicMesh", "gpuEmitters": true},
+          "tests": {"visual.S04.mesh": ["visual"]}
+        },
+        "combo": {
+          "plugins": ["DreamShader"],
+          "visual": {"baseline": "/Game/DreamFXCombat/NS_IrisCombo", "gpuEmitters": false},
+          "tests": {"visual.S04.combo": ["visual"]}
+        }
       }
     },
     "S05": {
@@ -79,7 +88,12 @@
       "input": "Pair a standard emitter with a Stateless spark emitter using rate and burst spawning, uniform lifetime, size and color.",
       "procedure": "Toggle the platform mask and one module. Save and reload. Try an unsupported distribution.",
       "expected": "Keep both modes and their order, spawn counts, materials and distributions. Block destructive replacement on unsupported backends.",
-      "assets": {"mixed": {"tests": {"DreamFX.Native.Stateless.MixedReload.Constant": ["read", "reload", "compile", "runtime"], "DreamFX.Native.Stateless.ReviewedCopy": ["copy"]}}}
+      "assets": {
+        "mixed": {
+          "visual": {"prefix": "/Game/DreamFXStateless/NS_", "gpuEmitters": false},
+          "tests": {"DreamFX.Native.Stateless.MixedReload.Constant": ["read", "reload", "compile", "runtime"], "DreamFX.Native.Stateless.ReviewedCopy": ["copy"], "visual.S08.mixed": ["visual"]}
+        }
+      }
     },
     "S09": {
       "input": "Give each supporting asset an isolated consumer. Include two systems sharing a native emitter and two sharing an Effect Type.",

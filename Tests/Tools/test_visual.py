@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw
 repo = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(repo / "Tools/Visual"))
 import dfx_visual as visual
+from native_baseline import load_manifest, summarize
 
 
 class VisualTests(unittest.TestCase):
@@ -78,6 +79,42 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(check["verdict"], report["verdict"])
         for row, written in zip(check["frames"], report["frames"]):
             self.assertEqual(row, {k: written[k] for k in row})
+
+    def test_native_matrix_recomputes_frames_and_checks_attribution(self):
+        base, candidate = "/Game/DreamFXStateless/NS_First", "/Game/DreamFXStateless/NS_Second"
+        for folder in ("reference", "replay", "current"):
+            self.make_run(folder, asset=candidate if folder == "current" else base,
+                          startupErrors=0, hasGpuEmitters=False)
+        manifest, cells = load_manifest()
+        config = dict(sampleVersion=manifest["sampleVersion"], engine="5.8.4", build="123", distribution="source",
+                      pluginCommit="123abcd", host="test", hostRevision="template1", backend="direct",
+                      plugins=["DreamFX", "Niagara"], rhi="test", gpu="test", platform="Win64", exitCode=0,
+                      kind="visual", sample="S08.mixed", referenceAsset=base, candidateAsset=candidate,
+                      frameCount=3, evidence=".")
+        descriptor = self.root / "review.json"
+
+        def result(**edits):
+            descriptor.write_text(json.dumps(dict(config, **edits)), encoding="utf-8")
+            return summarize(descriptor, manifest, cells, ["S08.mixed/visual"])
+
+        passed = result()
+        self.assertTrue(passed["accepted"])
+        self.assertEqual(passed["totals"]["visual"]["pass"], 1)
+        self.assertEqual(passed["matrix"]["S08.mixed/runtime"]["status"], "not_run")
+        for invalid in (dict(frameCount=2), dict(sample="S04.mesh"), dict(rhi="NullRHI"),
+                        dict(gpu="other GPU"), dict(candidateAsset=base)):
+            with self.assertRaises(ValueError):
+                result(**invalid)
+        # A stale summary must never override a changed capture.
+        (self.root / "report.json").write_text('{"verdict":"exact"}', encoding="utf-8")
+        shutil.copyfile(self.root / "replay/frame_0000.png", self.root / "replay/frame_0001.png")
+        changed = result()
+        self.assertFalse(changed["accepted"])
+        self.assertEqual(changed["matrix"]["S08.mixed/visual"]["status"], "inconclusive")
+        self.assertEqual(changed["evidence"]["visual"]["firstControlFailure"], 1)
+        shutil.copyfile(self.root / "reference/frame_0001.png", self.root / "replay/frame_0001.png")
+        shutil.copyfile(self.root / "current/frame_0000.png", self.root / "current/frame_0001.png")
+        self.assertEqual(result()["matrix"]["S08.mixed/visual"]["status"], "fail")
 
     def test_exact(self):
         data = self.run_case(0, self.make_run("B"), "--baseline", self.make_run("A"))
