@@ -8,6 +8,7 @@
 #include "Native/DreamFXNativeScopes.h"
 #include "Native/DreamFXReviewMirror.h"
 #include "Native/DreamFXScopes.h"
+#include "Native/DreamFXScopeSchema.h"
 #include "Native/DreamFXStandalone.h"
 #include "Native/DreamFXStateless.h"
 #include "Native/DreamFXSupport.h"
@@ -70,11 +71,12 @@ namespace UE::DreamFX::Editor
 			}
 			// The public transport also accepts package-only addresses for reads. An edit
 			// and its selection must carry the full canonical object path returned by the read.
-			if (!bSource && (Action == TEXT("outline") || Action == TEXT("readScope"))
+			if (!bSource && (Action == TEXT("outline") || Action == TEXT("readScope") || Action == TEXT("schema"))
 				&& !Path.Contains(TEXT(".")) && FPackageName::IsValidLongPackageName(Path, true))
 			{
 				Request->SetStringField(Field, Path + TEXT(".") + FPackageName::GetShortName(Path));
 			}
+			if (Action == TEXT("schema")) { return RunScopeSchemaAction(Request, Result, Error); }
 			return bSource ? RunSourceScope(Request, Result, Error) : RunNativeScope(Request, Result, Error);
 		}
 
@@ -85,6 +87,7 @@ namespace UE::DreamFX::Editor
 				{ TEXT("settingsSchema"), &RunSettingsAction },
 				{ TEXT("outline"), &Scope },
 				{ TEXT("readScope"), &Scope },
+				{ TEXT("schema"), &Scope },
 				{ TEXT("previewEdit"), &Scope },
 				{ TEXT("applyEdit"), &Scope, EMode::Write },
 				{ TEXT("undoEdit"), &Scope, EMode::Write },

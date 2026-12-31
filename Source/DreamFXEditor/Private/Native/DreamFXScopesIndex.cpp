@@ -116,6 +116,9 @@ namespace UE::DreamFX::Editor::SourceScopes
 				FEntry& Row = Add(Statement, S.SourceFile, Category, Key, S.Location, S.EndOffset, S.StartOffset);
 				Row.Type = bModule ? S.Name : S.TypeName;
 				Row.Value = S.Value;
+				Row.Emitter = EmitterName;
+				Row.Stack = Block.Kind;
+				Row.Module = S.InstanceName.IsEmpty() ? FPaths::GetCleanFilename(S.Name) : S.InstanceName;
 				for (const FNamedArgument& Arg : S.Arguments)
 				{
 					FEntry& Input = Add(Child(Statement, TEXT("input"), Arg.Name), S.SourceFile, TEXT("input"),
