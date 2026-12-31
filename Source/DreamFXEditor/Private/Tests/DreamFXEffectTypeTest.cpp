@@ -145,6 +145,8 @@ bool FDreamFXEffectTypeRoundTrip::RunTest(const FString& Parameters)
 	AddInfo(FString::Printf(TEXT("S01 raw=%s external=%d exported=%d fact=%s bytes=%d dirty=%d"), *Path,
 		Json.Contains(Path), Source.Contains(Path), *Fact, FTCHARToUTF8(*Source).Length(), bDirty));
 	TestTrue(TEXT("export names the exact reference"), Source.Contains(TEXT("EffectType = \"") + Path + TEXT("\";")));
+	TestFalse(TEXT("renderer merge identity is engine-owned"), Source.Contains(TEXT("MergeId =")));
+	TestFalse(TEXT("renderer parent version is engine-owned"), Source.Contains(TEXT("OuterEmitterVersion =")));
 	TestEqual(TEXT("second source export"), Fixture.Export(*this, Original.Get()), Source);
 
 	const FString Target = TEXT("NS_Cold");
