@@ -3,11 +3,12 @@
 #if DREAMFX_CHANNEL_API_AVAILABLE
 
 #include "Adapter/DreamFXNiagaraAdapter.h"
-#include "Components/SceneComponent.h"
+#include "FXSystem.h"
 #include "DynamicRHI.h"
 #include "Engine/World.h"
 #include "Misc/App.h"
 #include "Misc/ScopeExit.h"
+#include "NiagaraComponent.h"
 #include "NiagaraDataChannelAccessor.h"
 #include "NiagaraDataChannelFunctionLibrary.h"
 #include "NiagaraDataSet.h"
@@ -15,6 +16,7 @@
 #include "NiagaraSystem.h"
 #include "NiagaraSystemFactoryNew.h"
 #include "NiagaraSystemInstance.h"
+#include "NiagaraSystemInstanceController.h"
 #include "PreviewScene.h"
 #include "UObject/StrongObjectPtr.h"
 
@@ -119,34 +121,36 @@ namespace UE::DreamFX::Editor::Channel
 
 	struct FParticleRun
 	{
-		FNiagaraSystemInstancePtr Instance;
-
-		~FParticleRun()
-		{
-			if (Instance)
-			{
-				Instance->Deactivate(true);
-				FNiagaraSystemInstance::DeallocateSystemInstance(Instance);
-			}
-		}
-
 		const FNiagaraDataSet* Spawn(FPreviewScene& Scene, UNiagaraSystem& System, float Step, const FString& Status, FString& Error)
 		{
-			auto* Anchor = NewObject<USceneComponent>(Scene.GetWorld(), NAME_None, RF_Transient);
-			Scene.AddComponent(Anchor, FTransform::Identity);
-			if (!FNiagaraSystemInstance::AllocateSystemInstance(Instance, *Scene.GetWorld(), System, nullptr, Anchor) || !Instance)
+			// Tick_GameThread dereferences the override store. Let the Niagara component
+			// own it and its controller for the full lifetime of this preview scene.
+			auto* Component = NewObject<UNiagaraComponent>(Scene.GetWorld(), NAME_None, RF_Transient);
+			Component->SetAutoActivate(false);
+			Component->SetForceSolo(true);
+			Component->SetAllowScalability(false);
+			Component->SetAsset(&System);
+			Scene.AddComponent(Component, FTransform::Identity);
+			Component->Activate(true);
+			if (!Component->IsActive())
 			{
-				Error = TEXT("Could not allocate a Niagara CPU instance.");
+				Error = TEXT("Cannot activate the CPU consumer for ") + Status;
 				return nullptr;
 			}
-			Instance->Init(/*bInForceSolo=*/true);
-			if (!Instance->IsReadyToRun() || Instance->IsComplete() || !Instance->GetSystemSimulation())
+			Component->AdvanceSimulation(1, Step);
+			const auto Controller = Component->GetSystemInstanceController();
+			if (!Controller || !Controller->IsValid() || !Controller->IsSolo())
 			{
-				Error = TEXT("Cannot start the isolated Niagara simulation for ") + Status;
+				Error = TEXT("No active solo Niagara controller for ") + Status;
 				return nullptr;
 			}
-			Instance->AdvanceSimulation(1, Step);
-			Instance->WaitForConcurrentTickAndFinalize();
+			Controller->WaitForConcurrentTickAndFinalize();
+			const auto* Instance = Controller->IsValid() && Controller->IsSolo() ? Controller->GetSoloSystemInstance() : nullptr;
+			if (!Instance || Instance->IsComplete())
+			{
+				Error = TEXT("No live particle instance after the CPU step for ") + Status;
+				return nullptr;
+			}
 			const auto Emitters = Instance->GetEmitters();
 			if (Emitters.Num() != 1 || Emitters[0]->GetSimTarget() != ENiagaraSimTarget::CPUSim
 				|| Emitters[0]->IsDisabled() || Emitters[0]->GetNumParticles() != 1)
@@ -186,8 +190,14 @@ namespace UE::DreamFX::Editor::Channel
 
 		FPreviewScene Scene(FPreviewScene::ConstructionValues().SetTransactional(false).SetCreateDefaultLighting(false));
 		UWorld* World = Scene.GetWorld();
+		if (!World || !World->Scene) { Error = TEXT("The channel preview needs an initialized world scene."); return false; }
+		if (!World->FXSystem)
+		{
+			World->FXSystem = FFXSystemInterface::Create(World->GetFeatureLevel(), World->Scene);
+		}
+		if (!World->FXSystem) { Error = TEXT("Could not initialize the private world's FX system."); return false; }
 		using Library = UNiagaraDataChannelLibrary;
-		auto* Handler = World ? Library::GetNiagaraDataChannel(World, Channel) : nullptr;
+		auto* Handler = Library::GetNiagaraDataChannel(World, Channel);
 		if (!Handler || Handler->GetWorld() != World) { Error = TEXT("No private Data Channel handler."); return false; }
 		constexpr float Step = 1.0f / 60.0f;
 		Handler->BeginFrame(Step);
