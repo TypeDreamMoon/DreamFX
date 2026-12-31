@@ -131,3 +131,7 @@ extraction. It reports the first changed semantic path (including node and pin i
 and refuses comparison if either graph has a gap. It never updates either script.
 The Vortex regression compares an independent copy, edits the original in memory,
 and requires the next comparison to reject stale HLSL.
+
+`DreamFX.Native.Graphs.Reconnect` checks that swapping physical node storage or
+moving a node leaves its revision stable, swapping two real wires changes it, and
+deleting and recreating an equivalent branch restores the original revision.

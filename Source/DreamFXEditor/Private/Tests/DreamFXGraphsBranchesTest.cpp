@@ -335,4 +335,60 @@ bool FDreamFXGraphInterfaceFunction::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXGraphReconnect,
+	"DreamFX.Native.Graphs.Reconnect",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXGraphReconnect::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	auto* Script = NewObject<UNiagaraScript>();
+	FGCObjectScopeGuard Guard(Script);
+	auto* Graph = BranchTests::Function(*Script);
+	auto Input = [&](FName Name)
+	{
+		FGraphNodeCreator<UNiagaraNodeInput> Creator(*Graph);
+		auto* Result = Creator.CreateNode();
+		Result->Usage = ENiagaraInputNodeUsage::Parameter;
+		Result->Input = FNiagaraVariable(FNiagaraTypeDefinition::GetFloatDef(), Name);
+		Creator.Finalize();
+		return Result->GetOutputPin(0);
+	};
+	auto* Left = Input(TEXT("Left"));
+	auto* Right = Input(TEXT("Right"));
+	auto* Branch = BranchTests::Branch(*Graph, TEXT("If"));
+	auto* Output = BranchTests::Output(*Graph)->GetInputPin(0);
+	if (!Left || !Right || !Output || !Branch) { AddError(TEXT("Missing fixture port.")); return false; }
+	auto Connect = [&]()
+	{
+		Left->MakeLinkTo(Branch->GetInputPin(1));
+		Right->MakeLinkTo(Branch->GetInputPin(2));
+		Branch->GetOutputPin(0)->MakeLinkTo(Output);
+		Graph->NotifyGraphChanged();
+	};
+	Connect();
+	FString Error;
+	auto Inspect = [&]()
+	{
+		const auto Result = MakeShared<FJsonObject>();
+		if (!ReadScriptGraph(*Script, TEXT("standalone"), Result, Error)) { AddError(Error); return FString(); }
+		return Result->GetStringField(TEXT("revision"));
+	};
+	const FString Before = Inspect();
+	Graph->Nodes.Swap(0, 1);
+	Branch->NodePosY += 150;
+	TestEqual(TEXT("physical node storage order and layout ignored"), Inspect(), Before);
+	Left->BreakLinkTo(Branch->GetInputPin(1));
+	Right->BreakLinkTo(Branch->GetInputPin(2));
+	Left->MakeLinkTo(Branch->GetInputPin(2));
+	Right->MakeLinkTo(Branch->GetInputPin(1));
+	TestTrue(TEXT("real port exchange is semantic"), Inspect() != Before);
+	if (!Graph->RemoveNode(Branch)) { AddError(TEXT("Cannot remove original branch.")); return false; }
+	Branch = BranchTests::Branch(*Graph, TEXT("If"));
+	if (!Branch) { AddError(TEXT("Cannot recreate branch.")); return false; }
+	Connect();
+	TestEqual(TEXT("new IDs with original wiring are equivalent"), Inspect(), Before);
+	return true;
+}
+
 #endif
