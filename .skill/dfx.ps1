@@ -498,6 +498,7 @@ if ($Command -eq 'corpus') {
         Write-Host "dfx: corpus FAILED ($failed failed, $passed passed)" -ForegroundColor Red
         exit $failed
     }
+    Assert-DreamFXAutomationRun -Lines $lines
     Write-Host "dfx: corpus OK ($passed passed)" -ForegroundColor Green
     exit 0
 }

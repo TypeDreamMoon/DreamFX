@@ -175,4 +175,30 @@ foreach ($mode in @(' M Content/RegressionSentinel.uasset', 'error')) {
     . $reportBlock
     Assert-Equal $script:removed.Count 0 "Preserve tracked/unknown asset ($mode)"
 }
+$run = @(
+    'LogAutomationCommandLine: Display: Found 2 automation tests based on DreamFX',
+    'LogAutomationCommandLine: Display: DreamFX.A.Read',
+    'LogAutomationCommandLine: Display: DreamFX.B.Read',
+    'LogAutomationController: Display: Test Started. Name={Read} Path={DreamFX.A.Read}',
+    'LogAutomationController: Display: Test Completed. Result={Success} Name={Read} Path={DreamFX.A.Read}',
+    'LogAutomationController: Display: Test Started. Name={Read} Path={DreamFX.B.Read}',
+    'LogAutomationController: Display: Test Completed. Result={Success} Name={Read} Path={DreamFX.B.Read}',
+    'LogAutomationCommandLine: Display: ...Automation Test Queue Empty 2 tests performed.'
+)
+Assert-DreamFXAutomationRun -Lines $run
+foreach ($broken in @(
+    ,$run[0..6]
+    ,$run[0,1,2,3,4,5,7]
+    ,($run + $run[7])
+    ,($run + $run[4])
+    ,($run + 'LogAutomationController: Warning: skipping the comparison')
+    ,($run -replace 'Success','Skipped')
+    ,($run -replace 'DreamFX.B.Read','DreamFX.A.Read')
+    ,($run[0..5] + $run[6].Replace('B.Read','C.Read') + $run[7])
+)) {
+    $rejected = $false
+    try { Assert-DreamFXAutomationRun -Lines $broken } catch { $rejected = $true }
+    Assert-Equal $rejected $true 'Incomplete, skipped or mismatched automation is not a pass'
+}
+
 Write-Output 'Driver regressions passed (exit verdicts, preservation, first-build cleanup, Git failure, info).'

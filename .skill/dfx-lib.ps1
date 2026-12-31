@@ -84,6 +84,46 @@ function Assert-DreamFXStrictGpuResult {
     }
 }
 
+# Accept one complete invocation only. UE can exit successfully on a failed or incomplete run.
+function Assert-DreamFXAutomationRun {
+    param([Parameter(Mandatory)][AllowEmptyString()][string[]]$Lines)
+    $found = -1
+    $drains = 0
+    $planned = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $started = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $passed = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($line in $Lines) {
+        if ($line -notmatch 'LogAutomation(CommandLine|Controller):\s*(?:(Display|Warning|Error|Log):\s*)?(.+?)\s*$') { continue }
+        $category, $severity, $message = $Matches[1], $Matches[2], $Matches[3]
+        if ($severity -eq 'Error') { throw "Automation error: $message" }
+        if ($category -eq 'CommandLine') {
+            if ($message -match '^Found (\d+) automation tests based on .+') {
+                if ($found -ne -1) { throw 'Unexpected second discovery list.' }
+                $found = [int]$Matches[1]
+            } elseif ($message -match 'Automation Test Queue Empty (\d+) tests performed') {
+                if (++$drains -ne 1 -or [int]$Matches[1] -ne $found -or $passed.Count -ne $found) {
+                    throw 'Unexpected queue drain or missing results.'
+                }
+            } elseif ($found -gt $planned.Count -and !$started.Count) {
+                if (!$planned.Add($message.Trim())) { throw "Duplicate test path: $message" }
+            }
+        } elseif ($message -match '^Test Started\. Name=\{.*\} Path=\{(.+)\}$') {
+            $path = $Matches[1]
+            if (!$planned.Contains($path) -or !$started.Add($path) -or $drains) { throw "Unexpected test start: $path" }
+        } elseif ($message -match '^Test Completed\. Result=\{(\w+)\} Name=\{.*\} Path=\{(.+)\}$') {
+            $state, $path = $Matches[1], $Matches[2]
+            if ($state -ne 'Success' -or !$started.Contains($path) -or !$passed.Add($path) -or $drains) {
+                throw "Unexpected test result for $path ($state)."
+            }
+        } elseif ($message -match '\b(?:skipped|skipping)\b|^\s*(?:\[skip\]|skip:)') {
+            throw "Automation reported a skip: $message"
+        }
+    }
+    if ($found -lt 1 -or $drains -ne 1 -or $planned.Count -ne $found -or $passed.Count -ne $found) {
+        throw "Incomplete automation run: $found discovered, $($started.Count) started, $($passed.Count) succeeded, $drains queue completions."
+    }
+}
+
 function Test-DreamFXNativeResult {
     param([string]$Path)
 
