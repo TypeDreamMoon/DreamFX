@@ -4,6 +4,7 @@
 #include "EdGraphSchema_Niagara.h"
 #include "Generation/DreamFXGraphSurgeon.h"
 #include "NiagaraGraph.h"
+#include "NiagaraDataInterface.h"
 #include "NiagaraNodeCustomHlsl.h"
 #include "NiagaraNodeInput.h"
 #include "NiagaraNodeFunctionCall.h"
@@ -237,6 +238,51 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		return Rows.Num() > 0;
 	}
 
+	static bool ValidateInterface(const UNiagaraNodeFunctionCall& Call)
+	{
+		const FNiagaraFunctionSignature& Signature = Call.Signature;
+		if (!Signature.IsValid() || !Signature.bMemberFunction || !Signature.Inputs.Num()
+			|| !Signature.Inputs[0].GetType().IsDataInterface()
+			|| Signature.RequiredInputs < INDEX_NONE || Signature.RequiredOutputs < INDEX_NONE
+			|| Signature.RequiredInputs > Signature.Inputs.Num() || Signature.RequiredOutputs > Signature.Outputs.Num())
+		{
+			return false;
+		}
+		const UClass* Class = Signature.Inputs[0].GetType().GetClass();
+		const auto* Interface = Class ? Class->GetDefaultObject<UNiagaraDataInterface>() : nullptr;
+		if (!Interface) { return false; }
+		TArray<FNiagaraFunctionSignature> Installed;
+		Interface->GetFunctionSignatures(Installed);
+		int32 Matches = 0;
+		for (const FNiagaraFunctionSignature& Candidate : Installed)
+		{
+			if (Candidate.FunctionVersion == Signature.FunctionVersion
+				&& Candidate.RequiredInputs == Signature.RequiredInputs && Candidate.RequiredOutputs == Signature.RequiredOutputs
+				&& Candidate.bSupportsCPU == Signature.bSupportsCPU && Candidate.bSupportsGPU == Signature.bSupportsGPU
+				&& Candidate.EqualsIgnoringSpecifiers(Signature)) { ++Matches; }
+		}
+		if (Matches != 1) { return false; }
+		int32 InputCount = 0, OutputCount = 0;
+		for (const UEdGraphPin* Port : Call.Pins)
+		{
+			if (Port->PinType.PinSubCategory == TEXT("DynamicAddPin")) { continue; }
+			const bool bInput = Port->Direction == EGPD_Input;
+			const int32 Index = (bInput ? InputCount++ : OutputCount++) - int32(Signature.bRequiresExecPin);
+			const auto Type = UEdGraphSchema_Niagara::PinToTypeDefinition(Port);
+			if (Index < 0)
+			{
+				if (Type != FNiagaraTypeDefinition::GetParameterMapDef()) { return false; }
+				continue;
+			}
+			const FNiagaraVariableBase* Arg = nullptr;
+			if (bInput && Signature.Inputs.IsValidIndex(Index)) { Arg = &Signature.Inputs[Index]; }
+			if (!bInput && Signature.Outputs.IsValidIndex(Index)) { Arg = &Signature.Outputs[Index]; }
+			if (!Arg || Arg->GetType() != Type || Arg->GetName() != Port->PinName) { return false; }
+		}
+		return InputCount == Signature.Inputs.Num() + int32(Signature.bRequiresExecPin)
+			&& OutputCount == Signature.Outputs.Num() + int32(Signature.bRequiresExecPin);
+	}
+
 	static bool ValidateNode(UNiagaraNode& Node, const UNiagaraScript& Script, int32& Outputs)
 	{
 		if (const auto* Output = Cast<UNiagaraNodeOutput>(&Node))
@@ -254,6 +300,12 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		}
 		else if (const auto* Input = Cast<UNiagaraNodeInput>(&Node))
 		{
+			if (Input->Input.GetType().IsDataInterface())
+			{
+				const auto* Field = FindFProperty<FObjectPropertyBase>(Input->GetClass(), TEXT("DataInterface"));
+				const auto* Interface = Field ? Field->GetObjectPropertyValue_InContainer(Input) : nullptr;
+				if (!Interface || Interface->GetOuter() != Input || Interface->GetClass() != Input->Input.GetType().GetClass()) { return false; }
+			}
 			const UEdGraphPin* OutputPin = Node.GetOutputPin(0);
 			if (!OutputPin || UEdGraphSchema_Niagara::PinToTypeDefinition(OutputPin) != Input->Input.GetType()) { return false; }
 		}
@@ -277,7 +329,8 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		else if (const auto* Call = Cast<UNiagaraNodeFunctionCall>(&Node))
 		{
 			const UNiagaraScript* Target = Call->FunctionScript.Get();
-			return Target && Target != &Script && Target->IsStandaloneScript()
+			if (!Target) { return ValidateInterface(*Call); }
+			return Target != &Script && Target->IsStandaloneScript()
 				&& Target->IsVersioningEnabled() == Call->SelectedScriptVersion.IsValid()
 				&& Target->GetScriptData(Call->SelectedScriptVersion) && Call->HasValidScriptAndGraph();
 		}

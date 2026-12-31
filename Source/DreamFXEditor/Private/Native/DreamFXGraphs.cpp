@@ -156,7 +156,11 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			Context.Location = Scope + TEXT("/function/") + Call->GetFunctionName();
 			if (!Call->FunctionScript)
 			{
-				Context.Gap(TEXT("signature-only function needs a supported data interface"));
+				if (!Call->Signature.bMemberFunction || !Call->Signature.Inputs.Num()
+					|| !Call->Signature.Inputs[0].GetType().IsDataInterface())
+				{
+					Context.Gap(TEXT("signature-only function needs a supported data interface"));
+				}
 				continue;
 			}
 			const auto* Target = Call->FunctionScript.Get();

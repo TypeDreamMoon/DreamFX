@@ -100,3 +100,14 @@ are rejected. The component regression extracts Y from a float3 and also attempt
 to read a missing component. Usage and simulation-target selectors preserve every
 option. A standalone function compile uses the CPU branch. A GPU consumer still
 requires separate shader and image checks.
+
+## Data interface calls
+
+A signature-only call must match one installed data interface function, including
+the version, required input/output counts, CPU/GPU flags, argument names and types.
+Execution pins require parameter maps. Variadic tails are preserved and checked
+against the serialized call ports. The declaration of a node-owned input can create
+a fresh **default** curve, vector curve, color curve, float array or int32 array.
+A customized instance stays read-only. `DreamFX.Native.Graphs.CurveFunction` covers
+the installed float curve sampler, an unknown function version and a non-default
+curve input. Variadic effects and GPU execution need separate consumer tests.

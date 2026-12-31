@@ -2,6 +2,8 @@
 
 #include "EdGraph/EdGraphNode.h"
 #include "NiagaraScript.h"
+#include "NiagaraDataInterface.h"
+#include "NiagaraNodeInput.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/UnrealType.h"
 
@@ -34,6 +36,18 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			TEXT("/Script/NiagaraEditor.NiagaraNodeSimTargetSelector")
 		};
 		return Paths.Contains(ClassPath);
+	}
+
+	bool SupportsInterface(const FString& ClassPath)
+	{
+		static const TSet<FString> Classes = {
+			TEXT("/Script/Niagara.NiagaraDataInterfaceCurve"),
+			TEXT("/Script/Niagara.NiagaraDataInterfaceVectorCurve"),
+			TEXT("/Script/Niagara.NiagaraDataInterfaceColorCurve"),
+			TEXT("/Script/Niagara.NiagaraDataInterfaceArrayFloat"),
+			TEXT("/Script/Niagara.NiagaraDataInterfaceArrayInt32")
+		};
+		return Classes.Contains(ClassPath);
 	}
 
 	UScriptStruct* VersionSchema(const UNiagaraScript& Script)
@@ -106,6 +120,29 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 				Gap(It->GetName() + TEXT(" uses a fixed-size array. Keep the original."));
 				continue;
 			}
+			if (&Schema == UNiagaraNodeInput::StaticClass() && It->GetFName() == TEXT("DataInterface"))
+			{
+				const auto* Object = CastField<FObjectPropertyBase>(*It);
+				const auto* Interface = Object ? Cast<UNiagaraDataInterface>(Object->GetObjectPropertyValue_InContainer(Data)) : nullptr;
+				if (Interface && Interface->GetOuter() == Data && SupportsInterface(Interface->GetClass()->GetPathName()))
+				{
+					const auto* Default = Interface->GetClass()->GetDefaultObject<UNiagaraDataInterface>();
+					bool bDefault = Interface->Equals(Default);
+					for (TFieldIterator<FProperty> Setting(Interface->GetClass()); Setting && bDefault; ++Setting)
+					{
+						if (Setting->HasAnyPropertyFlags(CPF_Edit) && !Setting->Identical_InContainer(Interface, Default))
+						{
+							bDefault = false;
+						}
+					}
+					if (bDefault)
+					{
+						Result->SetStringField(It->GetName(), TEXT("defaultDI:") + Interface->GetClass()->GetPathName());
+						continue;
+					}
+					Gap(TEXT("non-default data interface instance, keep the original input"));
+				}
+			}
 			Result->SetField(It->GetName(), Field(**It, It->ContainerPtrToValuePtr<void>(Data)));
 		}
 		return Result;
@@ -162,6 +199,10 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		}
 		if (const FStrProperty* String = CastField<FStrProperty>(&Property)) { return Json(String->GetPropertyValue(Data)); }
 		if (const FNameProperty* Name = CastField<FNameProperty>(&Property)) { return Json(Name->GetPropertyValue(Data).ToString()); }
+		if (const FNumericProperty* Number = CastField<FNumericProperty>(&Property); Number && Number->IsFloatingPoint())
+		{
+			return Json(FString::Printf(TEXT("%.17g"), Number->GetFloatingPointPropertyValue(Data)));
+		}
 		if (CastField<FNumericProperty>(&Property) || CastField<FEnumProperty>(&Property) || CastField<FTextProperty>(&Property))
 		{
 			FString Text;

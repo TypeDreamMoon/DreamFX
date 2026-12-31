@@ -2,6 +2,8 @@
 
 #include "Misc/PackageName.h"
 #include "NiagaraScript.h"
+#include "NiagaraDataInterface.h"
+#include "NiagaraNodeInput.h"
 #include "UObject/UnrealType.h"
 
 namespace UE::DreamFX::Editor::ScratchGraphs
@@ -63,6 +65,23 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		{
 			if (!Include(**It)) { continue; }
 			const FValue* Value = Object->Values.Find(It->GetName());
+			if (&Schema == UNiagaraNodeInput::StaticClass() && It->GetFName() == TEXT("DataInterface") && Value && *Value
+				&& (*Value)->Type == EJson::String && (*Value)->AsString().StartsWith(TEXT("defaultDI:")))
+			{
+				auto* Input = static_cast<UNiagaraNodeInput*>(Data);
+				const FString Path = (*Value)->AsString().RightChop(10);
+				const auto* Object = CastField<FObjectPropertyBase>(*It);
+				UClass* Class = SupportsInterface(Path) ? FindObject<UClass>(nullptr, *Path) : nullptr;
+				if (!Object || !Class || Class != Input->Input.GetType().GetClass()
+					|| Class->HasAnyClassFlags(CLASS_Abstract) || !Class->IsChildOf(UNiagaraDataInterface::StaticClass()))
+				{
+					return Fail(TEXT("Unsupported or mismatched data interface input ") + Path);
+				}
+				auto* Instance = NewObject<UNiagaraDataInterface>(Input, Class, NAME_None, RF_Transactional);
+				Object->SetObjectPropertyValue_InContainer(Input, Instance);
+				++Count;
+				continue;
+			}
 			if (!Value || It->ArrayDim != 1 || !Field(**It, It->ContainerPtrToValuePtr<void>(Data), *Value))
 			{
 				Error = Schema.GetName() + TEXT(".") + It->GetName() + TEXT(": ")

@@ -7,6 +7,7 @@
 #include "NiagaraGraph.h"
 #include "NiagaraNodeOp.h"
 #include "NiagaraNodeInput.h"
+#include "NiagaraDataInterfaceCurve.h"
 #include "Generation/DreamFXGraphSurgeon.h"
 #include "NiagaraNodeFunctionCall.h"
 #include "NiagaraSystem.h"
@@ -279,6 +280,58 @@ bool FDreamFXGraphConvert::RunTest(const FString& Parameters)
 	if (!ReadScriptGraph(*Script, TEXT("standalone"), Broken, Error)) { AddError(Error); return false; }
 	TestFalse(TEXT("unknown vector component rejected"), RestoreScriptGraph(*NewObject<UNiagaraScript>(), Broken, Error));
 	if (!RestoreScriptGraph(*NewObject<UNiagaraScript>(), Good, Error)) { AddError(Error); return false; }
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXGraphInterfaceFunction,
+	"DreamFX.Native.Graphs.CurveFunction",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXGraphInterfaceFunction::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	auto* Script = NewObject<UNiagaraScript>();
+	FGCObjectScopeGuard Guard(Script);
+	auto* Graph = BranchTests::Function(*Script);
+	TArray<FNiagaraFunctionSignature> Library;
+	GetDefault<UNiagaraDataInterfaceCurve>()->GetFunctionSignatures(Library);
+	const auto* Signature = Library.FindByPredicate([](const FNiagaraFunctionSignature& Candidate)
+	{
+		return Candidate.Name == TEXT("SampleCurve") && Candidate.Inputs.Num() == 2 && Candidate.Outputs.Num() == 1;
+	});
+	if (!TestNotNull(TEXT("installed curve signature"), Signature)) { return false; }
+	FGraphNodeCreator<UNiagaraNodeInput> InputCreator(*Graph);
+	auto* Input = InputCreator.CreateNode();
+	Input->Usage = ENiagaraInputNodeUsage::Parameter;
+	Input->Input = Signature->Inputs[0];
+	InputCreator.Finalize();
+	FGraphNodeCreator<UNiagaraNodeFunctionCall> Creator(*Graph);
+	auto* Sample = Creator.CreateNode();
+	Sample->Signature = *Signature;
+	Creator.Finalize();
+	if (!Sample->GetInputPin(1) || !Sample->GetOutputPin(0)) { AddError(TEXT("Bad curve pin layout.")); return false; }
+	Sample->GetInputPin(1)->DefaultValue = TEXT("0.625");
+	Input->GetOutputPin(0)->MakeLinkTo(Sample->GetInputPin(0));
+	Sample->GetOutputPin(0)->MakeLinkTo(BranchTests::Output(*Graph)->GetInputPin(0));
+	Graph->NotifyGraphChanged();
+	FString Error;
+	const auto Original = MakeShared<FJsonObject>();
+	if (!ReadScriptGraph(*Script, TEXT("standalone"), Original, Error)) { AddError(Error); return false; }
+	if (!RestoreScriptGraph(*NewObject<UNiagaraScript>(), Original, Error)) { AddError(Error); return false; }
+	Sample->Signature.FunctionVersion++;
+	const auto Unsupported = MakeShared<FJsonObject>();
+	if (!ReadScriptGraph(*Script, TEXT("standalone"), Unsupported, Error)) { AddError(Error); return false; }
+	TestFalse(TEXT("wrong interface function version"), RestoreScriptGraph(*NewObject<UNiagaraScript>(), Unsupported, Error));
+	Sample->Signature.FunctionVersion--;
+	const auto* Field = FindFProperty<FObjectPropertyBase>(Input->GetClass(), TEXT("DataInterface"));
+	UObject* Curve = Field ? Field->GetObjectPropertyValue_InContainer(Input) : nullptr;
+	const auto* Flag = Curve ? FindFProperty<FBoolProperty>(Curve->GetClass(), TEXT("bUseLUT")) : nullptr;
+	if (!TestNotNull(TEXT("editable curve interface"), Flag)) { return false; }
+	Flag->SetPropertyValue_InContainer(Curve, !Flag->GetPropertyValue_InContainer(Curve));
+	const auto Edited = MakeShared<FJsonObject>();
+	if (!ReadScriptGraph(*Script, TEXT("standalone"), Edited, Error)) { AddError(Error); return false; }
+	TestFalse(TEXT("non-default interface is never silently reset"), Edited->GetBoolField(TEXT("canRestore")));
+	TestFalse(TEXT("unsupported instance cannot be rebuilt"), RestoreScriptGraph(*NewObject<UNiagaraScript>(), Edited, Error));
 	return true;
 }
 
