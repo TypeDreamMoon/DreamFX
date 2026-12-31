@@ -2,6 +2,7 @@
 
 #include "Dom/JsonObject.h"
 #include "Misc/PackageName.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Adapter/DreamFXNiagaraAdapter.h"
 
 namespace UE::DreamFX::Editor
@@ -21,6 +22,15 @@ namespace UE::DreamFX::Editor
 			{ TEXT("Determinism"), TEXT("bDeterminism"), ESettingOwner::System, ESettingKind::Bool },
 			{ TEXT("RandomSeed"), TEXT("RandomSeed"), ESettingOwner::System, ESettingKind::Integer },
 			{ TEXT("InitialOwnerVelocityFromActor"), TEXT("bInitialOwnerVelocityFromActor"), ESettingOwner::System, ESettingKind::Bool },
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+			{ TEXT("SupportLargeWorldCoordinates"), TEXT("bSupportLargeWorldCoordinates"), ESettingOwner::System, ESettingKind::Bool, nullptr, nullptr, ESettingAccess::RoundTrip, true },
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
+			// 5.9 checks EditCondition before applying toggles. Do not claim an inactive
+			// rendering value is writable there until the adapter can apply it independently.
+			{ TEXT("OverrideCastShadow"), TEXT("bOverrideCastShadow"), ESettingOwner::System, ESettingKind::Bool, nullptr, nullptr, ESettingAccess::RoundTrip, true },
+			{ TEXT("CastShadow"), TEXT("bCastShadow"), ESettingOwner::System, ESettingKind::Bool, nullptr, nullptr, ESettingAccess::RoundTrip, true },
+#endif
+#endif
 			{ TEXT("UseFixedBounds"), TEXT("bFixedBounds"), ESettingOwner::System, ESettingKind::Bool },
 			{ TEXT("FixedBounds"), TEXT("FixedBounds"), ESettingOwner::System, ESettingKind::Box, nullptr, TEXT("bFixedBounds") },
 		};
@@ -36,6 +46,9 @@ namespace UE::DreamFX::Editor
 			{ TEXT("InterpolatedSpawning"), TEXT("InterpolatedSpawnMode"), ESettingOwner::Emitter, ESettingKind::Enum },
 			{ TEXT("CalculateBoundsMode"), TEXT("CalculateBoundsMode"), ESettingOwner::Emitter, ESettingKind::Enum },
 			{ TEXT("FixedBounds"), TEXT("FixedBounds"), ESettingOwner::Emitter, ESettingKind::Box },
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+			{ TEXT("Importance"), TEXT("Importance"), ESettingOwner::Emitter, ESettingKind::Enum, nullptr, nullptr, ESettingAccess::RoundTrip, true },
+#endif
 			{ TEXT("RequiresPersistentIDs"), TEXT("bRequiresPersistentIDs"), ESettingOwner::Emitter, ESettingKind::Bool },
 			{ TEXT("Enabled"), TEXT("bIsEnabled"), ESettingOwner::Handle, ESettingKind::Bool },
 			{ TEXT("QualityLevelMask"), TEXT("Platforms.QualityLevelMask"), ESettingOwner::Emitter, ESettingKind::Integer },
@@ -135,6 +148,8 @@ namespace UE::DreamFX::Editor
 			OutWhy = TEXT("the asset holds nothing there");
 			return false;
 		}
+
+		if (!CheckExtensionValue(Value, OutWhy)) { return false; }
 
 		switch (Value->Type)
 		{

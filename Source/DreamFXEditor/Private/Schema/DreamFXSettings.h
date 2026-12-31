@@ -23,10 +23,13 @@ namespace UE::DreamFX::Editor
 		/** Writing this field also enables that property unless its value was declared explicitly. */
 		const TCHAR* CompanionBool = nullptr;
 		ESettingAccess Access = ESettingAccess::RoundTrip;
+		/** A newly supported property may already hold an artist edit in a legacy package. */
+		bool bReviewImplicitReset = false;
 
 		bool CanExport() const { return Access != ESettingAccess::GenerateOnly; }
 		bool CanGenerate() const { return Access != ESettingAccess::ReadOnly; }
 		const FProperty* ResolveProperty(FString& Why) const;
+		bool CheckExtensionValue(const TSharedPtr<FJsonValue>& Value, FString& Why) const;
 		TSharedPtr<FJsonValue> Read(const TSharedPtr<FJsonObject>& Properties) const;
 		FString ToNativeToken(const FString& Token) const;
 		bool RenderValue(const TSharedPtr<FJsonValue>& Value, FString& OutSource, FString& OutWhy) const;

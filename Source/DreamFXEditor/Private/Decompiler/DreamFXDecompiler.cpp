@@ -28,6 +28,7 @@
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/UnrealType.h"
 
 namespace UE::DreamFX::Editor
 {
@@ -708,6 +709,15 @@ namespace UE::DreamFX::Editor
 					{
 						continue;
 					}
+				}
+
+				// Preserve historical system spellings. Added boolean settings can omit the
+				// class default and still reconstruct the same state in a fresh package.
+				if (Mapping.bReviewImplicitReset && Mapping.Owner == ESettingOwner::System && Value->Type == EJson::Boolean)
+				{
+					FString Reason;
+					const FBoolProperty* Bool = CastField<FBoolProperty>(Mapping.ResolveProperty(Reason));
+					if (Bool && Bool->GetPropertyValue_InContainer(GetDefault<UNiagaraSystem>()) == Value->AsBool()) { continue; }
 				}
 
 				// A disabled control still owns its value. In particular, an emitter may retain

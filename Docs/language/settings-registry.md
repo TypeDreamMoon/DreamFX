@@ -40,3 +40,29 @@ loaded types. It does not create a probe, read a package or change an asset.
   Inspect `reason` for excluded or unclassified fields. A registered path with
   missing or incompatible reflection data also increases `incompatibleMappings`.
   A newly discovered property never grants write access.
+
+## Reflected settings on UE 5.8
+
+```cpp
+Settings = {
+    SupportLargeWorldCoordinates = false;
+    OverrideCastShadow = false;
+    CastShadow = true;
+}
+Emitter Motes {
+    Settings = { Importance = Critical; }
+}
+```
+
+The two shadow fields are independent. With the override off, the stored cast
+value is preserved without turning the override on. This pair is enabled only
+on UE 5.8. The newer edit API checks the previous toggle before accepting a
+dependent value. `SupportLargeWorldCoordinates` and `Importance` are registered
+from UE 5.8 onward. Use the reported native enum tokens for the running engine.
+Numbers, unknown tokens and raw JSON objects cannot set these new fields.
+
+The exporter omits newly supported system booleans equal to their class defaults.
+On a saved asset, removing one of the new settings may reset an existing value.
+`reviewImplicitReset` flags these fields. If a reset changes an undeclared fact,
+the regular [build safety check](../tools/build-safety.md) stops the save.
+Keep an explicit declaration to preserve the intended value.

@@ -130,6 +130,7 @@ namespace UE::DreamFX::Editor
 					Row->SetStringField(TEXT("name"), Field->SourceName);
 					Row->SetStringField(TEXT("kind"), KindName(Field->Kind));
 					Row->SetStringField(TEXT("defaultPolicy"), bSystem ? TEXT("classDefault") : TEXT("freshEmitterOrNativeParent"));
+					Row->SetBoolField(TEXT("reviewImplicitReset"), Field->bReviewImplicitReset);
 					if (Field->CompanionBool) { Row->SetStringField(TEXT("impliesTrueUnlessDeclared"), Field->CompanionBool); }
 					if (Field->ValueAliases)
 					{
@@ -235,6 +236,27 @@ namespace UE::DreamFX::Editor
 		}
 		Why = TEXT("empty field path");
 		return nullptr;
+	}
+
+	bool FSettingMapping::CheckExtensionValue(const TSharedPtr<FJsonValue>& Value, FString& Why) const
+	{
+		if (!bReviewImplicitReset) { return true; }
+		const FProperty* Property = ResolveProperty(Why);
+		if (!Property) { return false; }
+		if (Kind == ESettingKind::Bool && Value && Value->Type == EJson::Boolean) { return true; }
+		if (Kind == ESettingKind::Enum && Value && Value->Type == EJson::String)
+		{
+			const UEnum* Enum = SettingsSchema::EnumType(Property);
+			const FString Token = Value->AsString();
+			const int32 Index = Enum->GetIndexByNameString(Token);
+			if (Index != INDEX_NONE && Enum->GetNameStringByIndex(Index).Equals(Token, ESearchCase::IgnoreCase)
+				&& !Token.EndsWith(TEXT("_MAX")) && !Enum->HasMetaData(TEXT("Hidden"), Index))
+			{
+				return true;
+			}
+		}
+		Why = FString::Printf(TEXT("expected a %s literal supported by %s"), SettingsSchema::KindName(Kind), *Property->GetCPPType());
+		return false;
 	}
 
 	bool RunSettingsAction(const TSharedRef<FJsonObject>& Request, const TSharedRef<FJsonObject>& Result, FString& Error)

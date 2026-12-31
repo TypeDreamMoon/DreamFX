@@ -263,6 +263,7 @@ namespace UE::DreamFX::Editor
 			TArray<FPlannedRenderer> Renderers;
 			TArray<FPlannedParameterDefault> ParameterDefaults;
 			TArray<FParameterDefault> InheritedParameterDefaults;
+			TSet<FString> ImplicitSettingResets;
 			FString PropertiesJson;
 			FSourceLocation Location;
 		};
@@ -288,6 +289,7 @@ namespace UE::DreamFX::Editor
 			FString AssetName;
 			FString FullAssetPath;
 			FString SystemPropertiesJson;
+			TSet<FString> ImplicitSettingResets;
 			TArray<FPlannedUserVariable> UserVariables;
 			TArray<FPlannedStack> SystemStacks;
 			TArray<FPlannedEmitter> Emitters;
@@ -551,7 +553,7 @@ namespace UE::DreamFX::Editor
 
 		bool PlanSettings(const TArray<FPropertyEntry>& Settings, TArrayView<const FSettingMapping> Mappings,
 			const FString& DefaultRoot, const TCHAR* ScopeLabel, FDiagnosticSink& Diagnostics, FString& OutJson,
-			const TSharedPtr<FJsonObject>& Defaults)
+			const TSharedPtr<FJsonObject>& Defaults, TSet<FString>& OutImplicitResets)
 		{
 			bool bOk = true;
 			TSharedRef<FJsonObject> Properties = MakeShared<FJsonObject>();
@@ -572,6 +574,14 @@ namespace UE::DreamFX::Editor
 						FString::Printf(TEXT("Cannot read the default for %s setting '%s'."), ScopeLabel, Mapping.SourceName));
 					return false;
 				}
+				FString Reason;
+				if (!Mapping.CheckExtensionValue(Value, Reason))
+				{
+					Diagnostics.Error(TEXT("DFX3020"), FSourceLocation(),
+						FString::Printf(TEXT("Unsupported %s default for %s. %s"), ScopeLabel, Mapping.SourceName, *Reason));
+					return false;
+				}
+				if (Mapping.bReviewImplicitReset) { OutImplicitResets.Add(Mapping.PropertyName); }
 				SetJsonFieldByPath(Properties, Mapping.PropertyName, Value);
 			}
 
@@ -639,6 +649,15 @@ namespace UE::DreamFX::Editor
 					Json = MakeShared<FJsonValueString>(Mapping->ToNativeToken(Json->AsString()));
 				}
 
+				FString Reason;
+				if (!Mapping->CheckExtensionValue(Json, Reason))
+				{
+					Diagnostics.Error(TEXT("DFX3020"), Setting.Location,
+						FString::Printf(TEXT("Invalid %s setting %s. %s"), ScopeLabel, Mapping->SourceName, *Reason));
+					bOk = false;
+					continue;
+				}
+				OutImplicitResets.Remove(Mapping->PropertyName);
 				SetJsonFieldByPath(Properties, Mapping->PropertyName, Json);
 				DeclaredProperties.Add(Mapping->PropertyName);
 				if (Mapping->CompanionBool != nullptr)
@@ -665,7 +684,7 @@ namespace UE::DreamFX::Editor
 		/**
 		 * The property names a planned settings JSON will write, which is what the source declared.
 		 *
-		 * The JSON is what the plan applies, so its top-level keys ARE the declaration: reading them
+		 * Review implicit resets separately. For legacy fields, top-level keys are the declaration. Reading them
 		 * back is exact, where re-deriving them from the settings table would be a second copy of that
 		 * table with nothing keeping the two in step. A nested path (`Platforms.QualityLevelMask`) is
 		 * filed under its top-level property, which is also the name the fact carries -- the fact walk
@@ -675,7 +694,7 @@ namespace UE::DreamFX::Editor
 		 * not name it, and this is how "named" is answered for anything the Settings blocks write.
 		 */
 		void CollectDeclaredProperties(const FString& PropertiesJson, const FString& Scope,
-			FDeclaredFacts& Out)
+			FDeclaredFacts& Out, const TSet<FString>* ImplicitResets = nullptr)
 		{
 			if (PropertiesJson.IsEmpty())
 			{
@@ -691,7 +710,9 @@ namespace UE::DreamFX::Editor
 
 			for (const TPair<FString, TSharedPtr<FJsonValue>>& Entry : Object->Values)
 			{
-				Out.Add(Scope, Entry.Key);
+				// Do not let seeding a new field with its default authorize replacing an old
+				// package value. Only an explicit source declaration may suppress that loss.
+				if (!ImplicitResets || !ImplicitResets->Contains(Entry.Key)) { Out.Add(Scope, Entry.Key); }
 			}
 		}
 
@@ -1869,7 +1890,7 @@ namespace UE::DreamFX::Editor
 			}
 
 			if (!PlanSettings(Document.Settings, GetSettingMappings(true), Document.Root, TEXT("system"),
-				Diagnostics, OutPlan.SystemPropertiesJson, SystemDefaults))
+				Diagnostics, OutPlan.SystemPropertiesJson, SystemDefaults, OutPlan.ImplicitSettingResets))
 			{
 				bOk = false;
 			}
@@ -2178,7 +2199,8 @@ namespace UE::DreamFX::Editor
 				}
 
 				if (!PlanSettings(Source->Settings, GetSettingMappings(false), Document.Root, TEXT("emitter"),
-					Diagnostics, Planned.PropertiesJson, Planned.Parent ? TSharedPtr<FJsonObject>() : EmitterDefaults))
+					Diagnostics, Planned.PropertiesJson, Planned.Parent ? TSharedPtr<FJsonObject>() : EmitterDefaults,
+					Planned.ImplicitSettingResets))
 				{
 					bOk = false;
 				}
@@ -3706,13 +3728,9 @@ namespace UE::DreamFX::Editor
 			// quadratic in its size -- the largest system in this project spent minutes on it.
 			FNiagaraAdapter::FWriteScope WriteScope(System);
 
-			// The build-safety gate's declaration index, plan half. Every write below goes through one
-			// of these three JSON blobs -- the system's settings, an emitter's, a renderer's -- so
-			// their keys ARE what the source declared, and reading them back is exact where
-			// re-deriving them from the settings tables would be a second copy of those tables that
-			// can drift from them. The module half cannot be taken from the plan (the node names do
-			// not exist yet) and is recorded inside ApplyStack instead.
-			CollectDeclaredProperties(Plan.SystemPropertiesJson, TEXT("system"), OutDeclared);
+			// Only source-owned keys may suppress a changed fact. Exclude the defaults seeded for
+			// unmentioned extension fields. Module declarations are recorded later inside ApplyStack.
+			CollectDeclaredProperties(Plan.SystemPropertiesJson, TEXT("system"), OutDeclared, &Plan.ImplicitSettingResets);
 
 			const FStackAddress SystemAddress(System);
 			TArray<FString> Errors;
@@ -4052,7 +4070,7 @@ namespace UE::DreamFX::Editor
 				{
 					const FString EmitterName = Emitter.Name.ToString();
 					const FString EmitterScope = FString::Printf(TEXT("emitter %s"), *EmitterName);
-					CollectDeclaredProperties(Emitter.PropertiesJson, EmitterScope, OutDeclared);
+					CollectDeclaredProperties(Emitter.PropertiesJson, EmitterScope, OutDeclared, &Emitter.ImplicitSettingResets);
 
 					// The adapter reports the handle's enabled flag as the fact `enabled`, while the
 					// source declares it as the setting that writes `bIsEnabled`.
@@ -4822,6 +4840,8 @@ namespace UE::DreamFX::Editor
 			Json = MakeShared<FJsonValueString>(Mapping->ToNativeToken(Json->AsString()));
 		}
 
+		FString Reason;
+		if (!Mapping->CheckExtensionValue(Json, Reason)) { return false; }
 		OutJson = Json;
 		return true;
 	}

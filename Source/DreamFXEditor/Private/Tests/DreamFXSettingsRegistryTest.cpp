@@ -6,6 +6,11 @@
 #include "Dom/JsonObject.h"
 #include "DreamFXParser.h"
 #include "Generation/DreamFXGenerator.h"
+#include "HAL/FileManager.h"
+#include "Misc/EngineVersionComparison.h"
+#include "Misc/PackageName.h"
+#include "Misc/ScopeExit.h"
+#include "Misc/SecureHash.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraSystem.h"
@@ -44,6 +49,14 @@ bool FDreamFXSettingsFieldRegistry::RunTest(const FString& Parameters)
 		{ true, TEXT("Determinism"), TEXT("bDeterminism"), TEXT("true") },
 		{ true, TEXT("RandomSeed"), TEXT("RandomSeed"), TEXT("751") },
 		{ true, TEXT("InitialOwnerVelocityFromActor"), TEXT("bInitialOwnerVelocityFromActor"), TEXT("false") },
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+		{ true, TEXT("SupportLargeWorldCoordinates"), TEXT("bSupportLargeWorldCoordinates"), TEXT("false") },
+		{ false, TEXT("Importance"), TEXT("Importance"), TEXT("Critical") },
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
+		{ true, TEXT("OverrideCastShadow"), TEXT("bOverrideCastShadow"), TEXT("true") },
+		{ true, TEXT("CastShadow"), TEXT("bCastShadow"), TEXT("true") },
+#endif
+#endif
 		{ true, TEXT("UseFixedBounds"), TEXT("bFixedBounds"), TEXT("true") },
 		{ true, TEXT("FixedBounds"), TEXT("FixedBounds"), TEXT("box(-20.0, -30.0, -40.0, 50.0, 60.0, 70.0)") },
 		{ false, TEXT("SimTarget"), TEXT("SimTarget"), TEXT("GPU") },
@@ -256,4 +269,102 @@ bool FDreamFXSettingsSchema::RunTest(const FString& Parameters)
 	}
 	return true;
 }
+
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXReflectedSettings,
+	"DreamFX.Native.Settings.ReflectedValues",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXReflectedSettings::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX;
+	using namespace UE::DreamFX::Editor;
+	using namespace UE::DreamFX::Editor::RoundTripRegression;
+	const FString Name = TEXT("DreamFXAutomation/NS_Settings_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	for (const TCHAR* Invalid : { TEXT("Settings={SupportLargeWorldCoordinates=1;} Emitter E {}"),
+		TEXT("Emitter E { Settings={Importance=UnknownImportance;} }"),
+		TEXT("Emitter E { Settings={Importance=\"{}\";} }"),
+		TEXT("Settings={SystemScalabilityOverrides=\"{}\";} Emitter E {}") })
+	{
+		const FString Source = FString::Printf(TEXT("System(Name=\"%s\",Root=\"Game\"){%s}"), *Name, Invalid);
+		FDocument Document;
+		FDiagnosticSink Diagnostics;
+		if (!TestTrue(Invalid, FParser::ParseText(Source, TEXT("Reflected.dfs"), Document, Diagnostics))) { return false; }
+		FGenerateOptions Options;
+		Options.bSave = false;
+		Options.bForce = true;
+		const FGenerateResult Result = FGenerator::Generate(Document, Options, Diagnostics);
+		TestFalse(Invalid, Result.bSucceeded);
+		TestTrue(TEXT("rejected during planning"), Diagnostics.FormatAll().Contains(TEXT("DFX3020")));
+	}
+	FString Settings = TEXT("SupportLargeWorldCoordinates=false;");
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
+	Settings += TEXT("OverrideCastShadow=false; CastShadow=true;");
+#endif
+	UNiagaraSystem* Original = Build(*this, FString::Printf(
+		TEXT("System(Name=\"Unused\",Root=\"Game\"){ Settings={%s} Emitter E { Settings={Importance=Critical;} } }"), *Settings));
+	if (!TestNotNull(TEXT("supported values build after rejection"), Original)) { return false; }
+	FGCObjectScopeGuard OriginalGuard(Original);
+	const FDecompileResult First = Export(*this, Original);
+	UNiagaraSystem* Mirror = Build(*this, First.Source);
+	if (!TestNotNull(TEXT("fresh target"), Mirror)) { return false; }
+	FGCObjectScopeGuard MirrorGuard(Mirror);
+	const FDecompileResult Second = Export(*this, Mirror);
+	for (const TCHAR* Expected : { TEXT("SupportLargeWorldCoordinates = false;"), TEXT("Importance = Critical;") })
+	{
+		TestTrue(Expected, First.Source.Contains(Expected) && Second.Source.Contains(Expected));
+	}
+	TestFalse(TEXT("LWC changed on asset"), Mirror->bSupportLargeWorldCoordinates != 0);
+	if (!TestEqual(TEXT("single emitter"), Mirror->GetEmitterHandles().Num(), 1)) { return false; }
+	const auto* Data = Mirror->GetEmitterHandles()[0].GetEmitterData();
+	if (!TestNotNull(TEXT("emitter data"), Data)) { return false; }
+	TestTrue(TEXT("importance changed on asset"), Data->Importance == ENiagaraEmitterImportance::Critical);
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
+	TestFalse(TEXT("override disabled"), Mirror->bOverrideCastShadow != 0);
+	TestTrue(TEXT("inactive cast-shadow value retained"), Mirror->bCastShadow != 0);
+	TestTrue(TEXT("inactive value re-exported"), Second.Source.Contains(TEXT("CastShadow = true;")));
+#endif
+	return true;
+}
+
+namespace UE::DreamFX::Editor::WriteBackIntegration
+{
+	bool Build(FAutomationTestBase& Test, const FString& Text, const FGenerateOptions& Options,
+		FGenerateResult& OutResult, FDiagnosticSink& Diagnostics, bool bExpectSuccess);
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXSettingsImplicitReset,
+	"DreamFX.Native.Settings.ImplicitReset",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXSettingsImplicitReset::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX;
+	using namespace UE::DreamFX::Editor;
+	const FString Name = TEXT("DreamFXAutomation/NS_SettingReset_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	const FString File = FPackageName::LongPackageNameToFilename(TEXT("/Game/") + Name, FPackageName::GetAssetPackageExtension());
+	if (!TestFalse(TEXT("unique test target"), IFileManager::Get().FileExists(*File))) { return false; }
+	ON_SCOPE_EXIT { IFileManager::Get().Delete(*File, false, true, true); };
+	const FString Source = FString::Printf(TEXT("System(Name=\"%s\",Root=\"Game\"){ Settings={SupportLargeWorldCoordinates=false;} Emitter E {} }"), *Name);
+	FGenerateOptions Options;
+	Options.bForce = true;
+	Options.bSave = true;
+	FDiagnosticSink Diagnostics;
+	FGenerateResult Result;
+	if (!WriteBackIntegration::Build(*this, Source, Options, Result, Diagnostics, true)) { return false; }
+	if (!TestTrue(TEXT("saved fixture"), IFileManager::Get().FileExists(*File))) { return false; }
+	const FMD5Hash Before = FMD5Hash::HashFile(*File);
+	AddExpectedError(TEXT("build safety: '.*NS_SettingReset_"), EAutomationExpectedErrorFlags::Contains, 0);
+	AddExpectedError(TEXT("lost \\| system bSupportLargeWorldCoordinates"), EAutomationExpectedErrorFlags::Contains, 0);
+	const FString Removed = Source.Replace(TEXT("SupportLargeWorldCoordinates=false;"), TEXT(""));
+	Diagnostics.Reset();
+	if (!WriteBackIntegration::Build(*this, Removed, Options, Result, Diagnostics, false)) { return false; }
+	TestTrue(TEXT("implicit change requires review"), Diagnostics.FormatAll().Contains(TEXT("DFX8018")));
+	TestTrue(TEXT("refusal preserves saved bytes"), FMD5Hash::HashFile(*File) == Before);
+	Diagnostics.Reset();
+	if (!WriteBackIntegration::Build(*this, Source, Options, Result, Diagnostics, true)) { return false; }
+	TestFalse(TEXT("explicit source restores setting"), Result.System->bSupportLargeWorldCoordinates != 0);
+	return true;
+}
+#endif
 #endif
