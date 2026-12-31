@@ -224,6 +224,41 @@ bool FDreamFXSupportCollectionTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXSupportNamespaceTest, "DreamFX.Native.Support.NamespaceReservations",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXSupportNamespaceTest::RunTest(const FString&)
+{
+	using namespace UE::DreamFX::Editor::SupportTests;
+	FFixture FX(*this);
+	const FString OriginalPath = FX.Root + TEXT("NPC_Original");
+	const FString CandidatePath = FX.Root + TEXT("NPC_Candidate");
+	const FString Saved = TEXT("Weather_") + FX.Id;
+	const FString Pending = TEXT("Wind_") + FX.Id;
+	const auto CollectionRequest = [&](const FString& Path, const FString& Namespace)
+	{
+		const auto Req = FX.Request(Path, TEXT(R"({"kind":"collection","parameters":[{"name":"Speed","type":"float","value":7}]})"));
+		Req->GetObjectField(TEXT("declaration"))->SetStringField(TEXT("namespace"), Namespace);
+		return Req;
+	};
+	const auto OldName = CollectionRequest(CandidatePath, Saved);
+	const auto NewName = CollectionRequest(CandidatePath, Pending);
+	// Both requests have genuine earlier approvals. Creation must repeat the namespace check.
+	if (!FX.Preview(OldName) || !FX.Create(CollectionRequest(OriginalPath, Saved)) || !FX.Preview(NewName)) { return false; }
+	if (!FX.Created.CheckPendingRename(OriginalPath, FName(*Pending), [&]()
+	{
+		for (const auto& Req : {OldName, NewName})
+		{
+			FX.Run(Req, TEXT("previewSupport"), TEXT("Namespace already used"));
+			FX.Run(Req, TEXT("createSupport"), TEXT("Namespace already used"));
+		}
+		TestNull(TEXT("Rejected rename conflicts allocate nothing"), FindPackage(nullptr, *CandidatePath));
+		TestFalse(TEXT("Rejected rename conflicts save nothing"), IFileManager::Get().FileExists(*FFixture::FileFor(CandidatePath)));
+	})) { return false; }
+	FX.Run(OldName, TEXT("previewSupport"), TEXT("Namespace already used"));
+	return FX.Create(NewName);
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXSupportInstanceTest, "DreamFX.Native.Support.Instance",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
 

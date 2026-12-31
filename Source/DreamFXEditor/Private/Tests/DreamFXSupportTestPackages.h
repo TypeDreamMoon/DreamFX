@@ -1,12 +1,16 @@
 #pragma once
 
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "AssetRegistry/IAssetRegistry.h"
 #include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/PackageName.h"
 #include "Misc/SecureHash.h"
+#include "NiagaraParameterCollection.h"
 #include "PackageTools.h"
 #include "UObject/Linker.h"
 #include "UObject/Package.h"
+#include "UObject/UnrealType.h"
 
 namespace UE::DreamFX::Editor::SupportTests
 {
@@ -68,6 +72,31 @@ namespace UE::DreamFX::Editor::SupportTests
 				Unloaded.Add(Path);
 			}
 			return true;
+		}
+
+		/** Simulate editing just the namespace in an isolated collection, then discard and read disk afresh. */
+		bool CheckPendingRename(const FString& Path, FName NewName, TFunctionRef<void()> Check)
+		{
+			if (!Unchanged(Path)) { return false; }
+			const FString Object = Path + TEXT(".") + FPackageName::GetLongPackageAssetName(Path);
+			auto* Collection = FindObject<UNiagaraParameterCollection>(nullptr, *Object);
+			auto* Field = FindFProperty<FNameProperty>(UNiagaraParameterCollection::StaticClass(), TEXT("Namespace"));
+			if (!Test.TestNotNull(TEXT("Collection fixture"), Collection) || !Test.TestNotNull(TEXT("Namespace field"), Field)) { return false; }
+			auto& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
+			Registry.ScanFilesSynchronous({FileFor(Path)}, /*bForceRescan=*/true);
+			const FName Original = Collection->GetNamespace();
+			Field->SetPropertyValue_InContainer(Collection, NewName);
+			Collection->GetOutermost()->SetDirtyFlag(true);
+			Check();
+			if (!Test.TestTrue(TEXT("Preflight preserved the pending rename"),
+				Collection->GetNamespace() == NewName && Collection->GetOutermost()->IsDirty())) { return false; }
+			// Revert only the field we touched. No saves or dirty-package unloading.
+			Field->SetPropertyValue_InContainer(Collection, Original);
+			Collection->GetOutermost()->SetDirtyFlag(false);
+			if (!Unload({Path})) { return false; }
+			auto* Reloaded = LoadObject<UNiagaraParameterCollection>(nullptr, *Object);
+			return Test.TestNotNull(TEXT("Discarded rename reloads"), Reloaded) &&
+				Test.TestTrue(TEXT("Original namespace persisted"), Reloaded->GetNamespace() == Original) && Unchanged(Path);
 		}
 
 		~FCreatedPackages()

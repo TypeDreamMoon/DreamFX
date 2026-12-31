@@ -1,8 +1,10 @@
 #include "Native/DreamFXSupportCollection.h"
 
 #if !UE_VERSION_OLDER_THAN(5, 8, 0)
+#include "AssetRegistry/ARFilter.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
+#include "Misc/PackageName.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectIterator.h"
 
@@ -203,11 +205,23 @@ namespace UE::DreamFX::Editor::Support::Collection
 		if (!Registry.IsSearchAllAssets()) { Registry.SearchAllAssets(true); }
 		Registry.WaitForCompletion();
 		if (Registry.IsLoadingAssets()) { return Fail(Error, TEXT("Cannot verify collection namespaces during asset discovery.")); }
+		// Mixed registry queries suppress disk entries for loaded packages. Reserve both
+		// versions until the author saves or discards a pending namespace rename.
+		FARFilter Disk;
+		Disk.ClassPaths.Add(UNiagaraParameterCollection::StaticClass()->GetClassPathName());
+		Disk.bRecursiveClasses = true;
+		Disk.bIncludeOnlyOnDiskAssets = true;
 		TArray<FAssetData> Assets;
-		Registry.GetAssetsByClass(UNiagaraParameterCollection::StaticClass()->GetClassPathName(), Assets, true);
+		if (!Registry.GetAssets(Disk, Assets))
+		{
+			return Fail(Error, TEXT("Cannot verify persisted collection namespaces."));
+		}
+		const FName Target(*Path);
+		TSet<FName> SavedPackages;
 		for (const auto& Asset : Assets)
 		{
-			if (Asset.PackageName == FName(*Path)) { continue; }
+			if (Asset.PackageName == Target) { continue; }
+			SavedPackages.Add(Asset.PackageName);
 			FName Other;
 			if (!Asset.GetTagValue(TEXT("Namespace"), Other))
 			{
@@ -217,9 +231,15 @@ namespace UE::DreamFX::Editor::Support::Collection
 		}
 		for (TObjectIterator<UNiagaraParameterCollection> It; It; ++It)
 		{
-			if (It->IsAsset() && It->GetNamespace() == Namespace && It->GetOutermost()->GetFName() != FName(*Path))
+			if (!It->IsAsset() || It->GetOutermost()->GetFName() == Target) { continue; }
+			if (It->GetNamespace() == Namespace)
 			{
 				return Fail(Error, TEXT("Namespace already used by ") + It->GetPathName());
+			}
+			const UPackage* Package = It->GetOutermost();
+			if (Package->IsDirty() && !SavedPackages.Contains(Package->GetFName()) && FPackageName::DoesPackageExist(Package->GetName()))
+			{
+				return Fail(Error, TEXT("Cannot verify saved namespace for dirty collection: ") + It->GetPathName());
 			}
 		}
 		return true;

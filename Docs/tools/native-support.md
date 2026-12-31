@@ -50,11 +50,11 @@ Create the collection before any instance or consumer. The namespace is independ
 }
 ```
 
-Use short identifiers up to 128 characters, with letters, digits and underscores. The first character cannot be a digit. Names have Niagara's case-insensitive identity. The resulting native names are `NPC.Weather.Wind` and `NPC.Weather.Power`. A namespace already owned by another collection blocks creation. Discovery checks the registry and loaded assets.
+Use short identifiers up to 128 characters, with letters, digits and underscores. The first character cannot be a digit. Names have Niagara's case-insensitive identity. The resulting native names are `NPC.Weather.Wind` and `NPC.Weather.Power`. A namespace already owned by another collection blocks creation. The preflight checks saved registry tags and live collections separately. If a collection saved as `Weather` has an unsaved change to `Wind`, both names remain reserved. Discarding that edit releases `Wind` and leaves `Weather` protected.
 
 The supported types are `bool`, signed 32-bit `int`, `float`, `vec2`, `vec3`, `vec4`, `color` (linear RGBA) and `quat` (XYZW). Use JSON booleans, numbers and fixed-length arrays. The preview shows values at native float precision. Material-driven collections, unsupported types and invalid names have read gaps. A new collection must have at least one parameter.
 
-Run `DreamFX.Native.Support.Collection` for namespace conflicts, invalid tuples, all eight native types, cold reload and a Niagara world collection consumer.
+Run `DreamFX.Native.Support.Collection` for namespace conflicts, invalid tuples, all eight native types, cold reload and a Niagara world collection consumer. `DreamFX.Native.Support.NamespaceReservations` checks unsaved renames and discard.
 
 ## Parameter collection instances
 
