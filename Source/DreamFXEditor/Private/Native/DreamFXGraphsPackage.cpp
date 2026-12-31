@@ -237,12 +237,12 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		}
 		System->SetFlags(RF_Public | RF_Standalone);
 		Result->SetStringField(TEXT("asset"), System->GetPathName());
+		FAssetRegistryModule::AssetCreated(System.Get());
 		if (FPackageName::DoesPackageExist(Target) || !FNiagaraAdapter::SaveSystem(System.Get(), Errors))
 		{
 			Error = TEXT("Save failed. The new container remains in memory: ") + Target + TEXT(" ") + FString::Join(Errors, TEXT(" / "));
 			return false;
 		}
-		FAssetRegistryModule::AssetCreated(System.Get());
 		Result->SetBoolField(TEXT("saved"), true);
 		return true;
 	}

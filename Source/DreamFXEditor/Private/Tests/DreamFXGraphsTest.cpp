@@ -12,6 +12,7 @@
 #include "NiagaraEmitter.h"
 #include "NiagaraEmitterHandle.h"
 #include "PackageTools.h"
+#include "UObject/ReferenceChainSearch.h"
 #include "Generation/DreamFXGenerator.h"
 #include "Generation/DreamFXGraphSurgeon.h"
 #include "Generation/DreamFXModuleGenerator.h"
@@ -118,6 +119,13 @@ namespace UE::DreamFX::Editor::ScratchTests
 		const auto Built = FModuleGenerator::Generate(Parsed, Options, Diagnostics);
 		if (!Built.bSucceeded || !Built.Script) { Test.AddError(Diagnostics.FormatAll()); return false; }
 		FString Error;
+		// Niagara subscribes matching parameters in PostLoad. Establish the same state on
+		// the unsaved authoring fixture before freezing the first-generation baseline.
+		FSynchronizeWithParameterDefinitionsArgs Sync;
+		Sync.bForceGatherDefinitions = true;
+		Sync.bSubscribeAllNameMatchParameters = true;
+		FVersionedNiagaraScript Adapter(Built.Script);
+		Adapter.SynchronizeWithParameterDefinitions(Sync);
 		if (!ReadScriptGraph(*Built.Script, TEXT("system"), Document, Error)) { Test.AddError(Error); return false; }
 		if (!Document->GetBoolField(TEXT("canRestore")))
 		{
@@ -286,13 +294,22 @@ namespace UE::DreamFX::Editor::ScratchTests
 	{
 		UNiagaraSystem* Loaded = FindObject<UNiagaraSystem>(nullptr, *Asset);
 		if (!Loaded) { Test.AddError(TEXT("No loaded target: ") + Asset); return false; }
-		TArray<UPackage*> Packages = { Loaded->GetOutermost() };
+		TWeakObjectPtr<UNiagaraSystem> Original(Loaded);
 		FText Error;
-		UPackageTools::UnloadPackages(Packages, Error);
-		CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
-		if (FindObject<UNiagaraSystem>(nullptr, *Asset))
+		for (int32 Attempt = 0; Attempt < 2 && Original.IsValid(); ++Attempt)
 		{
-			Test.AddError(TEXT("Cannot claim a cold reload, target still resident: ") + Asset + TEXT(" ") + Error.ToString());
+			TArray<UPackage*> Packages = { Original->GetOutermost() };
+			if (!UPackageTools::UnloadPackages(Packages, Error))
+			{
+				Test.AddError(TEXT("Could not unload ") + Asset + TEXT(" ") + Error.ToString());
+				return false;
+			}
+			CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+		}
+		if (Original.IsValid())
+		{
+			FReferenceChainSearch Held(Original.Get(), EReferenceChainSearchMode::Shortest | EReferenceChainSearchMode::PrintResults);
+			Test.AddError(TEXT("Cannot claim a cold reload, original still resident: ") + Asset);
 			return false;
 		}
 		return true;

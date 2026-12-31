@@ -8,6 +8,7 @@
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraGraph.h"
 #include "NiagaraNodeOutput.h"
+#include "NiagaraParameterDefinitionsBase.h"
 #include "NiagaraNodeFunctionCall.h"
 #include "NiagaraScript.h"
 #include "NiagaraScriptSource.h"
@@ -146,7 +147,9 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		{
 			if (const UNiagaraScriptVariable* Var = Meta.FindChecked(Variables[I]))
 			{
-				Bind(Context, Var->Metadata.GetVariableGuid(), FString::Printf(TEXT("@v%d"), I));
+				const FGuid Id = Var->Metadata.GetVariableGuid();
+				Bind(Context, Id, Var->GetIsSubscribedToParameterDefinitions()
+					? Id.ToString(EGuidFormats::Digits) : FString::Printf(TEXT("@v%d"), I));
 			}
 		}
 		for (const UEdGraphNode* Node : Nodes)
@@ -285,12 +288,16 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			const auto* Utility = FindFProperty<FClassProperty>(Schema, Name);
 			return Utility && Utility->GetObjectPropertyValue_InContainer(Data) != nullptr;
 		};
-		if (Data->ParameterDefinitionsSubscriptions.Num() || Data->bUsePythonScriptConversion
+		for (const FParameterDefinitionsSubscription& Subscription : Data->ParameterDefinitionsSubscriptions)
+		{
+			if (!Subscription.Definitions) { Context.Gap(TEXT("missing parameter definitions asset")); }
+		}
+		if (Data->bUsePythonScriptConversion
 			|| !Data->PythonConversionScript.IsEmpty() || !Data->PythonUpdateScript.IsEmpty()
 			|| !Data->ScriptAsset.FilePath.IsEmpty() || !Data->ConversionScriptAsset.FilePath.IsEmpty()
 			|| HasUtility(TEXT("ConversionUtility")) || HasUtility(TEXT("UpdateUtilityClass")))
 		{
-			Context.Gap(TEXT("parameter subscriptions or upgrade scripts require the original script"));
+			Context.Gap(TEXT("upgrade scripts require the original script"));
 		}
 		if (!Script.IsVersioningEnabled()) { Bind(Context, Data->Version.VersionGuid, TEXT("@version")); }
 		const FObject Semantic = MakeShared<FJsonObject>();

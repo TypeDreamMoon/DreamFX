@@ -110,7 +110,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			TEXT("ConversionScriptExecution"), TEXT("ConversionScriptAsset"), TEXT("ConversionUtility"),
 			TEXT("bUsePythonScriptConversion"), TEXT("PythonConversionScript"), TEXT("PythonUpdateScript"),
 			TEXT("ScriptAsset"), TEXT("UpdateScriptExecution"), TEXT("UpdateUtilityClass"),
-			TEXT("ParameterDefinitionsSubscriptions"), TEXT("AbsoluteIncludeFilePaths")
+			TEXT("CachedChangeIdHash"), TEXT("AbsoluteIncludeFilePaths")
 		};
 		return !Skip.Contains(Property.GetFName()) && !Property.GetName().EndsWith(TEXT("_DEPRECATED"));
 	}

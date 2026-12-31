@@ -143,3 +143,9 @@ graph action's synchronous declaration scope. Each scope has an isolated schema
 library, and schema probes live in the transient package. A normal build never
 receives a cached private alias. `DreamFX.Native.Graphs.ResolutionScope` checks
 wrong usage, sibling lookup, nested scopes and isolation from the ordinary cache.
+
+Parameter definition subscriptions carry the referenced definition assets and
+the subscribed variables' external IDs. A missing definition or a changed binding
+is an error. Niagara's cached change hash is recomputed. The cold fixture performs
+the same name-based synchronization as native PostLoad before its first export.
+Graph inspection itself never subscribes an original asset.

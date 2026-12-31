@@ -7,6 +7,7 @@
 #include "NiagaraDataInterface.h"
 #include "NiagaraNodeCustomHlsl.h"
 #include "NiagaraNodeInput.h"
+#include "NiagaraParameterDefinitionsBase.h"
 #include "NiagaraNodeFunctionCall.h"
 #include "NiagaraNodeOutput.h"
 #include "NiagaraNodeOp.h"
@@ -477,6 +478,12 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		TUniquePtr<FGraphSurgeon> Surgeon = FGraphSurgeon::Create(Error);
 		if (!Surgeon) { return false; }
 
+		TSet<FGuid> Subscribed;
+		for (const FParameterDefinitionsSubscription& Subscription : Data->ParameterDefinitionsSubscriptions)
+		{
+			if (!Subscription.Definitions) { return Fail(TEXT("Missing parameter definitions.")); }
+			Subscribed.Append(Subscription.Definitions->GetParameterIds());
+		}
 		for (const FValue& Row : *Variables)
 		{
 			if (!Row || Row->Type != EJson::Object) { return Fail(TEXT("Invalid variable record.")); }
@@ -490,6 +497,10 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			}
 			UNiagaraScriptVariable* Var = Surgeon->AddParameter(*Graph, Key, FNiagaraVariableMetaData());
 			if (!Var || !Fields(*Var->GetClass(), Var, Record.ToSharedRef())) { return Fail(TEXT("Invalid variable metadata.")); }
+			if (Var->GetIsSubscribedToParameterDefinitions() && !Subscribed.Contains(Var->Metadata.GetVariableGuid()))
+			{
+				return Fail(TEXT("Parameter definition changed for ") + Key.GetName().ToString());
+			}
 			const FNiagaraVariant& Default = Var->GetDefaultValueVariant();
 			if (Default.GetMode() == ENiagaraVariantMode::Bytes && Default.GetNumBytes() != Key.GetSizeInBytes())
 			{
@@ -566,6 +577,11 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		}
 		Graph->NotifyGraphChanged();
 		Script.SetLatestSource(Source);
+		if (Data->ParameterDefinitionsSubscriptions.Num())
+		{
+			FVersionedNiagaraScript Adapter(&Script, Data->Version.VersionGuid);
+			Adapter.SynchronizeWithParameterDefinitions();
+		}
 		return true;
 	}
 
