@@ -383,8 +383,8 @@ namespace UE::DreamFX::Editor
 		 * NS_Spawn_Ninja_Root's 16 stages exported every module bare and the rebuilt fluid ran on
 		 * orphan grids: the reader saw no inputs to export, and the writer's refresh saw no inputs
 		 * to materialize. The legacy parameter-map-history path computes the same answer without the
-		 * cache, id-agnostic, so both scopes pin it on. The engine's own traversal-cache audit
-		 * commandlet toggles the very same cvar the same way. The six fixed stacks are unaffected
+		 * cache, id-agnostic, so both scopes pin it on. A tagged override keeps the
+		 * underlying setting and its priority intact. The six fixed stacks are unaffected
 		 * either way -- their zero usage id is the engine's own convention and IS in the cache.
 		 */
 		class FTraversalCacheOffScope
@@ -399,6 +399,7 @@ namespace UE::DreamFX::Editor
 		private:
 			class IConsoleVariable* Variable = nullptr;
 			int32 SavedValue = 0;
+			uint32 PriorSetBy = 0;
 		};
 
 		/**

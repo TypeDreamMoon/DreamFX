@@ -179,6 +179,12 @@ covers the self token, two emitters raising the same event, a renamed source, a 
 and the standalone export gap. Disabling a module only skips that call. A handler configured
 to spawn particles can still spawn them even when its module is disabled.
 
+During event and stage probes DreamFX temporarily disables Niagara's usage-ID
+traversal cache. It removes its own tagged override on exit. A higher, explicit
+console priority is restored only if the temporary value is still present.
+`DreamFX.Reorder.TraversalScope` checks nested scopes, the live Niagara setting
+and the priority that remains after the operation.
+
 Run `DreamFX.Reorder.StageShaderMap` with a graphics RHI on UE 5.8 or later.
 It builds the [two-stage fixture](../../Tests/Corpus/RoundTrip/SimulationStage.dfs)
 in memory. The compiler emits its built-in particle dispatch followed by Settle.

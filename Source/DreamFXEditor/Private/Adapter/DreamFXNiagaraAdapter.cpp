@@ -1548,24 +1548,47 @@ namespace UE::DreamFX::Editor
 		return System;
 	}
 
+	namespace
+	{
+		// Both are array priorities. Removing our own entry reveals the current
+		// underlying setting, including updates made by other owners in the meantime.
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
+		constexpr EConsoleVariableFlags TraversalPriority = ECVF_SetByPreview;
+#else
+		constexpr EConsoleVariableFlags TraversalPriority = ECVF_SetByTemp;
+#endif
+		const FName TraversalTag(TEXT("DreamFX.TraversalCacheOff"));
+	}
+
 	FNiagaraAdapter::FTraversalCacheOffScope::FTraversalCacheOffScope()
 	{
 		Variable = IConsoleManager::Get().FindConsoleVariable(TEXT("fx.Niagara.EnableTraversalCache"), false);
-		if (Variable != nullptr)
+		if (!Variable) { return; }
+		SavedValue = Variable->GetInt();
+		if (SavedValue == 0) { return; } // Disabled externally or by an outer scope.
+		PriorSetBy = uint32(Variable->GetFlags() & ECVF_SetByMask);
+		if (PriorSetBy <= uint32(TraversalPriority))
 		{
-			SavedValue = Variable->GetInt();
-			if (SavedValue != 0)
-			{
-				Variable->SetWithCurrentPriority(0);
-			}
+			Variable->Set(0, TraversalPriority, TraversalTag);
+		}
+		else
+		{
+			// An explicit console value outranks temporary overrides. These
+			// higher priorities are single-value slots on the supported engines.
+			Variable->Set(0, EConsoleVariableFlags(PriorSetBy));
 		}
 	}
 
 	FNiagaraAdapter::FTraversalCacheOffScope::~FTraversalCacheOffScope()
 	{
-		if (Variable != nullptr && SavedValue != 0)
+		if (!Variable || SavedValue == 0) { return; }
+		if (PriorSetBy <= uint32(TraversalPriority))
 		{
-			Variable->SetWithCurrentPriority(SavedValue);
+			Variable->Unset(TraversalPriority, TraversalTag);
+		}
+		else if (Variable->GetInt() == 0 && uint32(Variable->GetFlags() & ECVF_SetByMask) == PriorSetBy)
+		{
+			Variable->Set(SavedValue, EConsoleVariableFlags(PriorSetBy));
 		}
 	}
 
