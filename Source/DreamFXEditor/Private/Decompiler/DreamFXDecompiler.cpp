@@ -2239,6 +2239,22 @@ namespace UE::DreamFX::Editor
 		// commandlet loaded and is now reading is reachable from nowhere GC can see.
 		FGCObjectScopeGuard SystemGuard(System);
 
+		// Niagara builds all emitter views together and dereferences their event
+		// scripts while constructing each group. Refuse malformed data before that.
+		for (const FNiagaraEmitterHandle& Handle : System->GetEmitterHandles())
+		{
+			FString Reason;
+			const auto* Data = Handle.GetEmitterData();
+			if (Data && !FNiagaraAdapter::ValidateEventScripts(*Data, Reason))
+			{
+				const FString Gap = FString::Printf(TEXT("Cannot read the event group of '%s'. %s"),
+					*Handle.GetName().ToString(), *Reason);
+				Result.UnsupportedFeatures.AddUnique(Gap);
+				Diagnostics.Error(TEXT("DFX5204"), FSourceLocation(), Gap);
+				return Result;
+			}
+		}
+
 		// One edit context for the whole read instead of one per adapter call. Sound here because
 		// nothing below mutates this system -- the schema probe mutates a different one.
 		FNiagaraAdapter::FReadScope ReadScope(System);
@@ -2558,6 +2574,15 @@ namespace UE::DreamFX::Editor
 		if (Emitter == nullptr)
 		{
 			Diagnostics.Error(TEXT("DFX8003"), FSourceLocation(), TEXT("Cannot decompile a null emitter."));
+			return Result;
+		}
+
+		FString EventError;
+		if (const auto* Data = Emitter->GetEmitterData(Emitter->GetExposedVersion().VersionGuid);
+			Data && !FNiagaraAdapter::ValidateEventScripts(*Data, EventError))
+		{
+			Result.UnsupportedFeatures.AddUnique(EventError);
+			Diagnostics.Error(TEXT("DFX5204"), FSourceLocation(), EventError);
 			return Result;
 		}
 

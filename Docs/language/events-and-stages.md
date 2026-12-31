@@ -138,8 +138,11 @@ binding overrides.
 **[DFX8016](../diagnostics/DFX8xxx.md#dfx8016):** A stage of a custom C++ stage class — anything that is not the engine's generic stage — has no
 DreamFXLang form, and is written into the exported file's header as a gap.
 
-**[DFX8015](../diagnostics/DFX8xxx.md#dfx8015)** marks an unreadable event group, a missing
-or duplicate script id, an ambiguous output or a standalone emitter export with no source context.
+A missing or duplicate script id or an ambiguous output blocks the operation before Niagara
+opens its stack views (`DFX5204`). Repair the event group in Niagara before retrying.
+
+**[DFX8015](../diagnostics/DFX8xxx.md#dfx8015)** marks an unreadable event stack or a
+standalone emitter export with no source context.
 Export the owning system to preserve the connections. An empty event stack still carries its
 configuration and is exported. If a native group combines a zero id with numbered siblings, the
 export assigns the zero member the first free positive id on a temporary copy.

@@ -5516,6 +5516,21 @@ namespace UE::DreamFX::Editor
 		}
 	}
 
+	bool FNiagaraAdapter::ValidateEventScripts(const FVersionedNiagaraEmitterData& Data, FString& OutError)
+	{
+		if (Data.EventHandlerScriptProps.IsEmpty()) { return true; }
+		const auto* Source = Cast<UNiagaraScriptSource>(Data.GraphSource);
+		if (!Source || !Source->NodeGraph)
+		{
+			OutError = TEXT("Missing event script graph.");
+			return false;
+		}
+		TArray<FString> Errors;
+		if (ValidateEventGraph(Data, *Source->NodeGraph, Errors)) { return true; }
+		OutError = FString::Join(Errors, TEXT(" | "));
+		return false;
+	}
+
 	bool FNiagaraAdapter::ReorderModules(const FStackAddress& Address, const TArray<FString>& Previous,
 		const TArray<FModuleMove>& Requested, TArray<FString>& OutErrors)
 	{

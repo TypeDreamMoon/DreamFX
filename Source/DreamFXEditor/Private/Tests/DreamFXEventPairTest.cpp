@@ -143,6 +143,14 @@ bool FDreamFXEventPairTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("read preserves first id"), FrontScript->GetUsageId(), Front);
 	TestEqual(TEXT("read preserves second id"), BackScript->GetUsageId(), Back);
 
+	// A corrupt duplicate id must be caught before the editor builds stack views.
+	BackScript->SetUsageId(Front);
+	FDiagnosticSink DuplicateDiagnostics;
+	const auto Invalid = FDecompiler::Decompile(System, TEXT("Plugin.DreamFX"), DuplicateDiagnostics);
+	BackScript->SetUsageId(Back);
+	TestFalse(TEXT("duplicate native id rejected"), Invalid.bSucceeded);
+	TestTrue(TEXT("duplicate explains the failure"), DuplicateDiagnostics.FormatAll().Contains(TEXT("DFX5204")));
+
 	Options.bIncremental = true;
 	Stacks[First + 1].Handler.Source = TEXT("Missing");
 	Built = Build();

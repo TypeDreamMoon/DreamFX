@@ -2175,6 +2175,14 @@ namespace UE::DreamFX::Editor
 							bOk = false; break;
 						}
 						Visited.Add(Current.Emitter);
+						FString EventError;
+						if (!FNiagaraAdapter::ValidateEventScripts(*Data, EventError))
+						{
+							Diagnostics.Error(TEXT("DFX5204"), Source->NativeParentLocation, FString::Printf(
+								TEXT("Cannot use the event group of parent '%s'. %s"), *ParentPath, *EventError));
+							bOk = false;
+							break;
+						}
 						if (!Data->IsSynchronizedWithParent())
 						{
 							Diagnostics.Error(TEXT("DFX3056"), Source->NativeParentLocation,
@@ -3242,6 +3250,17 @@ namespace UE::DreamFX::Editor
 		 */
 		bool CheckEventOwnership(UNiagaraSystem* System, const FPlan& Plan, FDiagnosticSink& Diagnostics)
 		{
+			for (const FNiagaraEmitterHandle& Handle : System->GetEmitterHandles())
+			{
+				FString Reason;
+				const auto* Data = Handle.GetEmitterData();
+				if (Data && !FNiagaraAdapter::ValidateEventScripts(*Data, Reason))
+				{
+					Diagnostics.Error(TEXT("DFX5204"), FSourceLocation(), FString::Printf(
+						TEXT("Cannot open the event group of '%s'. %s"), *Handle.GetName().ToString(), *Reason));
+					return false;
+				}
+			}
 			TOptional<FPlanDigest> Previous;
 			bool bCheckedStamp = false;
 			for (const FPlannedEmitter& Receiver : Plan.Emitters)
@@ -4318,7 +4337,9 @@ namespace UE::DreamFX::Editor
 						if (!FNiagaraAdapter::ReorderModules(EmitterAddress.WithScript(Stack.ScriptName),
 							OldStack->NodeNames, Moves, Errors))
 						{
-							ReportAdapterErrors(Errors, TEXT("DFX5202"), Stack.Location, Diagnostics);
+							Diagnostics.Error(TEXT("DFX5202"), Stack.Location, FString::Printf(
+								TEXT("Cannot reuse the module order in '%s'. %s"), *Stack.ScriptName.ToString(),
+								*FString::Join(Errors, TEXT(" | "))));
 							return false;
 						}
 						OldStack = &Reordered;

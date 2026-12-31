@@ -10,6 +10,7 @@ class UNiagaraEmitter;
 class UNiagaraRendererProperties;
 class UNiagaraScript;
 class UNiagaraSystem;
+struct FVersionedNiagaraEmitterData;
 
 /**
  * The one and only place DreamFX talks to UNiagaraExternalEditUtilities.
@@ -1082,6 +1083,9 @@ namespace UE::DreamFX::Editor
 		 */
 		static bool GetEmitterEventHandlers(const FStackAddress& EmitterAddress,
 			TArray<FEventHandlerSummary>& OutHandlers, TArray<FString>& OutErrors);
+
+		/** Validate before opening Niagara views, which dereference every event script. */
+		static bool ValidateEventScripts(const FVersionedNiagaraEmitterData& Data, FString& OutError);
 
 		/** Single-handler convenience for the schema probe. */
 		static bool AddEventHandler(const FStackAddress& EmitterAddress,
