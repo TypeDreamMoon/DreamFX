@@ -1,4 +1,4 @@
-#dreamdocs-align 1	source=Docs/tools/pull.md	rev=6d590c5e6f77	model=deepseek-v4.1-flash	page=4206ab9a5b85
+#dreamdocs-align 1	source=Docs/tools/pull.md	rev=b20e133c48f9	model=deepseek-v4.1-flash	page=b945d7f43a4c
 h1	781456f588ca	5d6e9698	m
 q	e827020724ab	793c7b43	m
 q	9f102f7523a6	08fd7588	m
@@ -18,7 +18,15 @@ row2	51ffd13fa347	e705dbd7	m
 row2	d1ac524351da	2f51bcff	m
 row2	0998ff5c4c72	33b62ff1	m
 p	3cef7d7a42a8	6baad37d	m
-p	d4f23ff3b336	70dded13	m
+h3	9fc8ffc48ca9	e7e92f9b	m
+li	86eb5862ccea	336abacc	m
+li	454c42652cf5	c6bf7527	m
+li	7e4eeb631bfd	33a0301e	m
+li	34e28b5a543e	81fa4b68	m
+li	814b222713b4	428f010a	m
+p	e6db9687279b	5f20d02f	m
+h3	12122f7b367c	2bbe4c26	m
+p	9c9e006df34b	cd4967ed	m
 h2	022ca575d43a	cce53b28	m
 li	6bb5243a87c4	5f09b447	m
 li	b14d3d678c5b	c3e17249	m

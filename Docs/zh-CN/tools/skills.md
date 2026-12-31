@@ -1,14 +1,15 @@
 ---
 title: Agent 技能
-description: 插件自带的四个技能，以及编码代理在编写 DreamFXLang 时必须遵循的“先读 schema”循环。
+description: 插件自带的五个技能，以及代理在编写 DreamFXLang 时必须遵循的“先读 schema”循环。
 ---
 
-插件在 [`.skill/`](https://github.com/TypeDreamMoon/DreamFX/tree/main/.skill) 下自带四个 agent 技能。它们是给编码代理（Claude Code 之类）的说明：如何编写、构建、调试和迁移特效，全程 headless。
+插件在 [`.skill/`](https://github.com/TypeDreamMoon/DreamFX/tree/main/.skill) 下自带五个 agent 技能。它们是给编码代理（Claude Code 之类）的说明：如何编写、构建、调试和迁移特效，全程 headless。
 
 | 技能 | 做什么 |
 | --- | --- |
 | `dream-fx-create` | 按自然语言描述编写新的 `.dfs` / `.dfe` / `.dfm`，然后**构建它以证明它能编译** |
-| `dream-fx-verify` | 以 headless 方式构建或检查：单个文件，或每个源根目录。其他三个技能调用的执行环境 |
+| `dream-fx-verify` | 以 headless 方式构建或检查：单个文件，或每个源根目录。检查源文件和生成的资产 |
+| `dream-fx-preview` | 渲染一个系统，并将帧与参考或已存储的基线进行对比 |
 | `dream-fx-diagnose` | 接收一个 `DFXnnnn`，查找成因、解释它、修复源码 |
 | `dream-fx-decompile` | 将现有 Niagara 系统导出为源码，或回答“这个项目的 VFX 有多少可以表达” |
 
@@ -67,18 +68,18 @@ Before writing or fixing any DreamFX source, read Plugins/DreamFX/AGENTS.md and 
 
 > **注意：**
 >
-> **证明这一步不是可选的。** “看起来没问题”在这里毫无意义——只有构建通过才说明模块名、输入名、类型和开关顺序都正确。这也是为什么四个技能中有一个专门只是构建门禁。
+> **证明这一步不是可选的。** “看起来没问题”在这里毫无意义——只有构建通过才说明模块名、输入名、类型和开关顺序都正确。这也是为什么有一个技能专门用于构建验证。使用 [渲染预览](visual-regression.md) 进行视觉检查。
 
 <a id="wiring-them-into-your-own-agent"></a>
 
 ## 把它们接入你自己的代理
 
-这些技能就是纯文本加上 `dfx.ps1`，没有其他依赖。要在你的项目中使用它们：
+这些技能使用 `dfx.ps1`。可视化报告还使用 Python、NumPy 和 Pillow。要在项目中设置它们：
 
 1. 让代理运行 `pwsh`；
 2. 使引擎可解析（`UE_ENGINE_ROOT` 或已注册的 `EngineAssociation`）；
 3. **写包的命令需要关闭编辑器** —— 确保代理知道这一点；
-4. 将 `.skill/` 中的四个 `SKILL.md` 文件放入你代理的技能目录。
+4. 将 `.skill/` 中的五个 `SKILL.md` 文件放入你代理的技能目录。
 
 对于 Claude Code，`pwsh -File Plugins/DreamFX/.skill/sync-skills.ps1` 会把它们复制到项目的 `.claude/skills/` 中并修正其中的链接；`-Check` 会报告过期的副本。
 

@@ -15,6 +15,8 @@ DreamFX 挂接到 Unreal 编辑器 UI 的每一处：Tools 菜单、关卡编辑
 
 注册是幂等的——跑第二遍什么都不加——并且在编辑器关闭过程中会跳过。**每一个条目调用的都是 commandlet 调用的同一份代码。** 菜单是入口，从来不是第二套实现：如果 *Rebuild DFX* 能用，`dfx build -All` 就能用，反之亦然。
 
+当编辑器语言为中文时，菜单和工具提示使用中文。[工作台](workbench.md) 有自己的会话语言切换。工作台、写回比较和构建安全报告使用当前编辑器主题来显示面板、控件和选中反馈。
+
 <a id="tools-menu"></a>
 
 ## Tools 菜单
@@ -23,6 +25,7 @@ DreamFX 挂接到 Unreal 编辑器 UI 的每一处：Tools 菜单、关卡编辑
 
 | 条目名 | 标签 | 图标 | 作用 |
 | :-- | :-- | :-- | :-- |
+| `DreamFX.Workbench` | **DreamFX Workbench** | `Icons.Adjust` | 在创建 Niagara 系统之前预览和调整模板 |
 | `DreamFX.RebuildAll` | **Rebuild DFX** | `Icons.Refresh` | 把每个 `.dfs` / `.dfe` / `.dfm` 压进 watcher 的构建队列，就像它们各自被保存过一样。队列排空后一条汇总 toast |
 | `DreamFX.VerifyAll` | **Verify DFX** | `Icons.Adjust` | 对照生成资产校验每个源码，什么都不写。一条 toast：干净，或者一个指向 Output Log 的漂移计数 |
 | `DreamFX.OpenWorkspace` | **Open DreamFX Workspace (VSCode)** | `Icons.OpenInExternalEditor` | 按当前源码根重写项目源码目录中的 `DreamFX.code-workspace`，然后启动它 |
@@ -59,6 +62,8 @@ DreamFX 挂接到 Unreal 编辑器 UI 的每一处：Tools 菜单、关卡编辑
 
 `DreamFX.SystemActions` —— 标签 **DreamFX**，图标 `Icons.Settings`。它的内容取决于该资产是否带有 DreamFX [溯源戳](../../../README.md)，因为生成出来的资产和导入进来的资产需要的是相反的两件事。
 
+两种类型的系统都提供 **在 DreamFX Workbench 中预览**（`DreamFX.SystemWorkbench`）。它会打开所选系统的临时预览。关于可以对源应用默认值的条件，请参见[工作台](workbench.md)。
+
 **没有溯源戳**（DreamFX 没做过它），分区 `DreamFX.DecompileActions`，标题为 *Decompiler*：
 
 | 条目 | 标签 | 图标 | 作用 |
@@ -72,8 +77,10 @@ DreamFX 挂接到 Unreal 编辑器 UI 的每一处：Tools 菜单、关卡编辑
 | :-- | :-- | :-- | :-- |
 | `DreamFX.OpenSource` | **Open Source** | `Icons.OpenInExternalEditor` | 打开戳里记的那个 `.dfs` |
 | `DreamFX.RebuildFromSource` | **Rebuild from Source** | `Icons.Refresh` | 只把那一个文件排进队列并立即构建它 —— [见下文](#rebuild-from-source) |
-| `DreamFX.PullIntoSource` | **Write Back to Source** | `Icons.Save` | 把资产里调好的值写回它那个 `.dfs` 的字面量 —— [见下文](#write-back-to-source) |
+| `DreamFX.PullIntoSource` | **Write Back to Source…** | `Icons.Save` | [查看差异并选择要保存到 `.dfs` 中的值](#write-back-to-source) |
 | `DreamFX.VerifyAsset` | **Verify** | `Icons.Adjust` | 拿这个资产对照它的源码检查 |
+
+两个分节也都提供 **Latest Build Safety Report…**（`DreamFX.ReviewBuildLosses`）。即使第一次构建被拒绝而使资产缺少戳记，[只读报告](pull.md#latest-build-safety-report) 仍可用。
 
 <a id="emitter-submenu"></a>
 
@@ -165,14 +172,14 @@ full rebuild (the asset changed since its last build)
 
 ### 写回源
 
-[`dfx pull -Apply`](pull.md) 的编辑器侧入口：资产存储的值——Niagara 编辑器中的滑块所留下的值——会回到其 `.dfs` 已声明的字面量中，这样下一次重建就不会覆盖它们。它位于[系统子菜单](#system-submenu)中，Content Browser 和 Niagara 系统编辑器工具栏都会显示该菜单，并且对任何带有溯源戳记的系统都可用。源的解析方式与 *Open Source* 和 *Rebuild from Source* 完全相同，都是从戳记解析。
+在 Content Browser 或 Niagara 工具栏中，对生成的 Niagara 系统选择 **DreamFX ▸ Write Back to Source…**。该窗口会将实时资产（包括未保存的调整）与磁盘上带戳记的 `.dfs` 进行比较。勾选要保留的行，然后选择 **Write Selected to Source**。不写入就关闭会保持源和基线不变。**Refresh** 会重新读取两侧并清除选择。
 
-只替换字面量自身的字节，因此注释、缩进和行尾保持不变。自上次写回以来文本已更改的值会被保留（文本更新），文本未声明的值会被报告且永不添加，而资产与文本对栈的形状有分歧的栈会被整体拒绝。toast 会给出计数——已写入、已保留、未声明、已拒绝的栈，以及添加或删除的语句——其链接会打开 `Saved/DreamFX/Pull/` 下的报告文件。相同的数字会连同拉取的 `DFX71xx` 诊断一起进入 Output Log。打开资产中未保存的更改也会被包含：拉取读取的是内存中的资产。
+[查看工作流](pull.md#review-and-write-selected-values) 说明了筛选、冲突、备份以及如何重新查看未勾选的更改。结构性差异在此窗口中始终为只读。打开 **Skipped changes and diagnostics** 可查看未声明的输入、受保护的源编辑和不匹配的栈。
 
 两个设置，都在 *Project Settings ▸ Plugins ▸ DreamFX ▸ Workspace* 下，且默认都关闭：
 
-- **Write Back Structural Edits**（`bPullStructuralEdits`）——还会添加和删除语句。关闭时，编辑器添加或删除的模块会被报告（`DFX7113`），整个栈保持不变；开启时它会被写入，但仅在资产与文本之间的对应关系唯一时（[`pull.md` §4d](pull.md)）。该命令和下面的保存钩子都会读取它。
-- **Write Back to Source on Asset Save**（`bPullOnAssetSave`）——每当作者保存生成的系统时运行相同的写回。保存资产是触发条件，工作在下一次编辑器 tick 中完成，绝不在保存内部完成，并且仅在写入了某些内容或有栈被拒绝时才显示 toast。
+- **Write Back Structural Edits**（`bPullStructuralEdits`）——还会添加和删除语句。关闭时，编辑器添加或删除的模块会被报告（`DFX7113`），整个栈保持不变。开启时，自动保存钩子会在资产与文本之间的对应关系唯一时写入更改（[`pull.md` §4d](pull.md)）。审阅窗口始终跳过结构性更改。
+- **Write Back to Source on Asset Save**（`bPullOnAssetSave`）——每当作者保存生成的系统时，自动写入所有符合条件的更改。保存资产是触发条件，工作在下一次编辑器 tick 中完成，绝不在保存内部完成，并且仅在写入了某些内容或有栈被拒绝时才显示 toast。
 
 保存时写回只会从作者自己的保存启动。它不会为 DreamFX 自己进行的保存启动：每次构建都会以保存其生成的系统结束，而在此之后的拉取会把构建刚刚应用的值写回构建刚刚读取的文件。生成器的保存会经过一个函数，该函数在运行时打开一个作用域；当作用域打开时，钩子会拒绝（并且包保存事件会在保存内部同步触发，因此该作用域恰好覆盖那次保存）。它也会对自动保存、cook 或任何程序化保存、commandlet 运行、自动化运行以及编辑器播放时拒绝。
 
@@ -183,7 +190,7 @@ full rebuild (the asset changed since its last build)
 - 重新扫描或目录移动无法说明内容是谁写入的，因此它仍会将文件加入队列；
 - *Rebuild from Source* 和 *Rebuild DFX* 会直接将文件加入队列，永不跳过。
 
-写回不会触及资产，因此其来源戳记仍记录着写入之前的文本。下一次完整构建会看到新文本，发现戳记已过时，并重新构建为相同的值。
+写回不会触及资产，因此其来源戳记仍记录着写入之前的文本。下一次完整构建会读取新文本，并可能替换仍仅存在于资产中的未勾选值。
 
 <a id="the-bulk-batch"></a>
 
@@ -312,8 +319,8 @@ full rebuild (the asset changed since its last build)
 | :-- | :-- | :-- |
 | **Open Workspace In New Window** | `true` | 只有 workspace 启动器读它 |
 | **Incremental Build on Save** (*Workspace*) | `true` | watcher 由存盘触发的重建只写入自上次构建以来发生变化的内容，无法做到时回退为完整重建。*Rebuild DFX*、*Rebuild from Source* 和 **Rebuild them now** 始终完整重建。见[增量构建](incremental-builds.md) |
-| **Write Back to Source on Asset Save** (*Workspace*) | `false` | 保存一个生成系统时，把它的存储值写回它的 `.dfs`，就像 *Write Back to Source* 那样。DreamFX 自身的保存、自动保存、cook、commandlet 或运行时永远不会这样。见 [Write Back to Source](#write-back-to-source) |
-| **Write Back Structural Edits** (*Workspace*) | `false` | 允许写回不仅重写值，还可以添加和删除语句；关闭时只会报告这些改动，stack 保持不动。由命令和保存钩子读取 |
+| **Write Back to Source on Asset Save** (*Workspace*) | `false` | 保存生成的系统时，将所有符合条件的值写回其 `.dfs`，而不打开审核窗口。DreamFX 自身的保存、自动保存、cook、commandlet 或游玩期间永远不会这样。见 [Write Back to Source](#write-back-to-source) |
+| **Write Back Structural Edits** (*Workspace*) | `false` | 允许写回不仅重写值，还可以添加和删除语句；关闭时只会报告这些改动，stack 保持不动。适用于保存时的自动写回 |
 | **Decompiled Output Directory** | 空 | *Export .dfs* / *Export .dfe* 的写入位置，相对项目目录。空表示项目源码目录（`DreamSource/FX/Decompiled`）内的 `Decompiled/`；旧默认值 `DFX/Decompiled` 也按同样方式读取。它是普通源码：会被发现、监视并构建。此处的文件必须命名到 `Decompiled/` 命名空间中的资产（DFX8013） |
 
 源码本身所在的位置是另一个页面：*Project Settings ▸ Dream Source ▸ FX ▸ Source Directory*，存储于 `Config/DefaultDreamSource.ini`，默认 `DreamSource/FX`。它在编辑器重启后生效。参见 [DreamSource 布局](../getting-started/project-layout.md#the-dreamsource-layout)。
@@ -360,7 +367,7 @@ commandlet 运行会经另一条路径到达同样的状态：`IsRunningCommandl
 
 ## 桥接
 
-外部工具——[VSCode 扩展](vscode.md)、dream-mcp——与正在运行的编辑器之间的投放文件夹通道。请求是一个 JSON 文件；编辑器用另一个 JSON 文件作答。以此方式发送的构建由编辑器自身保存，因此不会有第二个进程写入相同的包，也不会产生引擎启动开销。桥接仅在交互式编辑器中运行：不在 `-NoDreamFXEditor` 下运行，也不在 commandlet 中运行。
+外部工具（如 [VSCode 扩展](vscode.md)）与正在运行的编辑器之间的投放文件夹通道。请求是一个 JSON 文件；编辑器用另一个 JSON 文件作答。以此方式发送的构建由编辑器自身保存，因此不会有第二个进程写入相同的包，也不会产生引擎启动开销。桥接仅在交互式编辑器中运行：不在 `-NoDreamFXEditor` 下运行，也不在 commandlet 中运行。
 
 | 路径 | 存放内容 |
 | :-- | :-- |
@@ -369,11 +376,11 @@ commandlet 运行会经另一条路径到达同样的状态：`IsRunningCommandl
 | `Intermediate/DreamSource/FX/Bridge/status.json` | 心跳：`protocol`、`pid`、`project`、`projectDir`、`engineDir`、`pluginVersion`、`busy`、`busyAction`、`lastResult`、`heartbeatUtc` |
 | `Intermediate/DreamSource/fx.db` | 上一次应答的诊断信息，供未发送该请求的工具使用 |
 
-协议版本 `1`。操作有 `ping`、`build`、`verify`、`decompile`、`adopt`、`openAsset`、`revealSource`、`refreshIndex` 和 `pull`（[pull](pull.md#4e-editor-entry-point-the-bridge-pull-action)）。`refreshIndex` 写入[模块索引](#the-module-index)，不探测输入。
+协议版本 `1`。[原生操作](native-bridge.md)扩展了相同的请求和响应。现有操作有 `ping`、`build`、`verify`、`decompile`、`adopt`、`openAsset`、`revealSource`、`refreshIndex` 和 `pull`（[pull](pull.md#4e-editor-entry-point-the-bridge-pull-action)）。`refreshIndex` 写入[模块索引](#the-module-index)，不探测输入。
 
 在 [DreamSource 布局](../getting-started/project-layout.md#old-and-new-paths) 之前，该文件夹是 `Saved/DreamFX/Bridge/`，最后的诊断信息是其中的 `diagnostics.json`。除此之外，文件和协议没有变化；*Migrate* 会删除旧文件夹。
 
-`fx.db` 是一个 SQLite 数据库。每次应答后，编辑器会在一个事务中替换其 `diagnostics` 表：
+`fx.db` 是一个 SQLite 数据库。在非原生响应之后，编辑器会在一个事务中替换其 `diagnostics` 表：
 
 ```sql
 meta(key, value)             -- schema = '1', producer = 'DreamFX@<version>', revision,

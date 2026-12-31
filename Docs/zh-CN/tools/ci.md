@@ -7,7 +7,7 @@ description: 四步 CI 各自能抓住什么问题、在什么场合用哪个开
 pwsh -File Plugins/DreamFX/.skill/ci.ps1
 ```
 
-一条命令，四步，顺序安排为最快的失败最先出现：
+在引擎步骤之前，门禁会检查生成的文档，并运行驱动程序、包恢复和材质集夹具。这些操作使用一次性文件。随后按顺序运行引擎检查。
 
 
 <a id="lint--all"></a>
@@ -18,7 +18,7 @@ pwsh -File Plugins/DreamFX/.skill/ci.ps1
 <a id="build--all--force"></a>
 
 ### `build -All -Force`
-每个 `.dfs` 和 `.dfm` 都生成，并且它的 Niagara 编译干净。`-Force` 是关键 —— 门禁不能因为「哈希没变」而跳过任何东西。
+每个 `.dfs` 和 `.dfm` 都会生成，并且其 Niagara 编译干净。`-Force` 是关键——门禁不能因为「哈希没变」而跳过任何东西。每个系统都会保留 [构建安全检查](build-safety.md)。任何被拒绝的保存都会使此 CI 步骤以非零退出码终止。
 
 <a id="verify--all"></a>
 
@@ -28,7 +28,7 @@ pwsh -File Plugins/DreamFX/.skill/ci.ps1
 <a id="corpus"></a>
 
 ### `corpus`
-`Tests/Corpus` 套件：按代码与位置比对诊断、黄金拓扑、反编译幂等性。**它抓的是行为发生变化，而不是行为损坏。**
+该门禁将`DreamFX`作为其筛选器。它会运行所有适用的无头套件，包括资产语料库和编辑器回归测试。每个发现的路径必须在启动列表中出现一次，并在成功列表中出现一次。路径缺失或重复、显式跳过、报告失败、队列不完整以及进程错误都会导致运行失败。保留原始日志，用于[审计发现的路径和结果](native-baseline.md)。驱动程序在语料库工作进程中请求英文输出，因为较旧的自动化控制器会翻译结果名称。这会使交互式编辑器的语言保持不变。
 
 
 退出码 0 表示四步全部通过；其他任何值都是第一个失败步骤的退出码。
@@ -89,6 +89,18 @@ steps:
 它首先需要：一台 Windows 机器、一个可解析的引擎（`UE_ENGINE_ROOT` 或已注册的 `EngineAssociation`）、与创作项目所启用的相同内容插件，以及**没有编辑器打开该项目**。
 
 该门禁读取源的位置与编辑器相同：`DreamSource/FX/`（或 `Config/DefaultDreamSource.ini` 指定的内容）以及每个插件的 `DreamSource/FX/`。仍使用已弃用的 `DFX/` 的检出会像以前一样构建，并带有说明这一点的 `LogDreamFX: Warning`；它只是一行日志，而不是诊断。诊断会输出到控制台和日志；`Intermediate/DreamSource/fx.db` 只由正在运行的编辑器的 [bridge](editor-integration.md#the-bridge) 写入，而 `.dreamfx/index.db` 由 `dfx.ps1 index`（或编辑器）写入，而不是由该门禁写入。不要将 `.dreamfx/` 纳入版本控制。参见 [DreamSource 布局](../getting-started/project-layout.md#the-dreamsource-layout)。
+
+<a id="optional-rendering-check"></a>
+
+## 可选的渲染检查
+
+图形工作节点还可以将保存的镜像与其原始版本进行比较。两个包在正常构建后必须已经可用。驱动程序会捕获原始版本两次以检查可重放性，然后捕获镜像。比较失败或结果不确定都会使此作业失败。标准门禁在没有图形支持或 Python 包的机器上仍然可用。
+
+```powershell
+pwsh -NoProfile -File Plugins/DreamFX/.skill/ci.ps1 -VisualAsset /Game/Decompiled/FX/NS_Spark -VisualReference /Game/FX/NS_Spark
+```
+
+有关输出布局和比较限制，请参见 [视觉回归](visual-regression.md)。
 
 <a id="deeper-checks"></a>
 

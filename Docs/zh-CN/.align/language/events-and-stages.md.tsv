@@ -1,7 +1,7 @@
-#dreamdocs-align 1	source=Docs/language/events-and-stages.md	rev=37dd25b1940d	model=deepseek-flash	page=326885cda6b9
+#dreamdocs-align 1	source=Docs/language/events-and-stages.md	rev=b20e133c48f9	model=deepseek-v4.1-flash	page=5a7b85c26c6f
 meta:title	fcd5a0baa025	50856cb0	m
-meta:description	cd1b59ad5eed	0f1a8c06	m
-p	010b0dd4f9d2	e3f8b037	m
+meta:description	a449443bcdf5	96741a64	m
+p	e9db2a136532	cac2cc77	m
 h2	d75f74a0d4ea	8fe5d9c6	m
 p	e41d92c393c4	59bddcbe	m
 row2	ee13310e3a90	5f4394f8	m
@@ -13,11 +13,15 @@ row2	f9f76c60a4c7	73af9728	m
 row2	43d919f86ec7	c27b5987	m
 p	cc00a3656dff	1efabd53	m
 p	054564792ba2	b6520e87	m
-q	822c69c5ac2f	9e8bf96d	m
-q	e92322647a52	aaee3974	m
+h3	7adff30b3670	b83a742f	m
+p	d60a39ff0ddb	bac4fcf0	m
+p	6554862d67e0	9cea3bbb	m
+p	1df1a6a2deb4	7bd9de08	m
+p	2762785b1f39	56fe79a0	m
 p	0bcb0a9c94ab	e69cd50d	m
 h2	408152bb7e03	0a0c40a6	m
-p	55a6245f7431	98bee5b5	m
+p	83280cc22d0c	643795ea	m
+p	a4791a15ed51	a5b6adbb	m
 row2	38e57bb021e3	f546b308	m
 row2	e038c8f4a640	f459d78f	m
 row2	7225713b095b	73ab8cbb	m
@@ -36,7 +40,10 @@ q	822c69c5ac2f	9e8bf96d	m
 q	1ad27664c3bc	d2bac148	m
 h2	23847e01e86a	2bd5ce24	m
 p	d4a772e1c4ab	4a61fa1b	m
-p	8b14848409c4	b65d6ebc	m
+p	0faa4dee6498	a2d4eb44	m
+p	7b253aa1e763	f3d5b818	m
 p	96509127667b	69b8b743	m
-h2	a6f822928cab	77ce2c93	m
-p	77665111b470	f1e0da1d	m
+h2	043347c73bf6	2977edf2	c
+p	6fefbfb36b39	130d199a	m
+p	0f12deec3ec9	1f5ba199	m
+p	4672fec66e6f	905b0e6d	m

@@ -17,7 +17,7 @@
 Could not read source file '%s'.
 ```
 
-**触发位置** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:2289`、`Source/DreamFXEditor/Private/WriteBack/DreamFXPull.cpp:2527`
+**触发位置** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:2325`、`Source/DreamFXEditor/Private/WriteBack/DreamFXPull.cpp:2545`
 <!-- generated:end DFX1000 -->
 
 **原因。** 路径不存在，或者进程读不了它。``from`` 引用和 ``-File=`` 参数都落在这里。

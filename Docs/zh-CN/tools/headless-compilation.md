@@ -8,9 +8,17 @@ Niagara 会将引用的模块内联到系统可执行文件中。在更改并重
 
 引擎的 `Compiling System ...` 日志会在着色器工作进程实际编译任务时出现。派生数据缓存命中可以在没有该日志的情况下安装当前的 VM 数据；该行缺失并不是失败判据。`-NoShaderCompile` 和 `-PrecompiledShadersOnly` 会阻止 Niagara 编译，不得用于会写入包的 DreamFX 构建。
 
+资产写入和自动化请使用已关闭的项目。Windows 驱动会解析目录联接，并拒绝该项目上的另一个编辑器、未识别的 Unreal 进程，或同一会话中同时启动的第二个写入者。相互独立的已关闭主机可以使用相同的项目文件名。对于已打开的编辑器，请使用[实时 Bridge](native-bridge.md)。
+
 无头 Null RHI 会检查 CPU VM 编译和 GPU 转换数据。它们不能证明 GPU 效果渲染正确；若要验证这一点，请在带有图形 RHI 的编辑器中运行生成的 GPU 系统。
 
 `DreamFX.Regression.Compile.ModuleChangeUpdatesVm` 会更改实际被引用的模块的 HLSL，在没有 `-Force` 的情况下重新构建同一个系统，并检查新编译的常量、字节码/字面量数据以及直接调用和原生继承栈的源 ID。它会检查未更改的模块仍然允许缓存命中，然后移除字节码同时保留成功状态，以验证完成门会拒绝不完整的可执行文件。该测试会在唯一的 `/Game` 路径下创建未保存的资产。
+
+<a id="rebuild-safety"></a>
+
+## 重建安全性
+
+`-Force` 仅绕过新鲜度检查。`build <file.dfs> -Force -NoSave` 会报告重建将丢失的任何未声明事实。`DFX8018` 拒绝会导致 CI 和批量构建失败。有关单系统确认和恢复流程，请参见[审查重建](build-safety.md)。
 
 <a id="incremental-builds"></a>
 

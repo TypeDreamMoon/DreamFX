@@ -1,4 +1,4 @@
-#dreamdocs-align 1	source=Docs/generation/roundtrip.md	rev=37dd25b1940d	model=deepseek-flash	page=7160b9803cbf
+#dreamdocs-align 1	source=Docs/generation/roundtrip.md	rev=b20e133c48f9	model=deepseek-v4.1-flash	page=e0015ed091a4
 meta:title	462ab2111c8e	f1777aff	m
 meta:description	7e3de68ec8eb	3fa6d3ae	m
 p	158588a913b9	e4390d44	m
@@ -9,7 +9,7 @@ li	1cdf79403659	5bfcd3ae	m
 p	badd41bc036f	3d810db3	m
 h2	8a36f7554bf3	f38d3d54	m
 p	6090f31d41b8	49ce7ec9	m
-p	701acbdf0786	b4c571fb	m
+p	641be59bc8bf	d4586525	m
 p	6593c89ea0e6	9a24e2e7	m
 p	5b01d647ef81	122a87d8	m
 h2	00ddac13544e	06d8543f	m
@@ -24,6 +24,8 @@ p	a92d5eff7205	4bd26b70	m
 p	31a010871914	3c2900c4	m
 h3	1edb121a0565	805625ab	m
 p	158fa8cb18a2	6d84dde6	m
+h2	d87f768d04a1	ea461d41	m
+p	792828ca33cc	5a188c3e	m
 h2	13a0886551ad	e9552585	m
 q	822c69c5ac2f	9e8bf96d	m
 q	aa9512efde6a	b2e548b0	m

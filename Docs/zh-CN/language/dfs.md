@@ -210,7 +210,7 @@ Emitter Receiver
 
 header 配置 handler，block 和其他任何栈一样。`Source` 指定这个系统中的一个 emitter，`Event` 是它生成的事件（一个 `GenerateLocationEvent()` 模块发送 `"LocationEvent"`），其余是 handler 的开销控制，只在它们与默认值不同时才写出：`Mode`（`SpawnedParticles` 每个事件生成 `SpawnNumber` 个新粒子并在它们上运行 block；`EveryParticle` 在已有粒子上运行它）、`MaxEventsPerFrame`、`UpdateAttributeInitialValues`、`RandomSpawnNumber` 与 `MinSpawnNumber`。`Source` 和 `Event` 是必需的（DFX2025）。
 
-每个 emitter 一个 `OnEvent` block（DFX5031）：DreamFX 通过与其他四个相同的轨道访问事件栈，而这些轨道只能到达一个 handler。一个应当响应两条事件流的 emitter 要变成两个 emitter。
+多个 `OnEvent` 块可以接收同一事件，甚至可以来自同一发射器。为每个块指定一个[稳定的处理程序 id](events-and-stages.md#distinguishing-handlers)。声明顺序会被保留。被命名的源可以在此系统中稍后出现。未声明的名称会因 `DFX5201` 而导致规划失败。增量重建可以在头部编辑、重新排序或移除时复用未更改的栈。更改其事件覆盖的原生子级会从父级重新开始。
 
 `Source` 通常是一个 emitter 名。反编译器也会在那里写出两个带方括号的 token，文本中可能带有它们：`` `<none>` ``，这个无效 id 表示 handler 从它所处的 emitter 读取；以及 `` `<unresolved GUID>` ``，一个系统中没有任何 emitter 响应的 id —— 这就是一个 handler 被带进复制系统、且途中没有任何东西重映射其来源时的样子，于是多个系统共享同一个陈旧 id。两者都原样写回，所以这样的文本能够重建并保持对资产的忠实；第二个是警告（DFX5036），因为来源已不存在的 handler 永远不会触发。反引号是词法器对非裸名称的规则，不是引号选择。
 
