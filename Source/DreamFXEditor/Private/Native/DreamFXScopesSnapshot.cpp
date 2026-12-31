@@ -10,10 +10,12 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Misc/SecureHash.h"
+#include "NiagaraEffectType.h"
 #include "NiagaraSystem.h"
 #include "SourceFiles/DreamFXPaths.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/Package.h"
+#include "UObject/UnrealType.h"
 #include "Workspace/DreamFXSourceDependencies.h"
 
 namespace UE::DreamFX::Editor::SourceScopes
@@ -38,6 +40,35 @@ namespace UE::DreamFX::Editor::SourceScopes
 	{
 		const FMD5Hash Hash = FMD5Hash::HashFile(*File);
 		return Hash.IsValid() ? BytesToHex(Hash.GetBytes(), Hash.GetSize()) : FString();
+	}
+
+	// An object property on the target records only a path. The referenced object can change in
+	// memory while that path, the system facts and all files on disk remain identical.
+	static void TrackObject(const UObject& Asset, TArray<FString>& Packages, TArray<FString>& Keys)
+	{
+		Packages.AddUnique(Asset.GetOutermost()->GetName());
+		Keys.Add(Digest(Asset.GetPathName()) + FString::FromInt(GetTypeHash(FObjectKey(&Asset))));
+	}
+
+	static void TrackEffectType(const UNiagaraEffectType& Effect, TArray<FString>& Packages, TArray<FString>& Keys)
+	{
+		TrackObject(Effect, Packages, Keys);
+		// ExportText can round nearby float values to the same decimal spelling.
+		for (const FNiagaraSystemScalabilitySettings& Tier : Effect.GetSystemScalabilitySettings().Settings)
+		{
+			const float Budget = Tier.BudgetScaling.MaxGlobalBudgetUsage;
+			Keys.Add(FMD5::HashBytes(reinterpret_cast<const uint8*>(&Budget), sizeof(Budget)));
+		}
+		for (TFieldIterator<FProperty> It(Effect.GetClass()); It; ++It)
+		{
+			if (!It->HasAnyPropertyFlags(CPF_Edit) || It->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated)) { continue; }
+			for (int32 I = 0; I < It->ArrayDim; ++I)
+			{
+				FString Value;
+				It->ExportText_InContainer(I, Value, &Effect, nullptr, nullptr, PPF_Delimited);
+				Keys.Add(Digest(It->GetName() + TEXT("=") + Value));
+			}
+		}
 	}
 
 	static bool UniqueSource(const FString& Name, const TArray<FString>& Paths, FString& Resolved, FString& Error)
@@ -213,6 +244,13 @@ namespace UE::DreamFX::Editor::SourceScopes
 			}
 			PackageDependencies.AddUnique(Package);
 			System = FindObject<UNiagaraSystem>(nullptr, *FDreamFXPaths::ToObjectPath(Package));
+			if (System.IsValid())
+			{
+				if (const UNiagaraEffectType* Effect = System->GetEffectType())
+				{
+					TrackEffectType(*Effect, PackageDependencies, Keys);
+				}
+			}
 			FProvenanceStamp Stamp;
 			if (!System.IsValid()) { ReadOnly = TEXT("Open the generated system in this editor before disk edits."); }
 			else if (!FProvenance::Read(System.Get(), Stamp) || !FProvenance::IsSourceLocationCurrent(System.Get(), File))

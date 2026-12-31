@@ -12,9 +12,11 @@
 #include "Misc/ScopeExit.h"
 #include "Misc/SecureHash.h"
 #include "Native/DreamFXScopes.h"
+#include "NiagaraEffectType.h"
 #include "NiagaraSystem.h"
 #include "SourceFiles/DreamFXPaths.h"
 #include "UObject/Package.h"
+#include "UObject/SavePackage.h"
 #include "Workspace/DreamFXSourceWatcher.h"
 #include "WriteBack/DreamFXReviewedSource.h"
 
@@ -32,15 +34,18 @@ bool FDreamFXSourceScopeEditTest::RunTest(const FString& Parameters)
 	const FString Shared = Directory / TEXT("Base.dfe");
 	const FString Package = TEXT("/Game/DreamFXAutomation/") + Name;
 	const FString PackageFile = FPackageName::LongPackageNameToFilename(Package, FPackageName::GetAssetPackageExtension());
+	const FString EffectPackage = Package + TEXT("_Effect");
+	const FString EffectFile = FPackageName::LongPackageNameToFilename(EffectPackage, FPackageName::GetAssetPackageExtension());
 	const FString Sidecar = FPaths::GetBaseFilename(PackageFile, false) + TEXT(".uptnl");
 	const FString Original = FString::Printf(TEXT("System(Name=\"DreamFXAutomation/%s\",Root=\"Game\") {\r\n")
+		TEXT("Settings = { EffectType = \"%s\"; }\r\n")
 		TEXT("Properties = { float Speed = 150.0; /* keep */ int Count = 5; }\r\n")
-		TEXT("Emitter A from \"Base\" { ParticleSpawn = { Particles.SpriteRotation = 0.5; } SpriteRenderer Core { } }\r\n}"), *Name);
+		TEXT("Emitter A from \"Base\" { ParticleSpawn = { Particles.SpriteRotation = 0.5; } SpriteRenderer Core { } }\r\n}"), *Name, *EffectPackage);
 	const FString Dependency = TEXT("Emitter(Name=\"Base\") { Settings = { SimTarget = CPU; } }");
 	IFileManager& Files = IFileManager::Get();
 	IPlatformFile& Platform = FPlatformFileManager::Get().GetPlatformFile();
 	const bool bExistingRoot = Files.DirectoryExists(*Root);
-	if (Files.FileExists(*PackageFile) || Files.FileExists(*Sidecar) || Files.DirectoryExists(*Directory) || !Files.MakeDirectory(*Directory, true))
+	if (Files.FileExists(*PackageFile) || Files.FileExists(*EffectFile) || Files.FileExists(*Sidecar) || Files.DirectoryExists(*Directory) || !Files.MakeDirectory(*Directory, true))
 	{
 		AddError(TEXT("Cannot reserve test directory and package."));
 		return false;
@@ -51,7 +56,7 @@ bool FDreamFXSourceScopeEditTest::RunTest(const FString& Parameters)
 	{
 		if (bOwnSidecar) { Files.Delete(*Sidecar, false, true, true); }
 		for (const FString& Backup : Backups) { Files.Delete(*Backup, false, true, true); }
-		for (const FString& Created : { File, Shared, PackageFile }) { Files.Delete(*Created, false, true, true); }
+		for (const FString& Created : { File, Shared, PackageFile, EffectFile }) { Files.Delete(*Created, false, true, true); }
 		Files.DeleteDirectory(*Directory, false, false);
 		if (!bExistingRoot) { Files.DeleteDirectory(*Root, false, false); }
 		FDreamFXPaths::InvalidateSourceRoots();
@@ -64,9 +69,20 @@ bool FDreamFXSourceScopeEditTest::RunTest(const FString& Parameters)
 	};
 	if (!TestTrue(TEXT("test sources"), Write(File, Original) && Write(Shared, Dependency))) { return false; }
 	FDreamFXPaths::InvalidateSourceRoots();
+	UPackage* EffectOwner = CreatePackage(*EffectPackage);
+	UNiagaraEffectType* Effect = NewObject<UNiagaraEffectType>(EffectOwner, FName(*FPackageName::GetShortName(EffectPackage)),
+		RF_Public | RF_Standalone);
+	FNiagaraSystemScalabilitySettings& Tier = Effect->SystemScalabilitySettings.Settings.AddDefaulted_GetRef();
+	Tier.BudgetScaling.bCullByGlobalBudget = true;
+	Tier.BudgetScaling.MaxGlobalBudgetUsage = 0.75f;
+	FSavePackageArgs SaveArgs;
+	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+	if (!TestTrue(TEXT("save test effect type"), UPackage::SavePackage(EffectOwner, Effect, *EffectFile, SaveArgs))) { return false; }
+	const FMD5Hash SavedEffect = FMD5Hash::HashFile(*EffectFile);
 	FDiagnosticSink Diagnostics;
 	const FGenerateResult Built = FGenerator::GenerateFromFile(File, FGenerateOptions(), Diagnostics);
 	if (!Built.bSucceeded || !Built.System) { AddError(Diagnostics.FormatAll()); return false; }
+	if (!TestTrue(TEXT("test effect type referenced"), Built.System->GetEffectType() == Effect)) { return false; }
 	const FMD5Hash OriginalAsset = FMD5Hash::HashFile(*PackageFile);
 	if (!TestTrue(TEXT("asset on disk"), OriginalAsset.IsValid())) { return false; }
 
@@ -110,6 +126,24 @@ bool FDreamFXSourceScopeEditTest::RunTest(const FString& Parameters)
 	Request->SetStringField(TEXT("reviewId"), TEXT("other-session"));
 	if (!Run(TEXT("applyEdit"), false)) { return false; }
 	Request->SetStringField(TEXT("reviewId"), FirstId);
+	{
+		// Change the budget only. A content edit invalidates the approval even before the dirty notification.
+		ON_SCOPE_EXIT
+		{
+			Tier.BudgetScaling.MaxGlobalBudgetUsage = 0.75f;
+			EffectOwner->SetDirtyFlag(false);
+		};
+		Tier.BudgetScaling.MaxGlobalBudgetUsage = 0.5f;
+		if (!Run(TEXT("applyEdit"), false) || !TestTrue(TEXT("effect content conflict"), Reply->HasField(TEXT("conflict")))) { return false; }
+		EffectOwner->SetDirtyFlag(true);
+		if (!Run(TEXT("applyEdit"), false) || !TestTrue(TEXT("effect dirty conflict"), Reply->HasField(TEXT("conflict")))) { return false; }
+		TestTrue(TEXT("unsaved effect remains dirty"), EffectOwner->IsDirty());
+		TestEqual(TEXT("budget retained"), Tier.BudgetScaling.MaxGlobalBudgetUsage, 0.5f);
+		TestTrue(TEXT("effect package untouched"), SavedEffect == FMD5Hash::HashFile(*EffectFile));
+		TestTrue(TEXT("source unchanged on effect conflict"), Before.IsCurrent());
+		Tier.BudgetScaling.MaxGlobalBudgetUsage = 0.75f;
+		if (!Run(TEXT("applyEdit"), false) || !TestTrue(TEXT("dirty alone blocks approval"), Reply->HasField(TEXT("conflict")))) { return false; }
+	}
 	if (!TestTrue(TEXT("alter dependency"), Write(Shared, Dependency + TEXT("// edit")))
 		|| !Run(TEXT("applyEdit"), false) || !TestTrue(TEXT("dependency conflict"), Reply->HasField(TEXT("conflict")))
 		|| !TestTrue(TEXT("restore dependency"), Write(Shared, Dependency))) { return false; }

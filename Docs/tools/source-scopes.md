@@ -28,7 +28,8 @@ Read the declaration before editing. Summaries are for display only.
   discovered systems that reference this source, including transitive source parents. Override
   shared declarations in the consuming system.
 - A full read also returns `value` where a declaration has a value, and `dependencies` including
-  source parents, emitter fragments and the loaded system's stamped modules. `literalCandidate`
+  source parents, emitter fragments, the loaded system's Effect Type and stamped modules.
+  Changing the Effect Type's live scalability settings, dirty flag or saved package invalidates a review. `literalCandidate`
   describes the shape of a declaration. It does not authorize a write. `diskBlocked` gives a
   reason an entire file cannot currently be edited.
 - Supply both `buffer` (the complete unsaved source) and `bufferRevision` (a non-empty client version
