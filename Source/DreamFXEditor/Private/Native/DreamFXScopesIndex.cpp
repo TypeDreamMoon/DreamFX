@@ -62,7 +62,7 @@ namespace UE::DreamFX::Editor::SourceScopes
 	bool FSnapshot::Index(FString& Error)
 	{
 		TMap<FString, TArray<int32>> Starts;
-		auto Offset = [&](const FString& File, const FSourceLocation& Location)
+		auto Offset = [&](const FString& File, const FSourceLocation& Location) -> int32
 		{
 			if (!Location.IsValid() || (File != Source.Path && !Files.Contains(File))) { return INDEX_NONE; }
 			TArray<int32>& Lines = Starts.FindOrAdd(File);
