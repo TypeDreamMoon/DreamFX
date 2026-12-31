@@ -1,0 +1,38 @@
+# Native Niagara support assets
+
+Use one explicit JSON request per asset in the editor's native action interface. These actions create independent Niagara assets. They do not adopt existing packages, modify a system's source or grant permission to rebuild a managed asset.
+
+## Effect types
+
+Preview an explicit long package name first.
+
+```json
+{
+  "action": "previewSupport",
+  "asset": "/Game/FX/NET_Impacts",
+  "declaration": {
+    "kind": "effectType",
+    "frequency": "High",
+    "reaction": "DeactivateImmediate",
+    "allowLocalPlayers": false,
+    "settings": [
+      {"qualityMask": 1, "maxDistance": 800, "maxInstances": 40},
+      {"qualityMask": 2, "maxDistance": 1400, "maxSystemInstances": 20, "maxGlobalBudgetUsage": 1.2}
+    ]
+  }
+}
+```
+
+Review `before`, `after`, `changed` and `canCreate`. A vacant target has a null `before`. To save, submit the same request with `action` changed to `createSupport` and the returned `reviewId` at the top level. A changed review or an occupied package blocks creation. An occupied supported asset can still be compared. The comparison covers the declared fields. Check `gaps` before interpreting equality.
+
+Read the current object, including unsaved state, with `{"action":"readSupport","asset":"/Game/FX/NET_Impacts"}`. Check `dirty`, `declaration` and `gaps`. Non-default unsupported fields such as custom significance handlers, validation rules, emitter settings, visibility or budget curves are reported as gaps. Never treat a projection with gaps as a complete backup.
+
+- `frequency` defaults to `SpawnOnly`. Other choices are `Low`, `Medium`, `High` and `Continuous`. `reaction` defaults to `DeactivateImmediate`. Other choices are `Deactivate`, `DeactivateResume`, `DeactivateImmediateResume` and `PauseResume`. `allowLocalPlayers` defaults to false.
+- Supply 1–32 settings rows. Each must enable at least one limit. Distances use centimetres. Instance counts are positive integers. Global budget usage is a positive fraction of the engine FX budget. Omitting a limit disables that check.
+- `qualityMask` uses Niagara quality bits, starting with bit 0. Use -1 for every level. The example leaves all other levels unmatched. Each row optionally takes `"profiles":[{"name":"Windows","setMask":1,"enabledMask":0}]` to disable that row for the Windows profile at quality 0. Bits in `setMask` override the base selection, enabled bits must be a subset. Use an installed device profile. Overlapping rules detected by Niagara are rejected.
+
+## Safety and verification
+
+UE 5.8 or later is required. Creation targets are new packages under `/Game/` in project content. Use one writer per host. The review fingerprint binds the project, target and normalized declaration across commandlet processes. Creation checks the constructed object against the review before saving. Only a successful save of a nonempty package reports `saved: true`. A failure with `allocated: true` may leave a new in-memory object or a partial file. Stop dependent work and inspect that exact package in the editor. Preserve any user edits. Choose a fresh path for a retry. No source, provenance stamp, prior package or backup is replaced.
+
+Run `DreamFX.Native.Support.EffectType` in an isolated test host. It checks invalid declarations, stale review, occupied targets, clean reads, save/unload/reload, instance limits, budget and two transient systems sharing the reloaded effect type. Niagara's pre-cull decision is checked at 499, 500 and 501 cm with a 500 cm limit. This exercises native scalability, without requiring rendered frames.
