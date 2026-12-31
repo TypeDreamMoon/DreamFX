@@ -6,6 +6,7 @@
 #include "DreamFXModule.h"
 #include "DreamFXParser.h"
 #include "Generation/DreamFXGenerator.h"
+#include "Native/DreamFXNativeService.h"
 #include "Schema/DreamFXIndexExport.h"
 #include "SourceFiles/DreamFXPaths.h"
 #include "UI/DreamFXAssetCommands.h"
@@ -374,10 +375,60 @@ namespace UE::DreamFX::Editor
 
 		FActionResult Dispatch(const TSharedPtr<FJsonObject>& Request)
 		{
-			FString Action;
-			if (!Request->TryGetStringField(TEXT("action"), Action) || Action.IsEmpty())
+			if (!IsInGameThread())
 			{
-				return Fail(TEXT("The request has no 'action'."));
+				return Fail(TEXT("Dispatch DreamFX requests on the editor game thread."));
+			}
+			static bool bDispatching = false;
+			if (bDispatching)
+			{
+				return Fail(TEXT("Another DreamFX request is running. Read the current state before retrying."));
+			}
+			TGuardValue<bool> Guard(bDispatching, true);
+
+			if (Request->HasField(TEXT("protocol")) && (!Request->HasTypedField<EJson::Number>(TEXT("protocol"))
+				|| Request->GetNumberField(TEXT("protocol")) != BridgeProtocolVersion))
+			{
+				return Fail(TEXT("Unsupported Bridge protocol. Use protocol 1."));
+			}
+			if (Request->HasField(TEXT("requestId")) && !Request->HasTypedField<EJson::String>(TEXT("requestId")))
+			{
+				return Fail(TEXT("requestId must be a string."));
+			}
+			FString Action;
+			if (!Request->HasTypedField<EJson::String>(TEXT("action")) || !Request->TryGetStringField(TEXT("action"), Action)
+				|| Action.TrimStartAndEnd().IsEmpty())
+			{
+				return Fail(TEXT("The request has no valid 'action'."));
+			}
+
+			// Do not reinterpret a native scope as the legacy 'all' build switch. Pass the whole
+			// request (including unsaved buffers and review identities) to the native service.
+			if (IsNativeAction(Action))
+			{
+				const TSharedRef<FJsonObject> NativeRequest = Request.ToSharedRef();
+				if (Request->HasField(TEXT("nativeApply")) && !Request->HasTypedField<EJson::Boolean>(TEXT("nativeApply")))
+				{
+					return Fail(TEXT("nativeApply must be a JSON boolean."));
+				}
+				if (IsNativeWrite(NativeRequest) && (!Request->HasField(TEXT("nativeApply"))
+					|| !Request->GetBoolField(TEXT("nativeApply"))))
+				{
+					return Fail(TEXT("Native writes require explicit nativeApply=true and the action's review checks."));
+				}
+
+				FActionResult Result;
+				Result.PayloadField = TEXT("native");
+				Result.Payload = MakeShared<FJsonObject>();
+				FString Error;
+				Result.bOk = RunNativeAction(NativeRequest, Result.Payload.ToSharedRef(), Error);
+				Result.Message = Result.bOk ? Action + TEXT(" completed.")
+					: Error.IsEmpty() ? Action + TEXT(" failed.") : Error;
+				return Result;
+			}
+			if (Request->HasField(TEXT("nativeApply")))
+			{
+				return Fail(TEXT("nativeApply is restricted to recognized native actions."));
 			}
 
 			FString SourceFile, AssetPath, Scope;
@@ -506,14 +557,20 @@ namespace UE::DreamFX::Editor
 
 			if (Action == TEXT("pull"))
 			{
+				// A malformed buffer must not select file mode. UE accepts some strings and
+				// numbers as booleans, so check the JSON type before interpreting 'apply'.
+				if ((Request->HasField(TEXT("text")) && !Request->HasTypedField<EJson::String>(TEXT("text")))
+					|| (Request->HasField(TEXT("apply")) && !Request->HasTypedField<EJson::Boolean>(TEXT("apply")))
+					|| (Request->HasField(TEXT("structure")) && !Request->HasTypedField<EJson::Boolean>(TEXT("structure"))))
+				{
+					return Fail(TEXT("pull expects a string text buffer and JSON booleans for apply and structure."));
+				}
 				return RunPull(Request, SourceFile, AssetPath);
 			}
 
 			// Never silent. A client that asked for something this build does not have needs to be
 			// told so, not left waiting for a response that is never coming.
-			return Fail(FString::Printf(
-				TEXT("Unknown action '%s'. This build understands: ping, build, verify, decompile, adopt, openAsset, revealSource, refreshIndex, pull."),
-				*Action));
+			return Fail(FString::Printf(TEXT("Unknown action '%s' in this DreamFX build."), *Action));
 		}
 
 		FString SerializeResponse(const FString& RequestId, const FActionResult& Result, double DurationMs)
@@ -543,6 +600,10 @@ namespace UE::DreamFX::Editor
 		{
 			const FString Text = SerializeResponse(RequestId, Result, DurationMs);
 			WriteFileAtomically(FPaths::Combine(ResponsesDir(), RequestId + TEXT(".json")), Text);
+
+			// A native result carries its own details. Browsing an outline must not erase
+			// outstanding source diagnostics or create the build diagnostics database.
+			if (Result.PayloadField == TEXT("native")) { return; }
 
 			// Also published standalone, so a client that was not the one who asked -- or one that
 			// reconnected after the response was consumed -- can still show what the last run found.
@@ -598,7 +659,11 @@ namespace UE::DreamFX::Editor
 			{
 				Request->TryGetStringField(TEXT("requestId"), RequestId);
 			}
-			if (RequestId.IsEmpty())
+			// Only a single filename component may select the response in this mailbox.
+			const bool bInvalidId = (!RequestId.IsEmpty() && !FPaths::ValidatePath(RequestId))
+				|| RequestId.Contains(TEXT("/")) || RequestId.Contains(TEXT("\\")) || RequestId.Contains(TEXT(":"))
+				|| RequestId == TEXT("..") || RequestId == TEXT(".");
+			if (RequestId.IsEmpty() || bInvalidId)
 			{
 				// Fall back to the file name so even a malformed request gets an answer somewhere the
 				// client can find it.
@@ -608,12 +673,20 @@ namespace UE::DreamFX::Editor
 			// Deleted before it is served, never after. A request that crashes the editor would
 			// otherwise be replayed on every start -- the same shape as the DirectoryWatcher rebuild
 			// storm this project has already been bitten by once.
-			IFileManager::Get().Delete(*RequestPath);
+			if (!IFileManager::Get().Delete(*RequestPath, /*RequireExists=*/true))
+			{
+				// A read-only request would otherwise replay on every poll.
+				return;
+			}
 
 			const double StartedAt = FPlatformTime::Seconds();
 			FActionResult Result;
 
-			if (!bParsed)
+			if (bInvalidId)
+			{
+				Result = Fail(TEXT("Invalid Bridge requestId. Use a single filename component."));
+			}
+			else if (!bParsed)
 			{
 				Result = Fail(TEXT("The request is not valid JSON."));
 			}
