@@ -123,7 +123,10 @@ bool FDreamFXEffectTypeRoundTrip::RunTest(const FString& Parameters)
 	FCase Fixture(*this);
 	TStrongObjectPtr<UNiagaraEffectType> Type(Fixture.Type());
 	if (!TestNotNull(TEXT("saved Effect Type"), Type.Get())) { return false; }
+	if (!GEditor || GEditor->IsTransactionActive() || GUndo) { AddError(TEXT("Cannot isolate the source's undo record.")); return false; }
+	FScopedTransaction SourceRecord(FText::FromString(TEXT("DreamFX isolated source build")));
 	TStrongObjectPtr<UNiagaraSystem> Original(Fixture.Build(*this, FCase::Text(TEXT("")), TEXT("NS_Source")));
+	SourceRecord.Cancel();
 	if (!TestNotNull(TEXT("source"), Original.Get())) { return false; }
 	TestFalse(TEXT("default omits EffectType"), Fixture.Export(*this, Original.Get()).Contains(TEXT("EffectType =")));
 	Original->SetEffectType(Type.Get());
@@ -173,7 +176,7 @@ bool FDreamFXEffectTypeRoundTrip::RunTest(const FString& Parameters)
 	TestTrue(TEXT("original bytes unchanged"), FFileHelper::LoadFileToArray(After, *File) && Before == After);
 	TestEqual(TEXT("original dirty state unchanged"), Original->GetOutermost()->IsDirty(), bDirty);
 	// The reloaded system still owns an import of NET_Test. Release its loader and
-	// both strong references before the fixture tries to remove any saved files.
+	// the remaining strong references before removing the saved fixtures.
 	Reloaded.Reset();
 	Original.Reset();
 	Type.Reset();
