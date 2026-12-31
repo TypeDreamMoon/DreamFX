@@ -69,6 +69,10 @@ module stacks, renderer configuration or runtime bindings. Never replace an effe
 with the container. The normal managed rebuild and loss review still apply to effects.
 Inherited scripts require their original parents and remain inspection-only.
 
+The transient shell and optional consumer each isolate their Niagara transactions
+before compilation. Finish any active editor transaction before restoration. A failed
+attempt must leave the previous undo and redo queues intact.
+
 The catalog must contain 1–128 full documents, with unambiguous names within each
 owner. The action rejects a catalog with gaps and checks the destination again after
 compilation. Invalid input and translation errors create no target package. If saving

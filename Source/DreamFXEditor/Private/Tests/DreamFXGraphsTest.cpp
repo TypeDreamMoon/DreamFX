@@ -9,7 +9,7 @@
 #include "DreamFXParser.h"
 #include "DreamFXSupportTestPackages.h"
 #include "Editor.h"
-#include "ScopedTransaction.h"
+#include "Editor/Transactor.h"
 #include "FXSystem.h"
 #include "NiagaraComponent.h"
 #include "NiagaraEmitterInstance.h"
@@ -357,20 +357,22 @@ namespace UE::DreamFX::Editor::ScratchTests
 	static bool RestoreFixture(SupportTests::FCreatedPackages& Files, const TSharedRef<FJsonObject>& Request,
 		const TSharedRef<FJsonObject>& Result, FString& Error)
 	{
-		if (!GEditor || GEditor->IsTransactionActive() || GUndo)
+		if (!GEditor || !GEditor->Trans || GEditor->IsTransactionActive() || GUndo)
 		{
 			Error = TEXT("Cannot run a fixture inside another transaction.");
 			return false;
 		}
-		const TSharedPtr<FJsonObject>* Catalog = nullptr;
-		const bool bConsumer = Request->TryGetObjectField(TEXT("catalog"), Catalog) && (*Catalog)->HasField(TEXT("source"));
-		// The production transient generator now owns its undo isolation for consumers.
-		FScopedTransaction Record(FText::FromString(TEXT("DreamFX isolated graph fixture")), !bConsumer);
-		if (!bConsumer && !Record.IsOutstanding()) { Error = TEXT("Could not isolate the graph undo record."); return false; }
-		const bool bOk = RunGraphAction(Request, Result, Error);
-		Record.Cancel();
-		if (!bOk || !Result->GetBoolField(TEXT("saved"))) { return false; }
-		return Files.Record(Request->GetStringField(TEXT("target")));
+		const FGuid Undo = GEditor->Trans->GetUndoContext(false).TransactionId;
+		const int32 Count = GEditor->Trans->GetQueueLength();
+		if (!RunGraphAction(Request, Result, Error) || !Result->GetBoolField(TEXT("saved"))
+			|| !Files.Record(Request->GetStringField(TEXT("target")))) { return false; }
+		if (GUndo || GEditor->IsTransactionActive() || Count != GEditor->Trans->GetQueueLength()
+			|| Undo != GEditor->Trans->GetUndoContext(false).TransactionId)
+		{
+			Error = TEXT("Graph transfer changed the editor undo history.");
+			return false;
+		}
+		return true;
 	}
 
 	static bool Unload(FAutomationTestBase& Test, const FString& Asset)

@@ -2,6 +2,7 @@
 
 #include "Adapter/DreamFXNiagaraAdapter.h"
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "Generation/DreamFXPreviewHistory.h"
 #include "Misc/PackageName.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraEmitterHandle.h"
@@ -197,9 +198,15 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 
 		// Compile in an isolated object first. Failed validation, unknown nodes and translation
 		// errors leave no package, no registry entry and no new file at the requested destination.
+		FPreviewHistory ShellHistory;
+		if (!ShellHistory.Begin()) { Error = TEXT("Finish the active editor operation before creating a Scratch Pad container."); return false; }
 		TStrongObjectPtr<UNiagaraSystem> System(NewObject<UNiagaraSystem>(GetTransientPackage(), NAME_None, RF_Transactional));
 		UNiagaraSystemFactoryNew::InitializeSystem(System.Get(), true);
-		if (!Declare(*System.Get(), Declarations, Error) || !Rebuild(Declarations, Error)) { return false; }
+		if (!Declare(*System.Get(), Declarations, Error)) { return false; }
+		// AddEmitter may have recorded the shell in UE's undo buffer. Release
+		// that history before script compilation or assigning new script owners.
+		if (!ShellHistory.Finish()) { Error = TEXT("Scratch Pad shell lost its isolated editor transaction."); return false; }
+		if (!Rebuild(Declarations, Error)) { return false; }
 		const bool bConsumer = (*Catalog)->HasField(TEXT("source"));
 		if (bConsumer)
 		{
