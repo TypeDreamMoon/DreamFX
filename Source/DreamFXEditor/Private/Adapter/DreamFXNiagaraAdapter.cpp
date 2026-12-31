@@ -5652,54 +5652,6 @@ namespace UE::DreamFX::Editor
 		return true;
 	}
 
-	bool FNiagaraAdapter::ZeroEventHandlerUsageIds(const FStackAddress& EmitterAddress, TArray<FString>& OutErrors)
-	{
-		UNiagaraSystem* System = EmitterAddress.System;
-		const FNiagaraEmitterHandle* Handle = System != nullptr
-			? HandleForName(System, EmitterAddress.EmitterName.ToString()) : nullptr;
-		if (Handle == nullptr || Handle->GetInstance().Emitter == nullptr)
-		{
-			OutErrors.Add(TEXT("Cannot rewrite event usage ids on an unresolvable emitter."));
-			return false;
-		}
-
-		const FVersionedNiagaraEmitter Instance = Handle->GetInstance();
-		FVersionedNiagaraEmitterData* Data = Instance.Emitter->GetEmitterData(Instance.Version);
-		UNiagaraGraph* Graph = GraphForAddress(EmitterAddress);
-		if (Data == nullptr || Graph == nullptr)
-		{
-			OutErrors.Add(TEXT("The emitter has no reachable data or graph."));
-			return false;
-		}
-
-		FEpochGuard Epoch(System);
-		for (FNiagaraEventScriptProperties& Event : Data->EventHandlerScriptProps)
-		{
-			if (Event.Script == nullptr)
-			{
-				continue;
-			}
-			const FGuid OldId = Event.Script->GetUsageId();
-			if (OldId == FGuid())
-			{
-				continue;
-			}
-			Event.Script->SetUsageId(FGuid());
-
-			if (UNiagaraNode* OutputNode = FindEventOutputNode(*Graph, OldId))
-			{
-				FStructProperty* IdProperty = CastField<FStructProperty>(
-					OutputNode->GetClass()->FindPropertyByName(TEXT("ScriptTypeId")));
-				if (IdProperty != nullptr)
-				{
-					OutputNode->Modify();
-					*IdProperty->ContainerPtrToValuePtr<FGuid>(OutputNode) = FGuid();
-				}
-			}
-		}
-		return true;
-	}
-
 	namespace
 	{
 		/**

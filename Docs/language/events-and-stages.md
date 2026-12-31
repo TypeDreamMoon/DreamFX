@@ -1,9 +1,9 @@
 ---
 title: Events and simulation stages
-description: OnEvent handlers and named Stage blocks — how they are written, the hard limit on each, and why a DataInterface name is the whole contract.
+description: OnEvent handlers and named Stage blocks — their identities, declaration order, and why a DataInterface name is the whole contract.
 ---
 
-Beyond the six fixed stacks, an emitter may carry one **event handler** and any number of
+Beyond the six fixed stacks, an emitter may carry several **event handlers** and any number of
 **simulation stages**. Both are ordinary stacks: module calls, folded assignments, `disabled`, all of
 it.
 
@@ -129,16 +129,18 @@ binding overrides.
 **[DFX8016](../diagnostics/DFX8xxx.md#dfx8016):** A stage of a custom C++ stage class — anything that is not the engine's generic stage — has no
 DreamFXLang form, and is written into the exported file's header as a gap.
 
-**[DFX8015](../diagnostics/DFX8xxx.md#dfx8015):** More than one event handler on an emitter cannot be carried either; the export names what the rebuilt
-emitter will no longer receive.
+**[DFX8015](../diagnostics/DFX8xxx.md#dfx8015)** marks an unreadable event group, a missing
+or duplicate script id, an ambiguous output or a standalone emitter export with no source context.
+Export the owning system to preserve the connections. An empty event stack still carries its
+configuration and is exported. If a native group combines a zero id with numbered siblings, the
+export assigns the zero member the first free positive id on a temporary copy.
 
 Both belong to the "declared, never dropped" contract — see
 [round trip and equivalence](../generation/roundtrip.md).
 
-## Both families are measured
+## Verification
 
-Events and stages have both been round-tripped over the whole library: all 27 real stages in this
-project go through the corpus, `mirror-diff` and the stage fact family of `asset-diff`, with
-`DFX8016` at zero. Stacks with a zero usage id need special handling on both the read and the write
-side — that part is implementation — but the conclusion for a user is direct: **these two families
-are not "probably fine", they are measured.**
+The [multi-handler fixture](../../Tests/Corpus/RoundTrip/EventHandlerPair.dfs) declares the
+receiver first. Both stacks consume LocationEvent with different spawn counts and velocity
+scales. Asset facts include the native configuration and separate rapid iteration and compiled
+facts by script order. The runtime check must also examine particles in the receiver.

@@ -982,55 +982,25 @@ namespace UE::DreamFX::Editor
 					*EmitterName.ToString(), *ParentPath));
 		}
 
-		/**
-		 * Records an emitter's event handlers as gaps. They are not represented at all: the external
-		 * edit API has no event surface (its stack references hard-code the invalid usage id only the
-		 * four main stacks carry), so neither the handler properties nor the event stack's modules
-		 * reach the export, and the rebuilt emitter receives nothing -- which on an event-spawned
-		 * emitter is an effect that never appears.
-		 *
-		 * This existed as a silent loss until 2026-08-11, when the Descend/Up ribbons and sparks --
-		 * all LocationEvent receivers -- came back empty and nothing in any header said why. The
-		 * "events had zero corpus hits" ruling that justified not building support predated the packs
-		 * that use them. Representation is designed (source carried by emitter NAME, the handle guid
-		 * being unreproducible) and tracked in the plan; until it lands, this line is the difference
-		 * between a named gap and a mystery.
-		 */
-		/**
-		 * @param bSingleIsRepresented  true on the system path, where one handler round-trips as an
-		 *                              `OnEvent(...)` block since plan-events V2. A standalone .dfe
-		 *                              has no sibling emitter for `Source` to name, so the emitter
-		 *                              path keeps the full gap.
-		 */
-		void NoteEventHandlers(const FStackAddress& EmitterAddress, FName EmitterName,
-			FDecompileResult& Result, FDiagnosticSink& Diagnostics, bool bSingleIsRepresented)
+		/** A standalone emitter has no sibling source context. Never emit a dangling binding. */
+		void NoteStandaloneEvents(const FStackAddress& EmitterAddress, FName EmitterName,
+			FDecompileResult& Result, FDiagnosticSink& Diagnostics)
 		{
 			TArray<FNiagaraAdapter::FEventHandlerSummary> Handlers;
 			TArray<FString> Errors;
-			if (!FNiagaraAdapter::GetEmitterEventHandlers(EmitterAddress, Handlers, Errors)
-				|| Handlers.Num() == 0 || (bSingleIsRepresented && Handlers.Num() == 1))
-			{
-				return;
-			}
-
-			for (const FNiagaraAdapter::FEventHandlerSummary& Handler : Handlers)
+			if (FNiagaraAdapter::GetEmitterEventHandlers(EmitterAddress, Handlers, Errors) && Handlers.IsEmpty()) { return; }
+			for (const auto& Handler : Handlers)
 			{
 				Result.UnsupportedFeatures.AddUnique(FString::Printf(
-					TEXT("emitter '%s' has an event handler (event '%s' from emitter '%s', %s x%d) -- ")
-					TEXT("%s, so the rebuilt emitter receives nothing"),
-					*EmitterName.ToString(), *Handler.SourceEventName.ToString(),
-					*Handler.SourceEmitterName, *Handler.ExecutionMode, Handler.SpawnNumber,
-					bSingleIsRepresented
-						? TEXT("only one handler per emitter is representable and this emitter has several")
-						: TEXT("a standalone emitter document has no sibling emitter for its Source to name")));
+					TEXT("emitter '%s' event handler '%s' (event '%s' from emitter '%s') needs system source context"),
+					*EmitterName.ToString(), *Handler.UsageId.ToString(), *Handler.SourceEventName.ToString(),
+					*Handler.SourceEmitterName));
 			}
-
-			Diagnostics.Warning(TEXT("DFX8015"), FSourceLocation(),
-				FString::Printf(TEXT("Emitter '%s' carries %d event handler(s) this export cannot represent%s. The rebuilt emitter will receive no events -- an event-spawned emitter comes back permanently empty. The gap header names each handler's source emitter and event."),
-					*EmitterName.ToString(), Handlers.Num(),
-					bSingleIsRepresented
-						? TEXT(" (one OnEvent block per emitter is supported; this emitter has several)")
-						: TEXT(" (a standalone .dfe cannot name a sibling source emitter)")));
+			const FString Gap = FString::Printf(
+				TEXT("Emitter '%s' cannot export events to a standalone .dfe. Export its owning system to preserve bindings."),
+				*EmitterName.ToString());
+			Result.UnsupportedFeatures.AddUnique(Gap);
+			Diagnostics.Warning(TEXT("DFX8015"), FSourceLocation(), Gap);
 		}
 
 		/**
@@ -1579,13 +1549,103 @@ namespace UE::DreamFX::Editor
 			Diagnostics.Warning(TEXT("DFX8014"), FSourceLocation(), Message);
 		}
 
-		/**
-		 * A whole `Emitter ... { ... }` block, header line included.
-		 *
-		 * Split out so a .dfe export can reuse it verbatim (plan-v3 E2): a standalone emitter document
-		 * differs from an emitter inside a system only in that header line, and keeping two writers for
-		 * one body is how the two forms drift apart.
-		 */
+		/** Read configuration from the original. Only the host copy ever changes usage ids. */
+		void WriteEventBlocks(FWriter& Writer, const FContext& Context, FModuleLibrary& Modules,
+			const FStackAddress& Original, const FStackAddress& Host, FDecompileResult& Result, FDiagnosticSink& Diagnostics)
+		{
+			TArray<FNiagaraAdapter::FEventHandlerSummary> Handlers;
+			TArray<FString> Errors;
+			auto Gap = [&](const FString& Detail)
+			{
+				const FString Message = FString::Printf(TEXT("Emitter '%s' event export failed (%s): %s"),
+					*Original.EmitterName.ToString(), *Detail, *FString::Join(Errors, TEXT(" | ")));
+				Result.UnsupportedFeatures.AddUnique(Message);
+				Diagnostics.Warning(TEXT("DFX8015"), FSourceLocation(), Message);
+			};
+			if (!FNiagaraAdapter::GetEmitterEventHandlers(Original, Handlers, Errors))
+			{
+				Gap(TEXT("cannot enumerate handlers"));
+				return;
+			}
+			TSet<FGuid> Used;
+			for (const auto& Handler : Handlers)
+			{
+				if (Handler.bScriptMissing || Used.Contains(Handler.UsageId)
+					|| Handler.SpawnNumber < 0 || Handler.MinSpawnNumber < 0 || Handler.MaxEventsPerFrame < 0)
+				{
+					Gap(TEXT("missing or duplicate script or out-of-range event count for ") + Handler.UsageId.ToString());
+					return;
+				}
+				Used.Add(Handler.UsageId);
+			}
+			// A native group may combine one legacy zero with nonzero ids. Reserve a
+			// deterministic free id for that sibling before borrowing the zero slot.
+			if (Handlers.Num() > 1 && Used.Contains(FGuid()))
+			{
+				FGuid Replacement(0, 0, 0, 1);
+				while (Used.Contains(Replacement)) { ++Replacement.D; }
+				if (!FNiagaraAdapter::RekeyEventHandler(Host, FGuid(), Replacement, Errors))
+				{
+					Gap(TEXT("cannot isolate the zero-id sibling"));
+					return;
+				}
+				for (auto& Handler : Handlers)
+				{
+					if (!Handler.UsageId.IsValid()) { Handler.UsageId = Replacement; }
+				}
+			}
+			const auto Kind = EStackKind::EventHandler;
+			const FName Script = FNiagaraAdapter::ScriptNameForStack(Kind);
+			for (const auto& Handler : Handlers)
+			{
+				const FGuid Id = Handler.UsageId;
+				if (!FNiagaraAdapter::RekeyEventHandler(Host, Id, FGuid(), Errors))
+				{
+					Gap(Id.ToString());
+					return;
+				}
+				FString Header = FString::Printf(TEXT("OnEvent(Source = %s, Event = %s, Mode = %s, SpawnNumber = %d"),
+					*ToNameToken(Handler.SourceEmitterName), *QuoteSourceString(Handler.SourceEventName.ToString()),
+					*Handler.ExecutionMode, Handler.SpawnNumber);
+				if (Id.IsValid())
+				{
+					Header += FString::Printf(TEXT(", Id = \"%s\""), *Id.ToString(EGuidFormats::Digits));
+				}
+				if (Handler.MaxEventsPerFrame != 0)
+				{
+					Header += FString::Printf(TEXT(", MaxEventsPerFrame = %d"), Handler.MaxEventsPerFrame);
+				}
+				if (!Handler.bUpdateAttributeInitialValues)
+				{
+					Header += TEXT(", UpdateAttributeInitialValues = false");
+				}
+				if (Handler.bRandomSpawnNumber)
+				{
+					Header += TEXT(", RandomSpawnNumber = true");
+				}
+				if (Handler.MinSpawnNumber != 0)
+				{
+					Header += FString::Printf(TEXT(", MinSpawnNumber = %d"), Handler.MinSpawnNumber);
+				}
+				{
+					FNiagaraAdapter::FReadScope Read(Host.System);
+					FScriptStackInfo Stack;
+					if (!FNiagaraAdapter::GetScriptStackInfo(Host.WithScript(Script), Stack, Errors))
+					{
+						Gap(Id.ToString());
+						return;
+					}
+					Writer.Line(Header + TEXT(") = {"));
+					WriteStackModules(Writer, Context, Modules, Host, Stack, Kind, Result);
+				}
+				if (!FNiagaraAdapter::RekeyEventHandler(Host, FGuid(), Id, Errors))
+				{
+					Gap(Id.ToString());
+					return;
+				}
+			}
+		}
+
 		/**
 		 * @param bSystemScope  write only the stacks, with no wrapper block, no Settings and no
 		 *                      renderers -- the shape the two system-scope stacks need.
@@ -1607,7 +1667,7 @@ namespace UE::DreamFX::Editor
 		void WriteEmitterBlock(FWriter& Writer, const FString& HeaderLine, const FContext& Context,
 			FModuleLibrary& Modules, const FStackAddress& EmitterAddress, const FEmitterInfo& Info,
 			FDecompileResult& Result, FDiagnosticSink& Diagnostics, bool bSystemScope = false,
-			const TMap<FName, FStackAddress>* StackAddressOverrides = nullptr,
+			const FStackAddress* EventHost = nullptr,
 			bool bLeaveOpen = false, const FInheritedEmitterExport* Inherited = nullptr)
 		{
 			TArray<FString> Errors;
@@ -1728,57 +1788,12 @@ namespace UE::DreamFX::Editor
 				continue;
 			}
 
-			// The event stack is read off a /Temp copy whose usage ids were zeroed -- the original's
-			// random ids are unresolvable through the stack references -- so its module reads need
-			// the copy's address while everything else keeps the original's.
-			const FStackAddress StackOwner =
-				(StackAddressOverrides != nullptr && StackAddressOverrides->Contains(Stack.ScriptName))
-					? (*StackAddressOverrides)[Stack.ScriptName]
-					: EmitterAddress;
-
-			if (StackKind == EStackKind::EventHandler)
-			{
-				// The header speaks the handler's spec. Read from the ORIGINAL emitter -- the copy's
-				// host has no source emitter to resolve the name against.
-				TArray<FNiagaraAdapter::FEventHandlerSummary> Handlers;
-				TArray<FString> HandlerErrors;
-				FNiagaraAdapter::GetEmitterEventHandlers(EmitterAddress, Handlers, HandlerErrors);
-				if (Handlers.Num() != 1)
-				{
-					// Whatever put this stack here should have guaranteed exactly one; refusing to
-					// invent a header is better than writing one that rebuilds differently.
-					Result.UnsupportedFeatures.AddUnique(
-						TEXT("event stack whose handler count changed while it was being read"));
-					continue;
-				}
-				const FNiagaraAdapter::FEventHandlerSummary& Handler = Handlers[0];
-
-				FString Header = FString::Printf(TEXT("OnEvent(Source = %s, Event = \"%s\", Mode = %s, SpawnNumber = %d"),
-					*ToNameToken(Handler.SourceEmitterName), *Handler.SourceEventName.ToString(),
-					*Handler.ExecutionMode, Handler.SpawnNumber);
-				if (Handler.MaxEventsPerFrame != 0)
-				{
-					Header += FString::Printf(TEXT(", MaxEventsPerFrame = %d"), Handler.MaxEventsPerFrame);
-				}
-				if (!Handler.bUpdateAttributeInitialValues)
-				{
-					Header += TEXT(", UpdateAttributeInitialValues = false");
-				}
-				if (Handler.bRandomSpawnNumber)
-				{
-					Header += TEXT(", RandomSpawnNumber = true");
-				}
-				if (Handler.MinSpawnNumber != 0)
-				{
-					Header += FString::Printf(TEXT(", MinSpawnNumber = %d"), Handler.MinSpawnNumber);
-				}
-				Writer.Line(Header + TEXT(") = {"));
-			}
-			else
-			{
-				Writer.Line(FString::Printf(TEXT("%s = {"), LexStackKind(StackKind)));
-			}
-			WriteStackModules(Writer, Context, Modules, StackOwner, Stack, StackKind, Result);
+			Writer.Line(FString::Printf(TEXT("%s = {"), LexStackKind(StackKind)));
+			WriteStackModules(Writer, Context, Modules, EmitterAddress, Stack, StackKind, Result);
+		}
+		if (EventHost)
+		{
+			WriteEventBlocks(Writer, Context, Modules, EmitterAddress, *EventHost, Result, Diagnostics);
 		}
 
 		// A range-for over a ternary would bind a temporary array; the system scope simply has no
@@ -2452,18 +2467,10 @@ namespace UE::DreamFX::Editor
 				continue;
 			}
 
-			NoteEventHandlers(EmitterAddress, EmitterName, Result, Diagnostics, /*bSingleIsRepresented=*/true);
 			NoteSimulationStages(EmitterAddress, EmitterName, Result, Diagnostics);
 
-			// Event handlers and simulation stages both read through a /Temp copy: the original's
-			// off-stack scripts carry random usage ids, and the stack references can only resolve
-			// the zero one (the same fact the write side builds on). The copy is mutated so the
-			// original never is -- the event handler's id is zeroed once, stages are focused onto
-			// the zero id one at a time -- and only those stacks are read through it; everything
-			// else stays on the original.
-			TMap<FName, FStackAddress> StackOverrides;
+			// Only a temporary copy can lend its usage ids to the external edit API.
 			TOptional<FGCObjectScopeGuard> HostGuard;
-			TOptional<FNiagaraAdapter::FReadScope> HostReadScope;
 			FStackAddress HostEmitter;
 			bool bHostReady = false;
 
@@ -2476,75 +2483,37 @@ namespace UE::DreamFX::Editor
 				[](const FNiagaraAdapter::FSimulationStageSummary& Stage)
 				{ return Stage.bIsGeneric && !Stage.bScriptMissing; });
 
+			TArray<FNiagaraAdapter::FEventHandlerSummary> Handlers;
+			TArray<FString> HostErrors;
+			const bool bListed = FNiagaraAdapter::GetEmitterEventHandlers(EmitterAddress, Handlers, HostErrors);
+			const bool bWantEvents = !Handlers.IsEmpty();
+			if (bWantEvents || bWantStageBlocks)
 			{
-				TArray<FNiagaraAdapter::FEventHandlerSummary> Handlers;
-				TArray<FString> HandlerErrors;
-				FNiagaraAdapter::GetEmitterEventHandlers(EmitterAddress, Handlers, HandlerErrors);
-				const bool bWantEventStack = Handlers.Num() == 1;
-				if (bWantEventStack || bWantStageBlocks)
+				bool bHostCreated = false;
+				UNiagaraSystem* Host = FNiagaraAdapter::AcquireSystem(
+					TEXT("/Temp/DreamFX"), TEXT("DreamFXOffStackReadHost"), bHostCreated, HostErrors);
+				UNiagaraEmitter* Instance = FNiagaraAdapter::GetEmitterInstance(EmitterAddress);
+				if (Host && Host != System && Instance)
 				{
-					const FName EventScriptName = FNiagaraAdapter::ScriptNameForStack(EStackKind::EventHandler);
-					bool bEventStackReady = false;
-
-					TArray<FString> HostErrors;
-					bool bHostCreated = false;
-					UNiagaraSystem* Host = FNiagaraAdapter::AcquireSystem(
-						TEXT("/Temp/DreamFX"), TEXT("DreamFXOffStackReadHost"), bHostCreated, HostErrors);
-					UNiagaraEmitter* Instance = FNiagaraAdapter::GetEmitterInstance(EmitterAddress);
-					if (Host != nullptr && Instance != nullptr)
+					HostGuard.Emplace(Host);
+					TArray<FName> Existing;
+					bool bClean = FNiagaraAdapter::GetEmitterNames(Host, Existing, HostErrors);
+					for (FName Name : Existing)
 					{
-						HostGuard.Emplace(Host);
-
-						// A previous emitter's copy may still be in the host; start clean.
-						TArray<FName> Existing;
-						TArray<FString> ScratchErrors;
-						if (FNiagaraAdapter::GetEmitterNames(Host, Existing, ScratchErrors))
-						{
-							for (FName Name : Existing)
-							{
-								ScratchErrors.Reset();
-								FNiagaraAdapter::RemoveEmitter(
-									FStackAddress(Host).WithEmitter(Name), ScratchErrors);
-							}
-						}
-
-						HostEmitter = FStackAddress(Host).WithEmitter(EmitterName);
-						ScratchErrors.Reset();
-						if (FNiagaraAdapter::AddEmitterFromTemplate(Host, Instance, EmitterName, ScratchErrors))
-						{
-							bHostReady = true;
-							if (bWantEventStack
-								&& FNiagaraAdapter::ZeroEventHandlerUsageIds(HostEmitter, ScratchErrors))
-							{
-								HostReadScope.Emplace(Host);
-
-								FScriptStackInfo EventStack;
-								ScratchErrors.Reset();
-								if (FNiagaraAdapter::GetScriptStackInfo(
-									HostEmitter.WithScript(EventScriptName), EventStack, ScratchErrors))
-								{
-									Info.Stacks.Add(MoveTemp(EventStack));
-									StackOverrides.Add(EventScriptName, HostEmitter);
-									bEventStackReady = true;
-								}
-							}
-						}
-						if (bWantEventStack && !bEventStackReady)
-						{
-							UE_LOG(LogDreamFX, Warning,
-								TEXT("Could not read emitter '%s''s event stack through a host copy: %s"),
-								*EmitterName.ToString(), *FString::Join(ScratchErrors, TEXT(" | ")));
-						}
+						if (!bClean) { break; }
+						bClean = FNiagaraAdapter::RemoveEmitter(FStackAddress(Host).WithEmitter(Name), HostErrors);
 					}
-
-					if (bWantEventStack && !bEventStackReady)
-					{
-						// The header would otherwise claim a handler the body does not carry.
-						Result.UnsupportedFeatures.AddUnique(FString::Printf(
-							TEXT("emitter '%s' has an event handler whose stack could not be read -- the rebuilt emitter receives nothing"),
-							*EmitterName.ToString()));
-					}
+					HostEmitter = FStackAddress(Host).WithEmitter(EmitterName);
+					bHostReady = bClean && FNiagaraAdapter::AddEmitterFromTemplate(Host, Instance, EmitterName, HostErrors)
+						&& FNiagaraAdapter::GetEmitterInstance(HostEmitter) != Instance;
 				}
+			}
+			if (!bListed || (bWantEvents && !bHostReady))
+			{
+				const FString Gap = FString::Printf(TEXT("Emitter '%s' has unreadable event stacks. Cannot isolate a copy. %s"),
+					*EmitterName.ToString(), *FString::Join(HostErrors, TEXT(" | ")));
+				Result.UnsupportedFeatures.AddUnique(Gap);
+				Diagnostics.Warning(TEXT("DFX8015"), FSourceLocation(), Gap);
 			}
 
 			const bool bStagesToWrite = bWantStageBlocks && bHostReady;
@@ -2559,13 +2528,10 @@ namespace UE::DreamFX::Editor
 			PrepareInheritedEmitterExport(EmitterAddress, Info, Context, Modules, Inherited, Result, Diagnostics);
 			WriteEmitterBlock(Writer, FString::Printf(TEXT("Emitter %s"), *ToNameToken(EmitterName.ToString())) + Inherited.HeaderSuffix,
 				Context, Modules, EmitterAddress, Info, Result, Diagnostics, /*bSystemScope=*/false,
-				StackOverrides.Num() > 0 ? &StackOverrides : nullptr, /*bLeaveOpen=*/bStagesToWrite,
+				bWantEvents && bHostReady ? &HostEmitter : nullptr, /*bLeaveOpen=*/bStagesToWrite,
 				Inherited.HeaderSuffix.IsEmpty() ? nullptr : &Inherited);
 			if (bStagesToWrite)
 			{
-				// Focusing a stage mutates the host's usage ids; the shared read context must not
-				// survive that, so the scope closes here and each stage opens its own.
-				HostReadScope.Reset();
 				WriteSimulationStageBlocks(Writer, Context, Modules, HostEmitter, StageSummaries, Result);
 				Writer.Pop();
 				Writer.Line(TEXT("}"));
@@ -2661,7 +2627,7 @@ namespace UE::DreamFX::Editor
 		// system walk makes work here unchanged. Events stay a gap on this path: a standalone .dfe
 		// has no sibling emitter for an OnEvent Source to name.
 		NoteInheritedEmitter(EmitterAddress, EmitterName, Result, Diagnostics);
-		NoteEventHandlers(EmitterAddress, EmitterName, Result, Diagnostics, /*bSingleIsRepresented=*/false);
+		NoteStandaloneEvents(EmitterAddress, EmitterName, Result, Diagnostics);
 		NoteSimulationStages(EmitterAddress, EmitterName, Result, Diagnostics);
 
 		FModuleLibrary Modules;
@@ -2704,7 +2670,7 @@ namespace UE::DreamFX::Editor
 			FString::Printf(TEXT("Emitter(Name=\"%s\", Root=\"%s\")"),
 				*DocumentName, *RootToken),
 			Context, Modules, EmitterAddress, Info, Result, Diagnostics, /*bSystemScope=*/false,
-			/*StackAddressOverrides=*/nullptr, /*bLeaveOpen=*/bStagesToWrite);
+			/*EventHost=*/nullptr, /*bLeaveOpen=*/bStagesToWrite);
 		if (bStagesToWrite)
 		{
 			// Same rule as the system path: the focus slice mutates the host, so the shared read

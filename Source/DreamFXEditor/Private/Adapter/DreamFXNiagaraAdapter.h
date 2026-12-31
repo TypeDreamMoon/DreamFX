@@ -1088,17 +1088,6 @@ namespace UE::DreamFX::Editor
 			TArray<FString>& OutErrors);
 
 		/**
-		 * Rewrites every event handler's usage id to zero, graph output nodes included -- on a COPY.
-		 *
-		 * The read side's half of the zero-id trick: an original's event scripts carry random usage
-		 * ids, which the external API's references can never resolve. The decompiler copies the
-		 * emitter into a /Temp host, zeroes the copy's ids with this, and then every existing stack
-		 * read rail works on the copy. Never call it on an asset anyone keeps: the id rewrite is
-		 * exactly the kind of mutation the export promises not to make.
-		 */
-		static bool ZeroEventHandlerUsageIds(const FStackAddress& EmitterAddress, TArray<FString>& OutErrors);
-
-		/**
 		 * One simulation stage on an emitter, in the fields that mean something across a rebuild.
 		 * The same family as the event handlers above: stages live in
 		 * FVersionedNiagaraEmitterData::SimulationStages, not in the six regular stacks, so no stack

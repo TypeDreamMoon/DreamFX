@@ -22,8 +22,11 @@ selected parent version, but complete overrides, event/stage snapshots and unava
 baselines still have limits. Standalone `.dfe` exports flatten the relationship. See
 [native emitter inheritance](../language/native-emitter-inheritance.md) for the exact contract.
 
-**[DFX8015](../diagnostics/DFX8xxx.md#dfx8015):** More than one event handler on an emitter cannot be carried, and the export names what the rebuilt
-emitter will no longer receive.
+**[DFX8015](../diagnostics/DFX8xxx.md#dfx8015)** marks an event group that could not be
+read or identified safely, or that a standalone emitter cannot bind without its system.
+[Multiple handlers](../language/events-and-stages.md#distinguishing-handlers) retain their
+declaration order, source and event. The asset comparison checks each handler's configuration,
+rapid iteration parameters and compiler facts by position.
 
 **[DFX8016](../diagnostics/DFX8xxx.md#dfx8016):** A stage of a custom C++ stage class — not the engine's generic stage — has no DreamFXLang form.
 
