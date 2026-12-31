@@ -51,6 +51,11 @@ A `from` or `Parent` override that declares any event handlers replaces the comp
 declaration order. Omitting all of them keeps the inherited group. The same rule applies to
 native `inherits`.
 
+A nonzero native handler absent from both the source and its previous build record prevents a
+replacement (`DFX5203`). Export the whole system, inspect the handler id and keep its matching
+block when taking ownership. Once a successful build owns the id, removing its block removes
+that handler. A forced build still checks ownership and the existing save gate.
+
 An event *generator* usually needs `RequiresPersistentIDs = true` in the source emitter's `Settings`,
 because it reads `Particles.ID`; without it the build reports the engine's own stack issue
 ([DFX6003](../diagnostics/DFX6xxx.md#dfx6003)).

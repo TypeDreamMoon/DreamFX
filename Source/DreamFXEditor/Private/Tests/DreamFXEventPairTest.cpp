@@ -185,7 +185,26 @@ bool FDreamFXEventPairTest::RunTest(const FString& Parameters)
 	Stacks.RemoveAt(First);
 	if (!Rebuild() || !TestEqual(TEXT("one after removal"), Data->EventHandlerScriptProps.Num(), 1)) { return false; }
 	TestTrue(TEXT("surviving script reused"), Data->EventHandlerScriptProps[0].Script == FrontScript);
-	return CheckFirstBatch(*this, *System, 3);
+	if (!CheckFirstBatch(*this, *System, 3)) { return false; }
+
+	// Simulate an editor-authored identity absent from both the previous plan and
+	// current source. A force build must not silently remove it.
+	const FStackAddress Address = FStackAddress(System).WithEmitter(TEXT("Receiver"));
+	const FGuid Unclaimed = FGuid::NewGuid();
+	TArray<FString> Errors;
+	if (!TestTrue(TEXT("author a native handler id"),
+		FNiagaraAdapter::RekeyEventHandler(Address, Front, Unclaimed, Errors))) { return false; }
+	Options.bIncremental = false;
+	Built = Build();
+	TestFalse(TEXT("forced overwrite of unclaimed native id refused"), Built.bSucceeded);
+	TestTrue(TEXT("ownership refusal explained"), Diagnostics.FormatAll().Contains(TEXT("DFX5203")));
+	TestEqual(TEXT("native script untouched"), FrontScript->GetUsageId(), Unclaimed);
+	Stacks[First].Handler.UsageId = Unclaimed;
+	Built = Build();
+	if (!Built.bSucceeded) { AddError(Diagnostics.FormatAll()); return false; }
+	Data = ReceiverData(System);
+	return Data && TestEqual(TEXT("explicit matching source reclaims the group"), Data->EventHandlerScriptProps.Num(), 1)
+		&& TestEqual(TEXT("matching native identity retained"), Data->EventHandlerScriptProps[0].Script->GetUsageId(), Unclaimed);
 }
 
 #endif

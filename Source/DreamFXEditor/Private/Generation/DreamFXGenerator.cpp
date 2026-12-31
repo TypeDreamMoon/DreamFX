@@ -33,6 +33,7 @@
 #include "NiagaraCommon.h"
 #include "NiagaraMeshRendererProperties.h"
 #include "NiagaraEmitter.h"
+#include "NiagaraEmitterHandle.h"
 #include "NiagaraScript.h"
 #include "NiagaraSystem.h"
 #include "NiagaraSystemFactoryNew.h"
@@ -3235,6 +3236,63 @@ namespace UE::DreamFX::Editor
 				Mode, *Binding.ToString(), *DigestValue(Value, FGuid(), Dependencies));
 		}
 
+		/** The legacy writer never deleted a native nonzero handler just because a
+		 * source omitted it. Only a previous owned id or an explicit matching declaration
+		 * authorizes a nonzero script to participate in a replacement group.
+		 */
+		bool CheckEventOwnership(UNiagaraSystem* System, const FPlan& Plan, FDiagnosticSink& Diagnostics)
+		{
+			TOptional<FPlanDigest> Previous;
+			bool bCheckedStamp = false;
+			for (const FPlannedEmitter& Receiver : Plan.Emitters)
+			{
+				if (Receiver.Parent) { continue; } // Native overrides start from a fresh parent snapshot.
+				const auto* Handle = System->GetEmitterHandles().FindByPredicate(
+					[&](const FNiagaraEmitterHandle& Candidate) { return Candidate.GetName() == Receiver.Name; });
+				const auto* Data = Handle ? Handle->GetEmitterData() : nullptr;
+				if (!Data) { continue; }
+				for (const auto& Existing : Data->EventHandlerScriptProps)
+				{
+					const FGuid Id = Existing.Script ? Existing.Script->GetUsageId() : FGuid();
+					if (!Id.IsValid() || Receiver.EventHandlers.ContainsByPredicate(
+						[Id](const FPlannedEventHandler& Handler) { return Handler.Spec.UsageId == Id; }))
+					{
+						continue;
+					}
+					if (!bCheckedStamp)
+					{
+						bCheckedStamp = true;
+						FProvenanceStamp Stamp;
+						FPlanDigest Digest;
+						FString Error;
+						if (FProvenance::Read(System, Stamp) && !Stamp.PlanDigest.IsEmpty()
+							&& FPlanDigest::FromJson(Stamp.PlanDigest, Digest, Error) && Digest.Version == FPlanDigest::CurrentVersion)
+						{
+							Previous.Emplace(MoveTemp(Digest));
+						}
+					}
+					const FEmitterDigest* OldEmitter = Previous ? Previous->Emitters.Find(Receiver.Name.ToString()) : nullptr;
+					const FString Prefix = MakeEventStackKey(Id, FNiagaraAdapter::ScriptNameForStack(EStackKind::EventHandler)) + TEXT("|");
+					bool bKnown = false;
+					if (OldEmitter)
+					{
+						for (const auto& Pair : OldEmitter->AuxNodeNames)
+						{
+							if (Pair.Key.StartsWith(Prefix)) { bKnown = true; break; }
+						}
+					}
+					if (!bKnown)
+					{
+						Diagnostics.Error(TEXT("DFX5203"), Receiver.Location, FString::Printf(
+							TEXT("Emitter '%s' contains native event '%s' with unclaimed id %s. Export and review the owning system before replacing its event group."),
+							*Receiver.Name.ToString(), *Existing.SourceEventName.ToString(), *Id.ToString()));
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+
 		/** The digest of a plan, with the node names a build recorded for it (none, for a comparison). */
 		FPlanDigest ComputePlanDigest(const FPlan& Plan, const FNodeNameTable& NodeNames)
 		{
@@ -5480,6 +5538,8 @@ namespace UE::DreamFX::Editor
 			Result.bSkipped = true;
 			return Result;
 		}
+
+		if (!bCreated && !CheckEventOwnership(System, Plan, Diagnostics)) { return Result; }
 
 		UE_LOG(LogDreamFX, Verbose, TEXT("PHASE ApplyPlan begin '%s'"), *Plan.FullAssetPath);
 
