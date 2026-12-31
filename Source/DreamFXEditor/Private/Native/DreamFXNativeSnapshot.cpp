@@ -6,6 +6,8 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Misc/SecureHash.h"
+#include "NiagaraDataInterface.h"
+#include "NiagaraEffectType.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraGraph.h"
@@ -19,6 +21,7 @@
 #include "Serialization/JsonSerializer.h"
 #include "UObject/MetaData.h"
 #include "UObject/Package.h"
+#include "UObject/UObjectHash.h"
 
 namespace UE::DreamFX::Editor::NativeScopes
 {
@@ -73,7 +76,10 @@ namespace UE::DreamFX::Editor::NativeScopes
 		const TArray<uint8>& Bytes = Store.GetParameterDataArray();
 		if (Var.IsUObject() || Var.IsDataInterface())
 		{
+			const UObject* Object = Var.IsDataInterface() ? static_cast<UObject*>(Store.GetDataInterface(Var.Offset))
+				: Store.GetUObject(Var.Offset).Get();
 			Out->SetStringField(TEXT("storage"), TEXT("object"));
+			Out->SetStringField(TEXT("object"), GetPathNameSafe(Object));
 			return;
 		}
 		const int32 Size = Var.GetSizeInBytes();
@@ -172,6 +178,8 @@ namespace UE::DreamFX::Editor::NativeScopes
 			{
 				if (!Node) { Block(TEXT("Missing graph node.")); continue; }
 				State += Node->NodeGuid.ToString() + Node->GetClass()->GetName() + Node->NodeComment;
+				State += FString::Printf(TEXT(":%g,%g:%d"), double(Node->GetNodePosX()), double(Node->GetNodePosY()),
+					int32(Node->GetDesiredEnabledState()));
 				State += Compact(Properties(Node, Node->GetClass()));
 				if (UNiagaraNode* NiagaraNode = Cast<UNiagaraNode>(Node)) { State += NiagaraNode->GetChangeId().ToString(); }
 				if (UNiagaraNodeFunctionCall* Call = Cast<UNiagaraNodeFunctionCall>(Node))
@@ -409,6 +417,7 @@ namespace UE::DreamFX::Editor::NativeScopes
 		if (bManaged) { Source = FProvenance::DescribeSourceLocation(Provenance); }
 		FReader Reader(*this);
 		Reader.Observe(System);
+		Reader.Observe(System->GetEffectType());
 		Reader.Add(TEXT("system"), TEXT("system"), System->GetName());
 		Reader.Add(TEXT("system/settings"), TEXT("settings"), TEXT("Settings")).Detail->SetObjectField(
 			TEXT("settings"), Properties(System, System->GetClass()));
@@ -421,6 +430,23 @@ namespace UE::DreamFX::Editor::NativeScopes
 		Reader.Stack(TEXT("system"), System->GetSystemSpawnScript(), TEXT("Constants."), false);
 		Reader.Stack(TEXT("system"), System->GetSystemUpdateScript(), TEXT("Constants."), false);
 		for (const FNiagaraEmitterHandle& Handle : System->GetEmitterHandles()) { Reader.Emitter(Handle); }
+		// Embedded data interfaces (including curve keys) and private graphs can
+		// change without changing the path of the reference on a stack node.
+		TArray<UObject*> Inner;
+		GetObjectsWithOuter(System, Inner, EGetObjectsFlags::IncludeNestedObjects, RF_Transient);
+		Inner.Sort([](const UObject& A, const UObject& B) { return A.GetPathName() < B.GetPathName(); });
+		for (UObject* Object : Inner)
+		{
+			if (const UNiagaraDataInterface* Interface = Cast<UNiagaraDataInterface>(Object))
+			{
+				Reader.State += Interface->GetPathName() + Compact(Properties(Interface, Interface->GetClass()));
+			}
+			else if (UNiagaraGraph* Graph = Cast<UNiagaraGraph>(Object))
+			{
+				const FString Owner = TEXT("system/private/") + Segment(Graph->GetPathName(System));
+				Reader.Graph(Graph, Owner);
+			}
+		}
 		Context = Digest(Reader.State);
 		Reader.State = Context + (bDirty ? TEXT(":1") : TEXT(":0"));
 		TSet<FString> Paths;

@@ -29,17 +29,20 @@ The inventory covers editable reflected settings, user parameters, emitter handl
 stack scripts including event and stage usage IDs, function calls on the parameter
 map chain, override pins, rapid iteration inputs, custom HLSL and renderers.
 A rapid iteration value can be shadowed by a pin. Read the pin before interpreting
-it. Object-valued parameters are identified by storage kind. This inventory is
+it. Object-valued parameters include their storage kind and loaded reference. This inventory is
 for navigation and conflict checks. It cannot reconstruct an arbitrary system.
 
 Revisions are scoped to one project and editor session. Their input includes the
 loaded object, the inspected state of **all** rows, graph and pin data, package
-dirtiness, disk content and directly referenced module and parent packages.
+dirtiness, disk content including package sidecars, embedded curves, private graphs
+and directly referenced module, Effect Type and parent packages.
 The response budget and display offset never enter the revision.
 Changes outside the selected row can invalidate it. Re-read after a conflict,
 an editor restart, a reload or a graph rebuild.
 
-Run `DreamFX.Native.Scopes.Read` after building the plugin's CheatSheet sample.
+After building the plugin's CheatSheet sample, run `DreamFX.Native.Scopes.Read`
+and `DreamFX.Native.Scopes.Conflicts`. The latter duplicates a renderer and
+changes only the end of a long HLSL body on a private fixture.
 
 ## Review one Gravity literal on a draft
 

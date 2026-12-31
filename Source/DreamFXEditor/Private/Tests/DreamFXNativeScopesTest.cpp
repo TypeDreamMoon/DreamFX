@@ -6,6 +6,11 @@
 #include "Misc/ScopeExit.h"
 #include "Native/DreamFXNativeScopes.h"
 #include "Native/DreamFXNativeSnapshot.h"
+#include "NiagaraEmitter.h"
+#include "NiagaraEmitterHandle.h"
+#include "NiagaraGraph.h"
+#include "NiagaraRendererProperties.h"
+#include "NiagaraScriptSource.h"
 #include "NiagaraSystem.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
@@ -138,6 +143,83 @@ bool FDreamFXNativeScopeDraftTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("draft has edited value"), Draft->GetObjectField(TEXT("detail"))->GetStringField(TEXT("value")),
 		FString(TEXT("(0, 0, -450)")));
 	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXNativeScopeConflictTest,
+	"DreamFX.Native.Scopes.Conflicts",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXNativeScopeConflictTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	using namespace UE::DreamFX::Editor::NativeScopes;
+	UNiagaraSystem* Sample = LoadObject<UNiagaraSystem>(nullptr,
+		TEXT("/DreamFX/CheatSheet/NS_CheatSheetSparks.NS_CheatSheetSparks"));
+	if (!TestNotNull(TEXT("build the sample first"), Sample)) { return false; }
+	UPackage* Package = CreatePackage(*(TEXT("/Temp/DreamFXConflict_") + FGuid::NewGuid().ToString()));
+	TStrongObjectPtr<UNiagaraSystem> System(DuplicateObject<UNiagaraSystem>(Sample, Package, TEXT("NS_Conflict")));
+	if (!TestNotNull(TEXT("isolated fixture"), System.Get())) { return false; }
+	System->ClearFlags(RF_Public | RF_Standalone);
+	ON_SCOPE_EXIT { Package->SetDirtyFlag(false); };
+	FProvenance::Clear(System.Get());
+	if (!TestEqual(TEXT("fixture has one emitter"), System->GetEmitterHandles().Num(), 1)) { return false; }
+	const FNiagaraEmitterHandle& Handle = System->GetEmitterHandles()[0];
+	const FVersionedNiagaraEmitter Instance = Handle.GetInstance();
+	const FVersionedNiagaraEmitterData* Data = Handle.GetEmitterData();
+	if (!Data || !Data->GetRenderer(0) || !Instance.Emitter || !Instance.Emitter->IsIn(System.Get()))
+	{
+		AddError(TEXT("Expected a local emitter with a renderer."));
+		return false;
+	}
+	UNiagaraRendererProperties* Second = Data->GetRenderer(0)->StaticDuplicateWithNewMergeId(Instance.Emitter);
+	Instance.Emitter->AddRenderer(Second, Instance.Version);
+	const FObject Request = MakeShared<FJsonObject>();
+	Request->SetStringField(TEXT("asset"), System->GetPathName());
+	Request->SetStringField(TEXT("action"), TEXT("readScope"));
+	Request->SetStringField(TEXT("scope"), Second->GetClass()->GetName());
+	FString Error;
+	const FObject Ambiguous = MakeShared<FJsonObject>();
+	TestFalse(TEXT("same renderer class is ambiguous"), RunNativeScope(Request, Ambiguous, Error));
+	const TArray<TSharedPtr<FJsonValue>>* Paths = nullptr;
+	if (!TestTrue(TEXT("both renderers listed"), Ambiguous->TryGetArrayField(TEXT("candidates"), Paths)
+		&& Paths && Paths->Num() == 2 && (*Paths)[0]->AsString() != (*Paths)[1]->AsString())) { return false; }
+	for (const TSharedPtr<FJsonValue>& Path : *Paths)
+	{
+		Request->SetStringField(TEXT("scope"), Path->AsString());
+		if (!RunNativeScope(Request, MakeShared<FJsonObject>(), Error)) { AddError(Error); return false; }
+	}
+
+	UNiagaraScriptSource* Source = Cast<UNiagaraScriptSource>(Data->GraphSource);
+	if (!Source || !Source->NodeGraph || !Source->NodeGraph->IsIn(System.Get()))
+	{
+		AddError(TEXT("Expected local graph."));
+		return false;
+	}
+	for (UEdGraphNode* Node : Source->NodeGraph->Nodes)
+	{
+		const FStrProperty* Hlsl = Node ? FindFProperty<FStrProperty>(Node->GetClass(), TEXT("CustomHlsl")) : nullptr;
+		if (!Hlsl) { continue; }
+		const FString Body = Hlsl->GetPropertyValue_InContainer(Node) + FString::ChrN(20000, TEXT(' '));
+		Hlsl->SetPropertyValue_InContainer(Node, Body + TEXT("// A"));
+		Request->SetStringField(TEXT("scope"), TEXT("Gravity"));
+		const FObject Gravity = MakeShared<FJsonObject>();
+		if (!RunNativeScope(Request, Gravity, Error)) { AddError(Error); return false; }
+		Request->SetStringField(TEXT("scope"), TEXT("system"));
+		Request->SetStringField(TEXT("action"), TEXT("outline"));
+		const FObject Outline = MakeShared<FJsonObject>();
+		if (!RunNativeScope(Request, Outline, Error)) { AddError(Error); return false; }
+		TestTrue(TEXT("long HLSL stays out of the outline"), FTCHARToUTF8(*Compact(Outline)).Length() <= 16384);
+		Hlsl->SetPropertyValue_InContainer(Node, Body + TEXT("// B"));
+		Request->SetStringField(TEXT("scope"), Gravity->GetStringField(TEXT("scope")));
+		Request->SetStringField(TEXT("action"), TEXT("previewEdit"));
+		Request->SetStringField(TEXT("value"), TEXT("(0, 0, -430)"));
+		Request->SetStringField(TEXT("revision"), Gravity->GetStringField(TEXT("revision")));
+		TestFalse(TEXT("changed tail invalidates another row"), RunNativeScope(Request, MakeShared<FJsonObject>(), Error));
+		TestTrue(TEXT("requires a fresh read"), Error.Contains(TEXT("Revision conflict")));
+		return true;
+	}
+	AddError(TEXT("Expected the CheatSheet HLSL node."));
+	return false;
 }
 
 #endif
