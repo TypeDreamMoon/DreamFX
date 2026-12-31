@@ -2338,7 +2338,7 @@ namespace UE::DreamFX::Editor
 						// name would silently become one stage holding whichever stack ran last.
 						if (Planned.SimulationStages.ContainsByPredicate(
 							[&Stack](const FPlannedSimulationStage& Existing)
-							{ return Existing.Spec.Name == Stack.Stage.Name; }))
+							{ return FName(*Existing.Spec.Name) == FName(*Stack.Stage.Name); }))
 						{
 							Diagnostics.Error(TEXT("DFX5032"), Stack.Location,
 								FString::Printf(TEXT("Emitter '%s' declares two Stage blocks named '%s'. Stages are identified by name; rename one."),
@@ -3314,8 +3314,9 @@ namespace UE::DreamFX::Editor
 					const FString AuxKey = MakeStageStackKey(Index, Stage.Stack.ScriptName);
 					const FStackDigest StackDigest = DigestStack(Stage.Stack, Dependencies,
 						NodeNames.Find(EmitterStackKey(Emitter.Name, AuxKey)));
-					Stages.Add(DescribeStageSpec(Stage.Spec) + TEXT("|") + DescribeStack(StackDigest));
-					Out.AuxNodeNames.Add(AuxKey, StackDigest.NodeNames);
+					const FString BodyHash = HashSourceText(DescribeStageSpec(Stage.Spec) + TEXT("|") + DescribeStack(StackDigest));
+					Stages.Add(BodyHash);
+					Out.AuxNodeNames.Add(TEXT("stage:") + BodyHash, StackDigest.NodeNames);
 				}
 				Out.SimulationStages = HashSourceText(FString::Join(Stages, TEXT("\n")));
 
@@ -4461,17 +4462,54 @@ namespace UE::DreamFX::Editor
 			{
 				const FStackAddress EmitterAddress = SystemAddress.WithEmitter(Emitter.Name);
 
-				if (!IsWhole(Emitter.Name) && !(ChangeOf(Emitter.Name) != nullptr && ChangeOf(Emitter.Name)->bSimulationStages))
+				if (!IsWhole(Emitter.Name))
 				{
-					const FEmitterDigest* OldEmitter = Old->Emitters.Find(Emitter.Name.ToString());
-					for (int32 StageIndex = 0; StageIndex < Emitter.SimulationStages.Num(); ++StageIndex)
+					const FEmitterDigest* Previous = Old->Emitters.Find(Emitter.Name.ToString());
+					const FEmitterChange* Change = ChangeOf(Emitter.Name);
+					const bool bChanged = Change && Change->bSimulationStages;
+					int32 OldCount = 0;
+					if (Previous)
 					{
-						const FPlannedStack& Stack = Emitter.SimulationStages[StageIndex].Stack;
-						const FString AuxKey = MakeStageStackKey(StageIndex, Stack.ScriptName);
-						RecordKeptAuxStack(EmitterAddress, Stack, OldEmitter != nullptr ? OldEmitter->AuxNodeNames.Find(AuxKey) : nullptr,
-							OutModuleLocations, OutDeclared, OutNodeNames.Add(EmitterStackKey(Emitter.Name, AuxKey)));
+						for (const auto& Pair : Previous->AuxNodeNames)
+						{
+							if (Pair.Key.StartsWith(TEXT("stage:"))) { ++OldCount; }
+						}
 					}
-					continue;
+					bool bReuse = Previous && OldCount == Emitter.SimulationStages.Num();
+					TArray<FName> Order;
+					TArray<const TArray<FString>*> SavedNames;
+					for (const FPlannedSimulationStage& Stage : Emitter.SimulationStages)
+					{
+						if (!bReuse) { break; }
+						const FString Key = TEXT("stage:") + HashSourceText(DescribeStageSpec(Stage.Spec) + TEXT("|")
+							+ DescribeStack(DigestStack(Stage.Stack, Plan.Dependencies, nullptr)));
+						const TArray<FString>* Names = Previous->AuxNodeNames.Find(Key);
+						bReuse = Names && Names->Num() == Stage.Stack.Modules.Num();
+						Order.Add(FName(*Stage.Spec.Name));
+						SavedNames.Add(Names);
+					}
+					if (!bChanged && !bReuse)
+					{
+						Diagnostics.Error(TEXT("DFX5032"), Emitter.Location, TEXT("Missing previous stage identity or module names."));
+						return false;
+					}
+					if (bReuse)
+					{
+						Errors.Reset();
+						if (bChanged && !FNiagaraAdapter::ReorderSimulationStages(EmitterAddress, Order, Errors))
+						{
+							ReportAdapterErrors(Errors, TEXT("DFX5032"), Emitter.Location, Diagnostics);
+							return false;
+						}
+						for (int32 Index = 0; Index < Emitter.SimulationStages.Num(); ++Index)
+						{
+							const FPlannedStack& Stack = Emitter.SimulationStages[Index].Stack;
+							const FString Key = MakeStageStackKey(Index, Stack.ScriptName);
+							RecordKeptAuxStack(EmitterAddress, Stack, SavedNames[Index], OutModuleLocations, OutDeclared,
+								OutNodeNames.Add(EmitterStackKey(Emitter.Name, Key)));
+						}
+						continue;
+					}
 				}
 
 				// Read off the live emitter rather than the source Settings: a `from` emitter can be

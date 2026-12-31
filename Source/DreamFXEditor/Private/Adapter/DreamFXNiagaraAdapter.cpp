@@ -6101,6 +6101,83 @@ namespace UE::DreamFX::Editor
 		return true;
 	}
 
+	bool FNiagaraAdapter::ReorderSimulationStages(const FStackAddress& EmitterAddress,
+		const TArray<FName>& Order, TArray<FString>& OutErrors)
+	{
+		UNiagaraSystem* System = EmitterAddress.System;
+		const FNiagaraEmitterHandle* Handle = System
+			? HandleForName(System, EmitterAddress.EmitterName.ToString()) : nullptr;
+		const FVersionedNiagaraEmitterData* Data = Handle ? Handle->GetEmitterData() : nullptr;
+		UNiagaraGraph* Graph = GraphForAddress(EmitterAddress);
+		if (!Data || !Graph || Data->GetParent().Emitter || Data->GetSimulationStages().Num() != Order.Num())
+		{
+			OutErrors.Add(TEXT("Stage reorder requires a complete, non-inherited emitter with the same stages."));
+			return false;
+		}
+
+		TSet<FGuid> Ids;
+		TMap<FName, UNiagaraSimulationStageBase*> Remaining;
+		for (UNiagaraSimulationStageBase* Stage : Data->GetSimulationStages())
+		{
+			if (!Stage || !Stage->Script || !Stage->Script->GetUsageId().IsValid()
+				|| Stage->Script->GetUsage() != ENiagaraScriptUsage::ParticleSimulationStageScript
+				|| Remaining.Contains(Stage->SimulationStageName) || Ids.Contains(Stage->Script->GetUsageId()))
+			{
+				OutErrors.Add(TEXT("Stage reorder found a missing or ambiguous stage name or script."));
+				return false;
+			}
+			Remaining.Add(Stage->SimulationStageName, Stage);
+			Ids.Add(Stage->Script->GetUsageId());
+		}
+		for (const UEdGraphNode* Node : Graph->Nodes)
+		{
+			const UNiagaraNodeOutput* Output = Cast<UNiagaraNodeOutput>(Node);
+			if (Output && Output->GetUsage() == ENiagaraScriptUsage::ParticleSimulationStageScript
+				&& !Ids.Remove(Output->GetUsageId()))
+			{
+				OutErrors.Add(TEXT("Stage reorder found an unmatched graph output."));
+				return false;
+			}
+		}
+		if (!Ids.IsEmpty())
+		{
+			OutErrors.Add(TEXT("Stage reorder found a missing graph output."));
+			return false;
+		}
+		TArray<UNiagaraSimulationStageBase*> Target;
+		for (FName Name : Order)
+		{
+			UNiagaraSimulationStageBase* Stage = nullptr;
+			if (!Remaining.RemoveAndCopyValue(Name, Stage))
+			{
+				OutErrors.Add(TEXT("Stage reorder cannot identify ") + Name.ToString());
+				return false;
+			}
+			Target.Add(Stage);
+		}
+
+		const FVersionedNiagaraEmitter Instance = Handle->GetInstance();
+		FEpochGuard Epoch(System);
+		DropSharedContext(System);
+		System->Modify();
+		Instance.Emitter->Modify();
+		// The prefix is already final, so each move goes to a lower index. The
+		// engine interprets the target as an insertion point before removal.
+		for (int32 Index = 0; Index < Target.Num(); ++Index)
+		{
+			if (Data->GetSimulationStages()[Index] != Target[Index])
+			{
+				Instance.Emitter->MoveSimulationStageToIndex(Target[Index], Index, Instance.Version);
+			}
+		}
+		if (Data->GetSimulationStages() != Target)
+		{
+			OutErrors.Add(TEXT("Niagara did not retain the requested stage order."));
+			return false;
+		}
+		return true;
+	}
+
 	bool FNiagaraAdapter::RemoveUndeclaredSimulationStages(const FStackAddress& EmitterAddress,
 		const TArray<FName>& DeclaredNames, int32& OutRemoved, TArray<FString>& OutErrors)
 	{

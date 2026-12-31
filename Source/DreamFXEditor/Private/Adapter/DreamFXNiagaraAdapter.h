@@ -1157,6 +1157,10 @@ namespace UE::DreamFX::Editor
 		static bool EndSimulationStageEdit(const FStackAddress& EmitterAddress,
 			const UE::DreamFX::FSimulationStageSpec& Spec, TArray<FString>& OutErrors);
 
+		/** Move existing stages only after matching all named scripts and outputs one-to-one. */
+		static bool ReorderSimulationStages(const FStackAddress& EmitterAddress, const TArray<FName>& Order,
+			TArray<FString>& OutErrors);
+
 		/**
 		 * Removes stages the source no longer declares, so a deleted Stage block actually deletes.
 		 * Each removal parks the stage on the zero id first, clears its stack (the module nodes hang

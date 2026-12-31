@@ -165,6 +165,22 @@ bool FDreamFXSimStageZeroUsageIdProbe::RunTest(const FString& Parameters)
 		TestTrue(TEXT("StageB off the zero id"), Stages[1].ScriptUsageId != FGuid());
 		TestNotEqual(TEXT("distinct durable ids"), Stages[0].ScriptUsageId, Stages[1].ScriptUsageId);
 		TestEqual(TEXT("StageB iteration count"), Stages[1].NumIterationsText, FString(TEXT("4")));
+
+		const FGuid FirstId = Stages[0].ScriptUsageId;
+		const FGuid SecondId = Stages[1].ScriptUsageId;
+		const FName A(*SpecA.Name), B(*SpecB.Name);
+		TArray<FString> Refusal;
+		TestFalse(TEXT("duplicate stage addresses refused"),
+			FNiagaraAdapter::ReorderSimulationStages(Emitter, { A, A }, Refusal));
+		TestFalse(TEXT("ambiguous order explained"), Refusal.IsEmpty());
+		if (!TestTrue(TEXT("valid reorder after refusal"), FNiagaraAdapter::ReorderSimulationStages(Emitter, { B, A }, Errors))
+			|| !TestTrue(TEXT("read reordered stages"), FNiagaraAdapter::GetEmitterSimulationStages(Emitter, Stages, Errors))
+			|| !TestEqual(TEXT("still two stages after reorder"), Stages.Num(), 2)) { return false; }
+		TestEqual(TEXT("B keeps script id"), Stages[0].ScriptUsageId, SecondId);
+		TestEqual(TEXT("B keeps iterations"), Stages[0].NumIterationsText, FString(TEXT("4")));
+		TestEqual(TEXT("A keeps script id"), Stages[1].ScriptUsageId, FirstId);
+		if (!TestTrue(TEXT("restore stage order"),
+			FNiagaraAdapter::ReorderSimulationStages(Emitter, { A, B }, Errors))) { return false; }
 	}
 
 	// Risk: a re-idded stage script must survive the compiler (VM half; GPU shaders are an

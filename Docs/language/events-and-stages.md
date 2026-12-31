@@ -77,6 +77,10 @@ Emitter Fluid
 A stage is a particle stack that runs **after** `ParticleUpdate`, on a GPU emitter
 (`SimTarget = GPU`; a CPU emitter with a `Stage` block is
 [DFX5033](../diagnostics/DFX5xxx.md#dfx5033)). **Declaration order is run order.**
+Moving entire stages without changing their configuration or body lets an incremental build move
+the existing stages. The check includes static switches, disabled modules, script versions and
+input values. A missing or ambiguous live script or graph output disqualifies that shortcut.
+Native children return to the parent baseline before applying stage overrides.
 
 | Header argument | Meaning |
 | --- | --- |
