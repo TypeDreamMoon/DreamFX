@@ -33,12 +33,19 @@ the same object through `FCompileStateInfo::Validation.ToJson()`.
 | `shaderMap` | Finished, valid and complete compute maps covering the active permutations and matching the script and target. |
 | `gpuScripts` | Per-emitter script path, HLSL character count, target platform, permutation count, checks, raw errors and warnings. Niagara may spell an error as `err0r`. |
 | `gpuScripts[].idMismatches` | Which target, shader resource or map ID comparisons failed against the installed VM. |
+| `gpuScripts[].initialIdMismatches` | First-pass differences if Niagara recompiled the affected scripts against settled parameters. Final map checks remain mandatory. |
 | `gpuScripts[].diagnosticRetry` | A strict check with valid translation, a failed map and no compiler text can ask Niagara to compile the same HLSL on a separate resource. `RecoveredErrors` identifies the additional diagnostics. A retry can never turn the original failure into success. |
 | `disabledGpuEmitters` | Handles deliberately excluded from the GPU checks. |
 | `executableErrors` | Missing, stale or failed scripts, with owner and available messages. |
 | `newShaderErrors` | Present when a comparable pre-edit snapshot was supplied. Compares the owner, script and exact message, preserving duplicate counts. Even an unchanged error still fails the strict check. |
 | `materials`, `unreadyMaterials` | Readiness of the authored GPU renderer materials sampled on the game thread. Pending materials can outlive a successful compute compile. Runtime material bindings need a live capture. |
 | `frame` | Always `NotRun` in this compile report. Use [visual regression](visual-regression.md) for rendered frames and motion. |
+
+Niagara's asynchronous compiler can request a map before applying rapid-iteration parameters,
+then compute the installed script ID after applying them. When a complete, error-free map
+has a different ID but the shader resource matches the installed VM, DreamFX requests one
+more compile for the affected scripts. It keeps the first comparison and runs the full
+checks again. The separate diagnostic retry for a failed map can only supply error text.
 
 `Passed` and `Failed` are observations. `NotRun`, `NotApplicable`, `Unavailable`, `Pending`
 and `TimedOut` preserve why a pass could not be established. The strict wait polls outstanding

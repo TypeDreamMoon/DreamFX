@@ -100,8 +100,15 @@ function Invoke-GpuCase {
             throw "$Name did not attribute the compute script. See $log"
         }
         if ($ExpectedMap -eq 'Passed' -and (!$report.target -or !$row.valid -or !$row.complete -or !$row.current -or
-            !$row.finished -or $row.permutations -lt 1 -or $row.platform -ne $report.target -or $row.errors.Count)) {
+            !$row.finished -or $row.permutations -lt 1 -or $row.platform -ne $report.target -or $row.errors.Count -or
+            $row.idMismatches.Count -ne 0)) {
             throw "$Name lacks a complete, current target ShaderMap. See $log"
+        }
+        if ($row.initialIdMismatches.Count) {
+            if ($ExpectedMap -ne 'Passed' -or $row.initialIdMismatches -notcontains 'map.resource') {
+                throw "$Name unexpectedly retried a failed compute script. See $log"
+            }
+            Write-Host "S03 $Name converged after $($row.initialIdMismatches -join ', ')"
         }
         if ($Symbol) {
             $other = if ($Symbol -ceq 'DfxMissingAlpha') { 'DfxMissingBravo' } else { 'DfxMissingAlpha' }
