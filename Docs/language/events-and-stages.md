@@ -158,4 +158,7 @@ scales. Asset facts include the native configuration and separate rapid iteratio
 facts by script order. Run `DreamFX.Events.Pair` for the CPU simulation. It expects the first
 batch of three events to spawn nine particles, then twelve after changing and reordering the
 second handler, then three after removing it. `DreamFX.Incremental.Equivalence.Relay` adds
-saved-package reloads and compares incremental writes to full builds.
+saved-package reloads and compares incremental writes to full builds. `DreamFX.Events.Routes`
+covers the self token, two emitters raising the same event, a renamed source, a disabled module
+and the standalone export gap. Disabling a module only skips that call. A handler configured
+to spawn particles can still spawn them even when its module is disabled.
