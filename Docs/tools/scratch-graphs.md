@@ -77,3 +77,17 @@ For branches the reader validates persistent port identities, declaration counts
 option ranges before compiling. Both hidden and visible values are retained.
 `DreamFX.Native.Graphs.BranchDefaults` uses a native Boolean NOT operation and changes a
 Boolean static switch while checking independent values on the two branches.
+
+## Functions and dynamic inputs
+
+Native Function Call nodes retain the selected script version and the original
+signature. The catalog resolves private dependencies by owner and name before
+compiling callers. An emitter can refer to its own scripts or to system scripts.
+An unavailable version, a cycle or a reference to a sibling emitter is an error.
+Variable bindings on private callees are resolved against their new metadata.
+Function input refresh has a four-pass limit. Unexpected changes to hidden ports
+or their defaults fail post-compile comparison.
+
+`DreamFX.Native.Graphs.PrivateFunction` exercises a forward call to a private
+function with a Boolean switch, a self-cycle, a bad owner and recovery.
+A dynamic input is also part of the four-generation package test.

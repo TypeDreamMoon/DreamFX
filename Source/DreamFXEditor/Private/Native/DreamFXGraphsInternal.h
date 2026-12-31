@@ -14,6 +14,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 
 	FString Compact(const FObject& Object);
 	bool Supported(const FString& ClassPath);
+	void BindingTokens(const UNiagaraGraph& Graph, const FString& Identity, TMap<FGuid, FString>& Out);
 	bool Include(const FProperty& Property);
 	UScriptStruct* VersionSchema(const UNiagaraScript& Script);
 

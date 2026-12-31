@@ -6,6 +6,8 @@
 #include "EdGraph/EdGraphPin.h"
 #include "NiagaraGraph.h"
 #include "NiagaraNodeOp.h"
+#include "NiagaraNodeFunctionCall.h"
+#include "NiagaraSystem.h"
 #include "NiagaraNodeOutput.h"
 #include "NiagaraScript.h"
 #include "NiagaraScriptSource.h"
@@ -155,6 +157,65 @@ bool FDreamFXGraphBranches::RunTest(const FString& Parameters)
 			TestTrue(Kind + TEXT(" restored"), bFound);
 		}
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXGraphPrivateCall,
+	"DreamFX.Native.Graphs.PrivateFunction",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXGraphPrivateCall::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	auto* System = NewObject<UNiagaraSystem>();
+	FGCObjectScopeGuard Guard(System);
+	auto* Caller = NewObject<UNiagaraScript>(System, TEXT("Compute"));
+	auto* Callee = NewObject<UNiagaraScript>(System, TEXT("Gain"));
+	System->ScratchPadScripts = { Caller, Callee }; // forward reference
+	auto* Child = BranchTests::Function(*Callee);
+	auto* Switch = BranchTests::Branch(*Child, TEXT("StaticSwitch"));
+	if (!TestNotNull(TEXT("native branch"), Switch) || !Switch->GetOutputPin(0)) { return false; }
+	Switch->GetInputPin(0)->DefaultValue = TEXT("8.0");
+	Switch->GetInputPin(1)->DefaultValue = TEXT("15.0");
+	Switch->GetOutputPin(0)->MakeLinkTo(BranchTests::Output(*Child)->GetInputPin(0));
+	Child->NotifyGraphChanged();
+	auto* Root = BranchTests::Function(*Caller);
+	FGraphNodeCreator<UNiagaraNodeFunctionCall> Creator(*Root);
+	auto* Call = Creator.CreateNode();
+	Call->FunctionScript = Callee;
+	Creator.Finalize();
+	if (!Call->GetOutputPin(0)) { AddError(TEXT("No function output.")); return false; }
+	Call->GetOutputPin(0)->MakeLinkTo(BranchTests::Output(*Root)->GetInputPin(0));
+	Root->NotifyGraphChanged();
+
+	FString Error;
+	const auto Input = MakeShared<FJsonObject>();
+	if (!ReadScratchGraphs(*System, Input, Error)) { AddError(Error); return false; }
+	const auto& Entries = Input->GetArrayField(TEXT("graphs"));
+	if (!TestEqual(TEXT("two private functions"), Entries.Num(), 2)) { return false; }
+	TSharedPtr<FJsonObject> Properties;
+	for (const auto& Row : Entries[0]->AsObject()->GetObjectField(TEXT("graph"))->GetArrayField(TEXT("nodes")))
+	{
+		const auto& Fields = Row->AsObject()->GetObjectField(TEXT("properties"));
+		if (Fields->HasField(TEXT("FunctionScript"))) { Properties = Fields; }
+	}
+	if (!Properties) { AddError(TEXT("Missing function reference.")); return false; }
+	const FString PrivatePath = Properties->GetStringField(TEXT("FunctionScript"));
+	TestEqual(TEXT("scope in call target"), PrivatePath, FString(TEXT("private:system/Gain")));
+	auto Request = MakeShared<FJsonObject>();
+	Request->SetStringField(TEXT("action"), TEXT("restoreGraphs"));
+	Request->SetObjectField(TEXT("catalog"), Input);
+	Properties->SetStringField(TEXT("FunctionScript"), TEXT("private:system/Compute"));
+	TestFalse(TEXT("self-cycle rejected"), RunGraphAction(Request, MakeShared<FJsonObject>(), Error));
+	TestTrue(TEXT("cycle explained"), Error.Contains(TEXT("Cycle")));
+	Properties->SetStringField(TEXT("FunctionScript"), TEXT("private:emitter:Other/Gain"));
+	TestFalse(TEXT("no global short name fallback"), RunGraphAction(Request, MakeShared<FJsonObject>(), Error));
+	TestTrue(TEXT("scope explained"), Error.Contains(TEXT("out-of-scope")));
+	Properties->SetStringField(TEXT("FunctionScript"), PrivatePath);
+	const auto Result = MakeShared<FJsonObject>();
+	if (!RunGraphAction(Request, Result, Error)) { AddError(Error); return false; }
+	TestTrue(TEXT("private reference and switch pins intact"),
+		FJsonValue::CompareEqual(*Input->TryGetField(TEXT("graphs")), *Result->TryGetField(TEXT("graphs"))));
 	return true;
 }
 

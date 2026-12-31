@@ -6,6 +6,8 @@
 #include "NiagaraEmitter.h"
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraScript.h"
+#include "NiagaraScriptSource.h"
+#include "NiagaraGraph.h"
 #include "NiagaraSystem.h"
 #include "NiagaraSystemFactoryNew.h"
 #include "UObject/StrongObjectPtr.h"
@@ -79,23 +81,61 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 
 	static bool Rebuild(TArray<FDeclaration>& Declarations, FString& Error)
 	{
-		for (FDeclaration& Decl : Declarations)
+		TArray<FDeclaration*> Pending;
+		for (FDeclaration& Decl : Declarations) { Pending.Add(&Decl); }
+		TArray<FDeclaration*> Ready;
+		while (Pending.Num())
 		{
-			for (const FDeclaration& Peer : Declarations)
+			const int32 Previous = Pending.Num();
+			for (int32 I = Pending.Num() - 1; I >= 0; --I)
 			{
-				if (&Peer != &Decl && (Peer.Owner == Decl.Owner || Peer.Owner == TEXT("system")))
+				FDeclaration& Decl = *Pending[I];
+				const TSharedPtr<FJsonObject>* Graph = nullptr;
+				const FArray* Nodes = nullptr;
+				if (!Decl.Document->TryGetObjectField(TEXT("graph"), Graph) || !(*Graph)->TryGetArrayField(TEXT("nodes"), Nodes))
 				{
-					Decl.Writer.Scripts.Add(Peer.Identity, Peer.Script);
+					Error = Decl.Identity + TEXT(" needs a full graph, not an outline.");
+					return false;
 				}
+				bool bWaiting = false;
+				for (const auto& Row : *Nodes)
+				{
+					const TSharedPtr<FJsonObject>* Props = nullptr;
+					FString Ref;
+					if (!Row || Row->Type != EJson::Object || !Row->AsObject()->TryGetObjectField(TEXT("properties"), Props)
+						|| !(*Props)->TryGetStringField(TEXT("FunctionScript"), Ref) || !Ref.StartsWith(TEXT("private:"))) { continue; }
+					FDeclaration* Peer = Declarations.FindByPredicate([&](const FDeclaration& Item) { return Item.Identity == Ref; });
+					if (!Peer || (Decl.Owner != Peer->Owner && Peer->Owner != TEXT("system")))
+					{
+						Error = Decl.Identity + TEXT(" has a missing or out-of-scope reference to ") + Ref;
+						return false;
+					}
+					if (!Ready.Contains(Peer)) { bWaiting = true; break; }
+					Decl.Writer.Scripts.Add(Peer->Identity, Peer->Script);
+					auto* Source = Cast<UNiagaraScriptSource>(Peer->Script->GetLatestSource());
+					TMap<FGuid, FString> Bindings;
+					BindingTokens(*Source->NodeGraph, Peer->Identity, Bindings);
+					for (const auto& Pair : Bindings) { Decl.Writer.Tokens.Add(Pair.Value, Pair.Key); }
+				}
+				if (bWaiting) { continue; }
+				if (!Decl.Writer.Populate(*Decl.Script, Decl.Document))
+				{
+					Error = Decl.Identity + TEXT(": ") + Decl.Writer.Error;
+					return false;
+				}
+				Ready.Add(&Decl);
+				Pending.RemoveAt(I);
 			}
-			if (!Decl.Writer.Populate(*Decl.Script, Decl.Document))
+			if (Pending.Num() == Previous)
 			{
-				Error = Decl.Identity + TEXT(": ") + Decl.Writer.Error;
+				Error = TEXT("Cycle in private script references:");
+				for (const auto* Item : Pending) { Error += TEXT(" ") + Item->Identity; }
 				return false;
 			}
 		}
-		for (FDeclaration& Decl : Declarations)
+		for (FDeclaration* Item : Ready)
 		{
+			FDeclaration& Decl = *Item;
 			if (!Decl.Writer.Check(*Decl.Script, Decl.Document))
 			{
 				Error = Decl.Identity + TEXT(": ") + Decl.Writer.Error;

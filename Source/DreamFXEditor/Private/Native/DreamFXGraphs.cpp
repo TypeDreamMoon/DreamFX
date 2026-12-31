@@ -8,6 +8,7 @@
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraGraph.h"
 #include "NiagaraNodeOutput.h"
+#include "NiagaraNodeFunctionCall.h"
 #include "NiagaraScript.h"
 #include "NiagaraScriptSource.h"
 #include "NiagaraScriptVariable.h"
@@ -118,6 +119,19 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		return Result;
 	}
 
+	void BindingTokens(const UNiagaraGraph& Graph, const FString& Identity, TMap<FGuid, FString>& Out)
+	{
+		for (const auto& Pair : Graph.GetAllMetaData())
+		{
+			if (!Pair.Value) { continue; }
+			const FGuid Variable = Pair.Value->Metadata.GetVariableGuid();
+			if (!Variable.IsValid()) { continue; }
+			const FString Token = Identity.IsEmpty() ? Variable.ToString(EGuidFormats::Digits)
+				: TEXT("@dep/") + Identity + TEXT("/") + Key(Pair.Key);
+			if (!Out.Contains(Variable)) { Out.Add(Variable, Token); }
+		}
+	}
+
 	static void Describe(const UNiagaraGraph& Graph, FReadContext& Context, const FObject& Semantic,
 		const FObject& Result, bool bLayout)
 	{
@@ -135,6 +149,32 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 				Bind(Context, Var->Metadata.GetVariableGuid(), FString::Printf(TEXT("@v%d"), I));
 			}
 		}
+		for (const UEdGraphNode* Node : Nodes)
+		{
+			if (Node->GetClass() != UNiagaraNodeFunctionCall::StaticClass()) { continue; }
+			const auto* Call = CastChecked<UNiagaraNodeFunctionCall>(Node);
+			Context.Location = Scope + TEXT("/function/") + Call->GetFunctionName();
+			if (!Call->FunctionScript)
+			{
+				Context.Gap(TEXT("signature-only function needs a supported data interface"));
+				continue;
+			}
+			const auto* Target = Call->FunctionScript.Get();
+			if (Target->IsVersioningEnabled() != Call->SelectedScriptVersion.IsValid()
+				|| !Target->GetScriptData(Call->SelectedScriptVersion))
+			{
+				Context.Gap(TEXT("missing function version, resolve the script in Niagara"));
+				continue;
+			}
+			const auto* Source = Cast<UNiagaraScriptSource>(Target->GetSource(Call->SelectedScriptVersion));
+			if (!Source || !Source->NodeGraph)
+			{
+				Context.Gap(TEXT("missing function graph, mount the referenced dependency"));
+				continue;
+			}
+			BindingTokens(*Source->NodeGraph, Context.Scripts.FindRef(Target), Context.Tokens);
+		}
+		Context.Location = Scope;
 		for (int32 I = 0; I < Nodes.Num(); ++I)
 		{
 			const UEdGraphNode& Node = *Nodes[I];

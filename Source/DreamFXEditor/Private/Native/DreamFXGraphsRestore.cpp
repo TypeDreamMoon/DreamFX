@@ -6,6 +6,7 @@
 #include "NiagaraGraph.h"
 #include "NiagaraNodeCustomHlsl.h"
 #include "NiagaraNodeInput.h"
+#include "NiagaraNodeFunctionCall.h"
 #include "NiagaraNodeOutput.h"
 #include "NiagaraNodeOp.h"
 #include "UObject/UnrealType.h"
@@ -212,6 +213,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		}
 		else if (const auto* Hlsl = Cast<UNiagaraNodeCustomHlsl>(&Node))
 		{
+			if (Hlsl->FunctionScript) { return false; }
 			int32 In = 0, Out = 0;
 			for (const UEdGraphPin* Pin : Node.Pins)
 			{
@@ -225,6 +227,13 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 				}
 			}
 			return In == Hlsl->Signature.Inputs.Num() && Out == Hlsl->Signature.Outputs.Num();
+		}
+		else if (const auto* Call = Cast<UNiagaraNodeFunctionCall>(&Node))
+		{
+			const UNiagaraScript* Target = Call->FunctionScript.Get();
+			return Target && Target != &Script && Target->IsStandaloneScript()
+				&& Target->IsVersioningEnabled() == Call->SelectedScriptVersion.IsValid()
+				&& Target->GetScriptData(Call->SelectedScriptVersion) && Call->HasValidScriptAndGraph();
 		}
 		else if (const auto* Op = Cast<UNiagaraNodeOp>(&Node))
 		{
@@ -390,6 +399,22 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 
 	bool FWriteContext::Check(UNiagaraScript& Script, const FObject& Document)
 	{
+		auto* Source = Cast<UNiagaraScriptSource>(Script.GetLatestSource());
+		if (!Source || !Source->NodeGraph) { return Fail(TEXT("Missing rebuilt graph source.")); }
+		// Let Niagara resolve the actual switch inputs on calls, never silently replace hidden
+		// values. Re-export below checks the entire port set after each script has converged.
+		for (int32 Pass = 0; Pass < 4; ++Pass)
+		{
+			bool bChanged = false;
+			for (UEdGraphNode* Node : Source->NodeGraph->Nodes)
+			{
+				if (Node->GetClass() != UNiagaraNodeFunctionCall::StaticClass()) { continue; }
+				auto* Call = CastChecked<UNiagaraNodeFunctionCall>(Node);
+				if (Call->FunctionScript && static_cast<UNiagaraNode*>(Call)->RefreshFromExternalChanges()) { bChanged = true; }
+			}
+			if (!bChanged) { break; }
+			if (Pass == 3) { return Fail(TEXT("Function input refresh did not converge in four passes.")); }
+		}
 		Script.RequestCompile(FGuid(), true);
 		const ENiagaraScriptCompileStatus Status = Script.GetLastCompileStatus();
 		if ((Status != ENiagaraScriptCompileStatus::NCS_UpToDate && Status != ENiagaraScriptCompileStatus::NCS_UpToDateWithWarnings)

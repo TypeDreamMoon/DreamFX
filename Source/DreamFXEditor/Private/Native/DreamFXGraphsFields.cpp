@@ -25,6 +25,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			TEXT("/Script/NiagaraEditor.NiagaraNodeCustomHlsl"),
 			TEXT("/Script/NiagaraEditor.NiagaraNodeOutput"),
 			TEXT("/Script/NiagaraEditor.NiagaraNodeOp"),
+			TEXT("/Script/NiagaraEditor.NiagaraNodeFunctionCall"),
 			TEXT("/Script/NiagaraEditor.NiagaraNodeIf"),
 			TEXT("/Script/NiagaraEditor.NiagaraNodeStaticSwitch"),
 			TEXT("/Script/NiagaraEditor.NiagaraNodeSelect")

@@ -17,6 +17,10 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		if (Token.IsEmpty()) { Value.Invalidate(); return true; }
 		if (Token.StartsWith(TEXT("@")))
 		{
+			if (Token.StartsWith(TEXT("@dep/")) && !Tokens.Contains(Token))
+			{
+				return Fail(TEXT("Unknown private variable binding ") + Token);
+			}
 			FGuid& Local = Tokens.FindOrAdd(Token);
 			if (!Local.IsValid()) { Local = FGuid::NewGuid(); }
 			Value = Local;
