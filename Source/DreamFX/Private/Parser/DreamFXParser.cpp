@@ -818,6 +818,7 @@ namespace UE::DreamFX
 				}
 				Lexer.TryConsumeSymbol(TEXT(";"));
 
+				Parameter.EndOffset = Lexer.LastTokenEnd();
 				StampParameterGroup(Parameter, InheritedGroup, InOutNextAutoSort);
 				OutParameters.Add(MoveTemp(Parameter));
 			}
@@ -1204,7 +1205,9 @@ namespace UE::DreamFX
 				}
 			}
 
-			return Expect(TEXT("}"));
+			if (!Expect(TEXT("}"))) { return false; }
+			OutRenderer.EndOffset = Lexer.LastTokenEnd();
+			return true;
 		}
 
 		bool FParserImpl::ParseEmitterBody(FEmitter& OutEmitter, bool bAllowRenderers)
@@ -1363,7 +1366,9 @@ namespace UE::DreamFX
 				}
 			}
 
-			return Expect(TEXT("}"));
+			if (!Expect(TEXT("}"))) { return false; }
+			OutEmitter.EndOffset = Lexer.LastTokenEnd();
+			return true;
 		}
 
 		/**
@@ -1889,7 +1894,9 @@ namespace UE::DreamFX
 				}
 			}
 
-			return Expect(TEXT("}"));
+			if (!Expect(TEXT("}"))) { return false; }
+			OutMesh.EndOffset = Lexer.LastTokenEnd();
+			return true;
 		}
 
 		bool FParserImpl::ParseSystemBody(FDocument& OutDocument)

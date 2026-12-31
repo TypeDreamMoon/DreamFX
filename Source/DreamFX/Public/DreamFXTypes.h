@@ -204,6 +204,9 @@ namespace UE::DreamFX
 
 		DREAMFX_API const FAttribute* FindAttribute(const TCHAR* Key) const;
 		DREAMFX_API bool HasAttribute(const TCHAR* Key) const;
+
+		/** Exclusive character offset of the last declaration token in the parsed source. */
+		int32 EndOffset = INDEX_NONE;
 	};
 
 	enum class EStatementKind : uint8
@@ -315,6 +318,9 @@ namespace UE::DreamFX
 		TArray<FPropertyEntry> MaterialParameters;
 		FSourceLocation Location;
 		FString SourceFile;
+
+		/** Exclusive character offset of the last declaration token in the parsed source. */
+		int32 EndOffset = INDEX_NONE;
 	};
 
 	/**
@@ -469,6 +475,9 @@ namespace UE::DreamFX
 		FSourceLocation Location;
 
 		DREAMFX_API const FStack* FindStack(EStackKind Kind) const;
+
+		/** Exclusive character offset of the last declaration token in the parsed source. */
+		int32 EndOffset = INDEX_NONE;
 	};
 
 	/**
@@ -514,6 +523,9 @@ namespace UE::DreamFX
 		int32 EmitterIndex = 0;
 		FSourceLocation Location;
 		FString SourceFile;
+
+		/** Exclusive character offset of the last declaration token in the parsed source. */
+		int32 EndOffset = INDEX_NONE;
 	};
 
 	enum class EDocumentKind : uint8
