@@ -198,6 +198,22 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		TStrongObjectPtr<UNiagaraSystem> System(NewObject<UNiagaraSystem>(GetTransientPackage(), NAME_None, RF_Transactional));
 		UNiagaraSystemFactoryNew::InitializeSystem(System.Get(), true);
 		if (!Declare(*System.Get(), Declarations, Error) || !Rebuild(Declarations, Error)) { return false; }
+		const bool bConsumer = (*Catalog)->HasField(TEXT("source"));
+		if (bConsumer)
+		{
+			FString Source;
+			if (!(*Catalog)->HasTypedField<EJson::String>(TEXT("source")) || !(*Catalog)->TryGetStringField(TEXT("source"), Source))
+			{
+				Error = TEXT("The consumer needs a DreamFXLang system source string.");
+				return false;
+			}
+			FScriptTable Scripts;
+			for (const auto& Decl : Declarations) { Scripts.Add(Decl.Identity, Decl.Script); }
+			TStrongObjectPtr<UNiagaraSystem> Consumer;
+			if (!BuildConsumer(Source, Scripts, Consumer, Error)) { return false; }
+			System.Reset(Consumer.Get());
+			Result->SetStringField(TEXT("scope"), TEXT("consumerSystem"));
+		}
 		TArray<FString> Errors;
 		FCompileStateInfo State;
 		if (!FNiagaraAdapter::CompileAndWait(System.Get(), false, State, Errors) || State.bIsStale || State.bHasErrors)
@@ -225,6 +241,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 				return false;
 			}
 		}
+		if (bConsumer && !ExportConsumer(*System.Get(), Result, Error)) { return false; }
 		Result->SetStringField(TEXT("compileStatus"), State.StatusName);
 		if (!bSave) { return true; }
 		if (!NewTarget(Target)) { Error = TEXT("The target was claimed during graph compilation."); return false; }
@@ -235,7 +252,9 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			Error = TEXT("Could not move the verified container into its new package.");
 			return false;
 		}
+		System->ClearFlags(RF_Transient);
 		System->SetFlags(RF_Public | RF_Standalone);
+		if (bConsumer && !CheckReferences(*System.Get(), Error)) { return false; }
 		Result->SetStringField(TEXT("asset"), System->GetPathName());
 		FAssetRegistryModule::AssetCreated(System.Get());
 		if (FPackageName::DoesPackageExist(Target) || !FNiagaraAdapter::SaveSystem(System.Get(), Errors))

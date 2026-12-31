@@ -2,6 +2,7 @@
 
 #include "Native/DreamFXGraphs.h"
 #include "Dom/JsonValue.h"
+#include "UObject/StrongObjectPtr.h"
 
 namespace UE::DreamFX::Editor::ScratchGraphs
 {
@@ -64,5 +65,10 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		bool Check(UNiagaraScript& Script, const FObject& Document);
 	};
 
+	using FScriptTable = TMap<FString, UNiagaraScript*>;
+	bool BuildConsumer(const FString& Source, const FScriptTable& Scripts,
+		TStrongObjectPtr<UNiagaraSystem>& Output, FString& Error);
+	bool ExportConsumer(UNiagaraSystem& System, const FObject& Result, FString& Error);
+	bool CheckReferences(UNiagaraSystem& System, FString& Error);
 	bool RestoreGraphs(const FObject& Request, const FObject& Result, FString& Error);
 }

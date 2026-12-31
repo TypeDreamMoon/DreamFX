@@ -464,6 +464,24 @@ namespace UE::DreamFX::Editor
 		FString Name, Owner;
 		const bool bName = Request->TryGetStringField(TEXT("name"), Name);
 		const bool bOwner = Request->TryGetStringField(TEXT("owner"), Owner);
+		bool bConsumers = false;
+		if (Request->HasField(TEXT("consumers")) && (!Request->HasTypedField<EJson::Boolean>(TEXT("consumers"))
+			|| !Request->TryGetBoolField(TEXT("consumers"), bConsumers)))
+		{
+			Error = TEXT("consumers must be Boolean.");
+			return false;
+		}
+		if (bConsumers)
+		{
+			if (bName || bOwner || bOutline) { Error = TEXT("Consumer export needs an unfiltered readGraph."); return false; }
+			if (!ExportConsumer(*System, Result, Error))
+			{
+				FArray Gaps = Result->GetArrayField(TEXT("gaps"));
+				Gaps.Add(Json(Error));
+				Result->SetArrayField(TEXT("gaps"), Gaps);
+				return false;
+			}
+		}
 		if (!bName && !bOwner) { return true; }
 		FArray Matches;
 		for (const ScratchGraphs::FValue& Item : Result->GetArrayField(TEXT("graphs")))

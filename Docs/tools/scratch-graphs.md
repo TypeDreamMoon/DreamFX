@@ -149,3 +149,51 @@ the subscribed variables' external IDs. A missing definition or a changed bindin
 is an error. Niagara's cached change hash is recomputed. The cold fixture performs
 the same name-based synchronization as native PostLoad before its first export.
 Graph inspection itself never subscribes an original asset.
+
+## Optional consumer system
+
+An unfiltered `readGraph` with `consumers: true` additionally decompiles the
+consumer stacks on a transient copy. It returns self-contained DreamFXLang text
+in `source` plus `privateCalls` checked against native call-node pointers. A
+consumer that cannot be represented produces a catalog gap. Omit `consumers`
+for script inspection alone.
+
+A `catalog.source` opts `restoreGraphs` into rebuilding the consumer. Its name
+is fixed and cannot direct writes. Only the action's explicit new `target`
+controls saving. For example, given a module Vortex on Motes and a dynamic
+input Gain on the system, the source can contain
+
+```cpp
+System(Name="GraphConsumer", Root="Game")
+{
+    Emitter Motes
+    {
+        EmitterUpdate = {
+            EmitterState(LifeCycleMode=Self, LoopBehavior=Infinite);
+            SpawnRate(SpawnRate=8.0);
+        }
+        ParticleSpawn = {
+            float3 Particles.Velocity = (1.0, 2.0, 0.0);
+            float Particles.Lifetime = 1.0;
+        }
+        ParticleUpdate = {
+            `private:emitter:Motes/Vortex`(Strength=`private:system/Gain`(Strength=0.25));
+        }
+        SpriteRenderer R {}
+    }
+}
+```
+
+This subset admits standard CPU emitters, default sprites, simple particle
+assignments, selected stock Niagara modules, and explicit private scripts.
+No external source files, inherited emitters, user parameters, custom material
+paths, dynamic meshes, events or stages are accepted in this source. Compilation
+uses the temporary preview branch of the regular generator. The script objects
+move to the new owners before a second compile. Unresolved ownership, foreign
+transient references, hidden private call loss or an incomplete export abort the
+operation. A successful result reports `scope: "consumerSystem"`.
+
+`DreamFX.Native.Graphs.ConsumerSystem` checks rejected source redirection and
+cross-emitter access, a fresh saved package, the update VM bytecode and native
+module/dynamic-input pointers after reload, then another independent build from
+the exported consumer. It makes no image equivalence claim.

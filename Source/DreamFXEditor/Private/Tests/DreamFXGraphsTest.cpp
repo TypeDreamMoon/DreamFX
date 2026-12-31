@@ -20,6 +20,7 @@
 #include "NiagaraGraph.h"
 #include "NiagaraNodeCustomHlsl.h"
 #include "NiagaraNodeInput.h"
+#include "NiagaraNodeFunctionCall.h"
 #include "NiagaraNodeOutput.h"
 #include "NiagaraScript.h"
 #include "NiagaraScriptSource.h"
@@ -490,6 +491,93 @@ bool FDreamFXGraphResolution::RunTest(const FString& Parameters)
 	TestFalse(TEXT("scope restored"), UsesGraphScripts());
 	TestNull(TEXT("no global alias"), ResolveGraphScript(Ref, false, Error));
 	TestTrue(TEXT("private fallback disabled"), GraphScriptName(Script).IsEmpty());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXGraphConsumer,
+	"DreamFX.Native.Graphs.ConsumerSystem",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXGraphConsumer::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	const auto Module = MakeShared<FJsonObject>();
+	const auto Gain = MakeShared<FJsonObject>();
+	if (!ScratchTests::Vortex(*this, Module) || !ScratchTests::Vortex(*this, Gain, true)) { return false; }
+	Module->SetStringField(TEXT("owner"), TEXT("emitter:Motes"));
+	const auto Input = ScratchTests::Catalog({ MakeShared<FJsonValueObject>(Gain), MakeShared<FJsonValueObject>(Module) });
+	const FString Source = TEXT("System(Name=\"GraphConsumer\",Root=\"Game\"){ Emitter Motes { ")
+		TEXT("EmitterUpdate = { EmitterState(LifeCycleMode=Self,LoopBehavior=Infinite); SpawnRate(SpawnRate=8.0); } ")
+		TEXT("ParticleSpawn = { float3 Particles.Velocity=(1.0,2.0,0.0); float Particles.Lifetime=1.0; } ")
+		TEXT("ParticleUpdate = { `private:emitter:Motes/Vortex`(Strength=`private:system/Gain`(Strength=0.25)); } ")
+		TEXT("SpriteRenderer R {} } }");
+	const FString Target = TEXT("/Game/DreamFXAutomation/NS_ScratchConsumer_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	auto Request = MakeShared<FJsonObject>();
+	Request->SetStringField(TEXT("action"), TEXT("restoreGraphs"));
+	Request->SetStringField(TEXT("target"), Target);
+	Request->SetBoolField(TEXT("save"), true);
+	Request->SetObjectField(TEXT("catalog"), Input);
+	FString Error;
+	Input->SetStringField(TEXT("source"), Source.Replace(TEXT("emitter:Motes"), TEXT("emitter:Other")));
+	TestFalse(TEXT("cross-emitter private script rejected"), RunGraphAction(Request, MakeShared<FJsonObject>(), Error));
+	TestTrue(TEXT("scope error"), Error.Contains(TEXT("cannot consume")));
+	Input->SetStringField(TEXT("source"), Source.Replace(TEXT("GraphConsumer"), TEXT("ExistingProjectAsset")));
+	TestFalse(TEXT("embedded target redirect rejected"), RunGraphAction(Request, MakeShared<FJsonObject>(), Error));
+	TestNull(TEXT("no package from invalid source"), FindPackage(nullptr, *Target));
+	Input->SetStringField(TEXT("source"), Source);
+	const auto Result = MakeShared<FJsonObject>();
+	if (!RunGraphAction(Request, Result, Error)) { AddError(Error); return false; }
+	if (!TestTrue(TEXT("consumer saved"), Result->GetBoolField(TEXT("saved"))) ||
+		!TestEqual(TEXT("full consumer"), Result->GetStringField(TEXT("scope")), FString(TEXT("consumerSystem")))) { return false; }
+	const FString Asset = Result->GetStringField(TEXT("asset"));
+	if (!ScratchTests::Unload(*this, Asset)) { return false; }
+	auto* System = LoadObject<UNiagaraSystem>(nullptr, *Asset);
+	if (!System || System->ScratchPadScripts.Num() != 1 || System->GetEmitterHandles().Num() != 1)
+	{
+		AddError(TEXT("Wrong reloaded system topology."));
+		return false;
+	}
+	FCompileStateInfo State;
+	TArray<FString> Errors;
+	if (!FNiagaraAdapter::CompileAndWait(System, false, State, Errors) || State.bHasErrors || State.bIsStale)
+	{
+		AddError(FString::Join(Errors, TEXT(" ")));
+		return false;
+	}
+	const auto* Data = System->GetEmitterHandles()[0].GetInstance().GetEmitterData();
+	if (!Data || !Data->ScratchPads || Data->ScratchPads->Scripts.Num() != 1 || !Data->UpdateScriptProps.Script)
+	{
+		AddError(TEXT("Missing emitter-private owner or update script."));
+		return false;
+	}
+	TestTrue(TEXT("real particle update VM has bytecode"), Data->UpdateScriptProps.Script->GetVMExecutableData().HasByteCode());
+	const auto* Update = Cast<UNiagaraScriptSource>(Data->UpdateScriptProps.Script->GetLatestSource());
+	if (!Update || !Update->NodeGraph) { AddError(TEXT("Missing consumer update graph.")); return false; }
+	bool bModule = false, bDynamic = false;
+	for (const UEdGraphNode* Node : Update->NodeGraph->Nodes)
+	{
+		if (const auto* Call = Cast<UNiagaraNodeFunctionCall>(Node))
+		{
+			bModule |= Call->FunctionScript == Data->ScratchPads->Scripts[0];
+			bDynamic |= Call->FunctionScript == System->ScratchPadScripts[0];
+		}
+	}
+	TestTrue(TEXT("module and dynamic input point into the saved system"), bModule && bDynamic);
+	const bool bDirty = System->GetOutermost()->IsDirty();
+	auto Inspect = MakeShared<FJsonObject>();
+	Inspect->SetStringField(TEXT("action"), TEXT("readGraph"));
+	Inspect->SetStringField(TEXT("asset"), Asset);
+	Inspect->SetBoolField(TEXT("consumers"), true);
+	const auto Export = MakeShared<FJsonObject>();
+	if (!RunGraphAction(Inspect, Export, Error)) { AddError(Error); return false; }
+	TestEqual(TEXT("source dirty state unchanged"), System->GetOutermost()->IsDirty(), bDirty);
+	TestEqual(TEXT("two private bindings"), Export->GetArrayField(TEXT("privateCalls")).Num(), 2);
+	Request->SetBoolField(TEXT("save"), false);
+	Request->SetObjectField(TEXT("catalog"), Export);
+	const auto Rebuilt = MakeShared<FJsonObject>();
+	if (!RunGraphAction(Request, Rebuilt, Error)) { AddError(Error); return false; }
+	TestEqual(TEXT("consumer source stable"), Rebuilt->GetStringField(TEXT("source")), Export->GetStringField(TEXT("source")));
+	TestFalse(TEXT("no aliases outside graph action"), UsesGraphScripts());
 	return true;
 }
 
