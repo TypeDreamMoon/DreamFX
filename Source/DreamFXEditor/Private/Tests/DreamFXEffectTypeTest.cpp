@@ -165,6 +165,53 @@ bool FDreamFXEffectTypeRoundTrip::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXEffectTypeInvalid, "DreamFX.Native.Settings.EffectTypeInvalid",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXEffectTypeOmission,
+	"DreamFX.Native.Settings.EffectTypeOmission",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXEffectTypeOmission::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX;
+	using namespace UE::DreamFX::Editor;
+	using namespace UE::DreamFX::Editor::EffectTypeTest;
+	FCase Fixture;
+	TStrongObjectPtr<UNiagaraEffectType> Type(Fixture.Type());
+	if (!TestNotNull(TEXT("saved Effect Type"), Type.Get())) { return false; }
+
+	const FString Seed = FCase::Text(FString::Printf(TEXT("Settings = { EffectType = \"%s\"; }"), *Type->GetPathName()));
+	const FString Stem = TEXT("NS_MissingType");
+	const FString File = Fixture.Filename(Stem);
+	UNiagaraSystem* Original = Fixture.Build(*this, Seed, Stem, true);
+	if (!Original || !TestTrue(TEXT("seed has the chosen type"), Original->GetEffectType() == Type.Get())) { return false; }
+	TArray<uint8> Before, After;
+	if (!TestTrue(TEXT("seed package readable"), FFileHelper::LoadFileToArray(Before, *File))) { return false; }
+
+	auto Rebuild = [&](const FString& Body, FDiagnosticSink& Sink)
+	{
+		FDocument Doc;
+		if (!FParser::ParseText(FCase::Text(Body), TEXT("EffectTypeTest.dfs"), Doc, Sink)) { return FGenerateResult(); }
+		Doc.Name = Fixture.Name(Stem);
+		FGenerateOptions Options;
+		Options.bForce = Options.bSave = true;
+		return FGenerator::Generate(Doc, Options, Sink);
+	};
+	// Reuse exactly the same disk target. A cold mirror cannot prove that an in-place reset was reviewed.
+	AddExpectedError(TEXT("build safety: '.*NS_MissingType_"), EAutomationExpectedErrorFlags::Contains, 0);
+	AddExpectedError(TEXT("lost \\| system EffectType"), EAutomationExpectedErrorFlags::Contains, 1);
+	FDiagnosticSink Sink;
+	TestFalse(TEXT("omitting an active reference cannot authorize its removal"), Rebuild(FString(), Sink).bSucceeded);
+	TestTrue(TEXT("loss review required"), Sink.FormatAll().Contains(TEXT("DFX8018")));
+	if (!TestTrue(TEXT("refusal preserves original bytes including stamp"),
+		FFileHelper::LoadFileToArray(After, *File) && Before == After)) { return false; }
+
+	Sink.Reset();
+	const FGenerateResult Cleared = Rebuild(TEXT("Settings = { EffectType = None; }"), Sink);
+	if (!Cleared.bSucceeded || !Cleared.System) { AddError(Sink.FormatAll()); return false; }
+	TestNull(TEXT("explicitly approved None clears in place"), Cleared.System->GetEffectType());
+	TestTrue(TEXT("explicit change saved"), FFileHelper::LoadFileToArray(After, *File) && Before != After);
+	return true;
+}
+
 bool FDreamFXEffectTypeInvalid::RunTest(const FString& Parameters)
 {
 	using namespace UE::DreamFX;
