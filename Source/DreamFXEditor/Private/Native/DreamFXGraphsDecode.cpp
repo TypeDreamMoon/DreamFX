@@ -2,12 +2,26 @@
 
 #include "Misc/PackageName.h"
 #include "NiagaraScript.h"
+#include "NiagaraTypeRegistry.h"
 #include "NiagaraDataInterface.h"
 #include "NiagaraNodeInput.h"
 #include "UObject/UnrealType.h"
 
 namespace UE::DreamFX::Editor::ScratchGraphs
 {
+	bool FWriteContext::IsRegistered(const UObject* Type)
+	{
+		if (!Type) { return false; }
+		if (RegisteredTypes.IsEmpty())
+		{
+			for (const FNiagaraTypeDefinition& Def : FNiagaraTypeRegistry::GetRegisteredTypes())
+			{
+				RegisteredTypes.Add(Def.IsEnum() ? static_cast<UObject*>(Def.GetEnum()) : Def.GetStruct());
+			}
+		}
+		return RegisteredTypes.Contains(Type);
+	}
+
 	bool FWriteContext::Fail(const FString& Reason)
 	{
 		if (Error.IsEmpty()) { Error = Reason; }
@@ -82,7 +96,9 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 				++Count;
 				continue;
 			}
-			if (!Value || It->ArrayDim != 1 || !Field(**It, It->ContainerPtrToValuePtr<void>(Data), Value))
+			void* Address = Schema.IsA<UClass>() ? It->ContainerPtrToValuePtr<void>(static_cast<UObject*>(Data))
+				: It->ContainerPtrToValuePtr<void>(Data);
+			if (!Value || It->ArrayDim != 1 || !Field(**It, Address, Value))
 			{
 				Error = Schema.GetName() + TEXT(".") + It->GetName() + TEXT(": ")
 					+ (Error.IsEmpty() ? FString(TEXT("missing or invalid property")) : Error);
@@ -114,6 +130,10 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 					|| Flags > 3 || !Reference(Path, Definition))
 				{
 					return Fail(TEXT("Invalid Niagara type or flags."));
+				}
+				if (Definition && !IsRegistered(Definition))
+				{
+					return Fail(TEXT("Unregistered Niagara type ") + Path);
 				}
 				FNiagaraTypeDefinition Def;
 				if (UScriptStruct* ScriptStruct = Cast<UScriptStruct>(Definition))

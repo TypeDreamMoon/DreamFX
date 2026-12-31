@@ -197,3 +197,8 @@ operation. A successful result reports `scope: "consumerSystem"`.
 cross-emitter access, a fresh saved package, the update VM bytecode and native
 module/dynamic-input pointers after reload, then another independent build from
 the exported consumer. It makes no image equivalence claim.
+
+Restoration resolves ordinary pin and variable types against the running Niagara
+type registry. Loading a UObject with the same path does not establish that it is
+a valid Niagara type. Malformed enum and dynamic-add pins are rejected before
+Niagara can substitute another type.

@@ -52,6 +52,17 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			if (!Writer.Fields(*FEdGraphPinType::StaticStruct(), &PinType, Type->ToSharedRef())
 				|| !Writer.Reference(ObjectPath, DefaultObject)) { return false; }
 			const bool bAdd = PinType.PinSubCategory == TEXT("DynamicAddPin");
+			const UObject* Definition = PinType.PinSubCategoryObject.Get();
+			if (bAdd ? (Definition || PinType.PinCategory != UEdGraphSchema_Niagara::PinCategoryMisc)
+				: !Writer.IsRegistered(Definition))
+			{
+				return Writer.Fail(TEXT("Invalid or unregistered Niagara pin type at ") + Address);
+			}
+			if ((PinType.PinCategory == UEdGraphSchema_Niagara::PinCategoryEnum
+				|| PinType.PinCategory == UEdGraphSchema_Niagara::PinCategoryStaticEnum) && !Cast<UEnum>(Definition))
+			{
+				return Writer.Fail(TEXT("Invalid enum at ") + Address);
+			}
 			if (PinType.IsContainer() || (bAdd && Links->Num()) || (Direction == TEXT("in") && Links->Num() > 1))
 			{
 				return Writer.Fail(TEXT("Unsupported pin type or cardinality at ") + Address);

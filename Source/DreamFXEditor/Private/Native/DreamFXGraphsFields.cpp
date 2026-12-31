@@ -177,7 +177,9 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 					Gap(TEXT("non-default data interface instance, keep the original input"));
 				}
 			}
-			Result->SetField(It->GetName(), Field(**It, It->ContainerPtrToValuePtr<void>(Data)));
+			const void* Address = Schema.IsA<UClass>() ? It->ContainerPtrToValuePtr<void>(static_cast<const UObject*>(Data))
+				: It->ContainerPtrToValuePtr<void>(Data);
+			Result->SetField(It->GetName(), Field(**It, Address));
 		}
 		return Result;
 	}

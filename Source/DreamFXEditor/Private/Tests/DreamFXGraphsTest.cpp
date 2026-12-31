@@ -160,6 +160,12 @@ bool FDreamFXRestoreScratchVortex::RunTest(const FString& Parameters)
 	Root->SetStringField(TEXT("class"), OutputClass);
 	const auto& Ports = Root->GetArrayField(TEXT("pins"));
 	if (Ports.IsEmpty()) { AddError(TEXT("Missing output ports.")); return false; }
+	const auto& PinType = Ports[0]->AsObject()->GetObjectField(TEXT("type"));
+	const FString DeclaredType = PinType->GetStringField(TEXT("PinSubCategoryObject"));
+	PinType->SetStringField(TEXT("PinSubCategoryObject"), TEXT("/Script/Engine.World"));
+	TestFalse(TEXT("unregistered engine object refused"), RestoreScriptGraph(*NewObject<UNiagaraScript>(), Original, Error));
+	TestTrue(TEXT("bad pin type localized"), Error.Contains(TEXT("n0.p0")));
+	PinType->SetStringField(TEXT("PinSubCategoryObject"), DeclaredType);
 	const auto Wire = Ports[0]->AsObject()->GetArrayField(TEXT("links"));
 	Ports[0]->AsObject()->SetArrayField(TEXT("links"), {});
 	TestFalse(TEXT("asymmetric link rejected"), RestoreScriptGraph(*NewObject<UNiagaraScript>(), Original, Error));

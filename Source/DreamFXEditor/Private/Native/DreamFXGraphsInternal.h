@@ -53,6 +53,8 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 	struct FWriteContext
 	{
 		TMap<FString, FGuid> Tokens;
+		TSet<const UObject*> RegisteredTypes;
+		bool IsRegistered(const UObject* Type);
 		TMap<FString, UNiagaraScript*> Scripts;
 		FString Error;
 
