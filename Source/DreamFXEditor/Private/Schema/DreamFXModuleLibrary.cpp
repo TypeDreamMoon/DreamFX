@@ -3,6 +3,8 @@
 
 #include "DreamFXModule.h"
 #include "Native/DreamFXGraphs.h"
+#include "Native/DreamFXPackageRevision.h"
+#include "AssetRegistry/IAssetRegistry.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "HAL/FileManager.h"
 #include "Misc/PackageName.h"
@@ -429,12 +431,38 @@ namespace UE::DreamFX::Editor
 
 		const FString FullPackageName = PackagePath / AssetName;
 		const FString ObjectPath = FString::Printf(TEXT("%s.%s"), *FullPackageName, *AssetName);
-
-		// A previous export of the same system already lifted it out. Reusing that keeps re-exporting
-		// idempotent, which is the whole basis of the mirror-diff contract.
-		if (UNiagaraScript* Existing = LoadObject<UNiagaraScript>(nullptr, *ObjectPath))
+		FString FileName;
+		if (AssetName.IsEmpty() || FPackageName::GetShortName(FullPackageName) != AssetName
+			|| !FPackageName::IsValidLongPackageName(FullPackageName, true)
+			|| !FPackageName::TryConvertLongPackageNameToFilename(FullPackageName, FileName, FPackageName::GetAssetPackageExtension()))
 		{
-			if (!CompareMaterializedScript(*Script, *Existing, OutError)) { return nullptr; }
+			OutError = TEXT("Invalid extraction package: ") + FullPackageName;
+			return nullptr;
+		}
+
+		// A failed LoadObject does not establish that the package is available. Check
+		// package occupancy before loading, including an unsaved object of another class.
+		const bool bOnDisk = FPackageName::DoesPackageExist(FullPackageName);
+		TArray<FAssetData> Occupants;
+		FAssetRegistryModule::GetRegistry().GetAssetsByPackageName(FName(*FullPackageName), Occupants);
+		UPackage* Loaded = FindPackage(nullptr, *FullPackageName);
+		IFileManager& Files = IFileManager::Get();
+		if (bOnDisk || Loaded || !Occupants.IsEmpty() || Files.FileExists(*FileName) || Files.DirectoryExists(*FileName))
+		{
+			if (!bOnDisk || !Files.FileExists(*FileName) || (Loaded && Loaded->IsDirty()))
+			{
+				OutError = TEXT("Extraction target is occupied or unsaved: ") + FullPackageName;
+				return nullptr;
+			}
+			UNiagaraScript* Existing = LoadObject<UNiagaraScript>(nullptr, *ObjectPath, nullptr, LOAD_NoRedirects | LOAD_NoWarn | LOAD_Quiet);
+			if (!IsValid(Existing) || !Existing->IsAsset() || Existing->GetPathName() != ObjectPath
+				|| Existing->GetOutermost()->IsDirty() || Existing->GetOutermost()->GetName() != FullPackageName)
+			{
+				OutError = TEXT("An existing package does not contain the exact clean script: ") + ObjectPath;
+				return nullptr;
+			}
+			if (!HasCurrentSavedPackage(Existing->GetOutermost(), OutError)
+				|| !CompareMaterializedScript(*Script, *Existing, OutError)) { return nullptr; }
 			return Existing;
 		}
 
@@ -456,11 +484,14 @@ namespace UE::DreamFX::Editor
 		}
 
 		Copy->SetFlags(RF_Public | RF_Standalone);
-		FAssetRegistryModule::AssetCreated(Copy);
-		Package->MarkPackageDirty();
+		// The registry must not advertise an extraction that failed to reach disk.
 
-		const FString FileName = FPackageName::LongPackageNameToFilename(
-			FullPackageName, FPackageName::GetAssetPackageExtension());
+		// Recheck the path after duplication.
+		if (FPackageName::DoesPackageExist(FullPackageName) || Files.FileExists(*FileName))
+		{
+			OutError = TEXT("Extraction target appeared during duplication: ") + FileName;
+			return nullptr;
+		}
 
 		FSavePackageArgs SaveArgs;
 		SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
@@ -470,6 +501,8 @@ namespace UE::DreamFX::Editor
 			OutError = FString::Printf(TEXT("SavePackage failed for '%s'."), *FileName);
 			return nullptr;
 		}
+
+		FAssetRegistryModule::AssetCreated(Copy);
 
 		// Deliberately *not* registered in PackagesByName. The index is what short names resolve
 		// through, and it is built from the search paths -- which `Decompiled/` is not one of. A
