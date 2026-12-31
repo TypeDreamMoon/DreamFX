@@ -168,12 +168,13 @@ System(Name="GraphConsumer", Root="Game")
 {
     Emitter Motes
     {
+        Settings = { AllocationMode=Fixed; PreAllocationCount=32; }
         EmitterUpdate = {
             EmitterState(LifeCycleMode=Self, LoopBehavior=Infinite);
             SpawnRate(SpawnRate=8.0);
         }
         ParticleSpawn = {
-            float3 Particles.Velocity = (1.0, 2.0, 0.0);
+            Vector Particles.Velocity = (1.0, 2.0, 0.0);
             float Particles.Lifetime = 1.0;
         }
         ParticleUpdate = {

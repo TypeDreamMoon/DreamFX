@@ -540,8 +540,9 @@ bool FDreamFXGraphConsumer::RunTest(const FString& Parameters)
 	Module->SetStringField(TEXT("owner"), TEXT("emitter:Motes"));
 	const auto Input = ScratchTests::Catalog({ MakeShared<FJsonValueObject>(Gain), MakeShared<FJsonValueObject>(Module) });
 	const FString Source = TEXT("System(Name=\"GraphConsumer\",Root=\"Game\"){ Emitter Motes { ")
+		TEXT("Settings={ AllocationMode=Fixed; PreAllocationCount=32; } ")
 		TEXT("EmitterUpdate = { EmitterState(LifeCycleMode=Self,LoopBehavior=Infinite); SpawnRate(SpawnRate=8.0); } ")
-		TEXT("ParticleSpawn = { float3 Particles.Velocity=(1.0,2.0,0.0); float Particles.Lifetime=1.0; } ")
+		TEXT("ParticleSpawn = { Vector Particles.Velocity=(1.0,2.0,0.0); float Particles.Lifetime=1.0; } ")
 		TEXT("ParticleUpdate = { `private:emitter:Motes/Vortex`(Strength=`private:system/Gain`(Strength=0.25)); } ")
 		TEXT("SpriteRenderer R {} } }");
 	const FString Target = TEXT("/Game/DreamFXAutomation/NS_ScratchConsumer_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
