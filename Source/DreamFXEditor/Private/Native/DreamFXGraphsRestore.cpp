@@ -551,7 +551,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			{
 				const FValue& Position = (*Layout)[I];
 				FString Id, Comment;
-				int32 X, Y;
+				int32 X = 0, Y = 0;
 				if (!Position || Position->Type != EJson::Object
 					|| !Position->AsObject()->TryGetStringField(TEXT("id"), Id) || Id != FString::Printf(TEXT("n%d"), I)
 					|| !Position->AsObject()->TryGetNumberField(TEXT("x"), X) || !Position->AsObject()->TryGetNumberField(TEXT("y"), Y)
