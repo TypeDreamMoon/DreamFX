@@ -10,6 +10,10 @@ Inspecting a system never adopts it or changes its source.
 
 The response gives the running engine version, the available reflected field types, and separate
 `inspect`, `create` and `canReplace` capabilities. A missing native type stays absent from `types`.
+`defaultTemplateModules` lists the classes in the installed Niagara default template, in
+execution order. `recognizedTemplate` requires an initializer, velocity and solver in that
+order with no missing, repeated or third-party module classes. A recognized module list
+alone does not enable creation on a different engine version.
 
 ```json
 {"action":"stateless","operation":"inspect","asset":"/Game/FX/NS_Sparks.NS_Sparks"}

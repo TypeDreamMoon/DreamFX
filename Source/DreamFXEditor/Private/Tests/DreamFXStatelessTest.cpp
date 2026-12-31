@@ -29,6 +29,9 @@ bool FDreamFXStatelessDiscoveryTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("no implicit replacement"), Result->GetBoolField(TEXT("canReplace")));
 #if !UE_VERSION_OLDER_THAN(5, 8, 0) && UE_VERSION_OLDER_THAN(5, 9, 0)
 	TestTrue(TEXT("5.8 has a lightweight emitter"), Result->GetBoolField(TEXT("inspect")));
+	TestTrue(TEXT("default template has the required order"), Result->GetBoolField(TEXT("recognizedTemplate")));
+	const auto& Modules = Result->GetArrayField(TEXT("defaultTemplateModules"));
+	TestTrue(TEXT("template exposes at least the initializer, velocity and solver"), Modules.Num() >= 3);
 	const auto Types = Result->GetObjectField(TEXT("types"));
 	TestTrue(TEXT("read the spawn shape"), Types->HasField(TEXT("NiagaraStatelessSpawnInfo")));
 	TestTrue(TEXT("read the native initializer"), Types->HasField(TEXT("NiagaraStatelessModule_InitializeParticle")));

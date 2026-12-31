@@ -37,7 +37,8 @@ namespace UE::DreamFX::Editor::Stateless
 	static bool HasShape()
 	{
 		const UClass* Class = FindObject<UClass>(nullptr, TEXT("/Script/Niagara.NiagaraStatelessEmitter"));
-		return Class && FindObject<UClass>(nullptr, DefaultTemplate)
+		TArray<FString> Modules;
+		return Class && ReadTemplate(Modules)
 			&& FindFProperty<FObjectProperty>(Class, TEXT("EmitterTemplate"))
 			&& FindFProperty<FStructProperty>(Class, TEXT("EmitterState"))
 			&& FindFProperty<FStructProperty>(Class, TEXT("Platforms"))

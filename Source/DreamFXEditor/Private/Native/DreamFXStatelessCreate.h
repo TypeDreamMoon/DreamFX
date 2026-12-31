@@ -14,6 +14,7 @@ class UNiagaraSystem;
 
 namespace UE::DreamFX::Editor::Stateless
 {
+	bool ReadTemplate(TArray<FString>& Modules);
 	void CreationSchema(const TSharedRef<FJsonObject>& Result);
 	bool Create(const TSharedRef<FJsonObject>& Request, const TSharedRef<FJsonObject>& Result, bool bSave,
 		TFunctionRef<bool()> SourceUnchanged, FString& Error);

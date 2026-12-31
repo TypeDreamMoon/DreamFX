@@ -80,6 +80,12 @@ namespace UE::DreamFX::Editor::Stateless
 			Error = TEXT("DFX8017: The sample no longer has its standard Niagara graphs.");
 			return false;
 		}
+		TArray<FString> Template;
+		if (!ReadTemplate(Template))
+		{
+			Error = TEXT("DFX8017: Unrecognized native template or plugin module.");
+			return false;
+		}
 		const auto Inspection = MakeShared<FJsonObject>();
 		DescribeSystem(System, Inspection);
 		const auto Sparks = Inspection->GetArrayField(TEXT("emitters"))[Index]->AsObject();
@@ -99,6 +105,7 @@ namespace UE::DreamFX::Editor::Stateless
 		Facts.Add(TEXT("Core graph ") + CoreSource->NodeGraph->GetChangeID().ToString());
 		Facts.Add(TEXT("engine ") + FEngineVersion::Current().ToString());
 		Facts.Add(TEXT("recipe ") + Recipe);
+		Facts.Add(TEXT("template ") + FString::Join(Template, TEXT(",")));
 		const FString Native = PrintObject(Inspection);
 		if (Native.IsEmpty()) { Error = TEXT("DFX8017: Failed to read the lightweight emitter."); return false; }
 		Facts.Add(TEXT("native ") + Native);

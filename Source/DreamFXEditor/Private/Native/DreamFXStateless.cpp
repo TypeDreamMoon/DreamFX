@@ -59,6 +59,29 @@ namespace UE::DreamFX::Editor::Stateless
 		return Out;
 	}
 
+	bool ReadTemplate(TArray<FString>& Modules)
+	{
+		Modules.Reset();
+		const UClass* Type = FindObject<UClass>(nullptr, TEXT("/Script/Niagara.NiagaraStatelessEmitterDefault"));
+		const UObject* Template = Type ? Type->GetDefaultObject(false) : nullptr;
+		const FArrayProperty* Array = Type ? FindFProperty<FArrayProperty>(Type, TEXT("Modules")) : nullptr;
+		const FObjectProperty* Object = Array ? CastField<FObjectProperty>(Array->Inner) : nullptr;
+		if (!Template || !Object) { return false; }
+		FScriptArrayHelper Entries(Array, Array->ContainerPtrToValuePtr<void>(Template));
+		bool bRecognized = true;
+		for (int32 Index = 0; Index < Entries.Num(); ++Index)
+		{
+			const UClass* Module = Cast<UClass>(Object->GetObjectPropertyValue(Entries.GetRawPtr(Index)));
+			const FString Name = Module ? Module->GetPathName() : TEXT("<missing>");
+			bRecognized &= Name.StartsWith(TEXT("/Script/Niagara.NiagaraStatelessModule_")) && !Modules.Contains(Name);
+			Modules.Add(Name);
+		}
+		const int32 Init = Modules.IndexOfByKey(TEXT("/Script/Niagara.NiagaraStatelessModule_InitializeParticle"));
+		const int32 Velocity = Modules.IndexOfByKey(TEXT("/Script/Niagara.NiagaraStatelessModule_AddVelocity"));
+		const int32 Solve = Modules.IndexOfByKey(TEXT("/Script/Niagara.NiagaraStatelessModule_SolveVelocitiesAndForces"));
+		return bRecognized && Init >= 0 && Velocity > Init && Solve > Velocity;
+	}
+
 	static void Schema(const FObject& Result)
 	{
 		FObject Classes = MakeShared<FJsonObject>();
@@ -74,6 +97,11 @@ namespace UE::DreamFX::Editor::Stateless
 		}
 		Result->SetObjectField(TEXT("types"), Classes);
 		Result->SetBoolField(TEXT("inspect"), EmitterClass() != nullptr);
+		TArray<FString> Modules;
+		Result->SetBoolField(TEXT("recognizedTemplate"), ReadTemplate(Modules));
+		FValues Ordered;
+		for (const FString& Module : Modules) { Ordered.Add(MakeShared<FJsonValueString>(Module)); }
+		Result->SetArrayField(TEXT("defaultTemplateModules"), Ordered);
 		CreationSchema(Result);
 		Result->SetBoolField(TEXT("copy"), Result->GetBoolField(TEXT("create")));
 	}
