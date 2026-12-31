@@ -39,9 +39,33 @@ bool FDreamFXScopeSchemaTest::RunTest(const FString& Parameters)
 		return TestEqual(TEXT("resolved scope"), Result->GetStringField(TEXT("scope")), Path)
 			&& TestFalse(TEXT("revision"), Result->GetStringField(TEXT("revision")).IsEmpty());
 	};
-	if (!Check(TEXT("/"))) { return false; }
+	auto Value = [&](const FString& Name, const FString& ExpectedState, const FString& ExpectedValue, const FString& ExpectedPath)
+	{
+		const auto* Found = Result->GetArrayField(TEXT("fields")).FindByPredicate([&](const auto& Item)
+		{
+			return Item->AsObject()->GetStringField(TEXT("name")) == Name;
+		});
+		if (!Found) { AddError(TEXT("Missing setting ") + Name); return false; }
+		const auto& Row = (*Found)->AsObject();
+		if (!TestEqual(Name + TEXT(" value origin"), Row->GetStringField(TEXT("valueState")), ExpectedState)
+			|| !TestFalse(TEXT("schema never authorizes settings writes"), Result->GetBoolField(TEXT("canPreviewEdit"))))
+		{
+			return false;
+		}
+		if (ExpectedPath.IsEmpty()) { return TestFalse(TEXT("undeclared has no invented default"), Row->HasField(TEXT("value"))); }
+		return TestEqual(Name + TEXT(" source or snapshot scope"), Row->GetStringField(TEXT("valueScope")), ExpectedPath)
+			&& TestEqual(Name + TEXT(" observed text"), Row->GetStringField(TEXT("value")), ExpectedValue);
+	};
+	if (!Check(TEXT("/"))
+		|| !Value(TEXT("WarmupTime"), TEXT("source"), TEXT("0.0"), TEXT("/setting/WarmupTime"))
+		|| !Value(TEXT("RandomSeed"), TEXT("undeclared"), FString(), FString())) { return false; }
 	TestTrue(TEXT("field registry"), Result->GetArrayField(TEXT("fields")).Num() >= 6);
 	const FString Gravity = TEXT("/emitter/Sparks/stack/ParticleUpdate/module/GravityForce/input/Gravity");
+	Request->SetStringField(TEXT("buffer"), Buffer.Replace(TEXT("RandomSeed         = 7;"), TEXT("RandomSeed         = 93;")));
+	Request->SetStringField(TEXT("bufferRevision"), TEXT("draft"));
+	const FString SeedScope = TEXT("/emitter/Sparks/setting/RandomSeed");
+	if (!Check(TEXT("/emitter/Sparks")) || !Value(TEXT("RandomSeed"), TEXT("buffer"), TEXT("93"), SeedScope)
+		|| !Check(SeedScope) || !Value(TEXT("RandomSeed"), TEXT("buffer"), TEXT("93"), SeedScope)) { return false; }
 	Request->SetStringField(TEXT("buffer"), Buffer);
 	Request->SetStringField(TEXT("bufferRevision"), TEXT("v1"));
 	if (!Check(Gravity)) { return false; }
@@ -75,10 +99,14 @@ bool FDreamFXScopeSchemaTest::RunTest(const FString& Parameters)
 	Request->SetNumberField(TEXT("budgetBytes"), 1048576);
 	auto All = MakeShared<FJsonObject>();
 	if (!RunNativeAction(Request, All, Error)) { AddError(Error); return false; }
-	FString Live, LiveRevision;
+	FString Live, LiveRevision, LiveEmitter;
 	for (const auto& Value : All->GetArrayField(TEXT("scopes")))
 	{
 		const auto& Item = Value->AsObject();
+		if (Item->GetStringField(TEXT("kind")) == TEXT("emitter") && Item->GetStringField(TEXT("name")) == TEXT("Sparks"))
+		{
+			LiveEmitter = Item->GetStringField(TEXT("scope"));
+		}
 		if (Item->GetStringField(TEXT("name")) == TEXT("Gravity") && Item->GetStringField(TEXT("kind")) == TEXT("input"))
 		{
 			Live = Item->GetStringField(TEXT("scope"));
@@ -87,6 +115,12 @@ bool FDreamFXScopeSchemaTest::RunTest(const FString& Parameters)
 		}
 	}
 	Request->SetStringField(TEXT("action"), TEXT("schema"));
+	if (LiveEmitter.IsEmpty() || !Check(LiveEmitter) || !Value(TEXT("Enabled"), TEXT("asset"), TEXT("True"), LiveEmitter)
+		|| !Value(TEXT("RandomSeed"), TEXT("asset"), TEXT("7"), LiveEmitter)) { return false; }
+	for (const TCHAR* Address : { TEXT("system"), TEXT("system/settings") })
+	{
+		if (!Check(Address) || !Value(TEXT("WarmupTime"), TEXT("asset"), TEXT("0.000000"), TEXT("system/settings"))) { return false; }
+	}
 	if (Live.IsEmpty() || !Check(Live)) { AddError(TEXT("No live Gravity input.")); return false; }
 	TestEqual(TEXT("asset and outline revision"), Result->GetStringField(TEXT("revision")), LiveRevision);
 	TestFalse(TEXT("do not authorize mutations on generated systems"), Result->GetBoolField(TEXT("canPreviewEdit")));

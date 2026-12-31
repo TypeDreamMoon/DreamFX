@@ -47,6 +47,14 @@ Use `scope: "/"` for a system's source settings, or `scope: "system/settings"` f
 its asset settings. The full [settings inventory](../language/settings-registry.md)
 can also be read directly with `{"action":"settingsSchema","scope":"all"}`.
 
+For a system or emitter, the scoped `schema` adds a `valueState` on each field.
+A `source` or `buffer` value contains the exact declaration text with its file,
+line and `valueScope`. An `asset` value carries the live snapshot's Unreal text,
+including inactive settings when present. These strings use different formats.
+`undeclared`, `ambiguous` and `unavailable` carry no value. For an unavailable
+nested member, inspect its complete parent record with `readScope`. The registry's
+export and generation directions do not authorize a live setting edit.
+
 ## Verify the result
 
 - [Compile and inspect frames](native-observation.md) on a copy. Use [strict GPU validation](gpu-validation.md) to check actual shader maps.

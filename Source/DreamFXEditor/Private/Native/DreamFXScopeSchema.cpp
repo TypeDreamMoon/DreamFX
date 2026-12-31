@@ -38,6 +38,71 @@ namespace UE::DreamFX::Editor::ScopeSchema
 		return true;
 	}
 
+	// Values are evidence for the current read. They do not grant a second write
+	// path. A missing declaration and an omitted native field have different meanings.
+	static void SourceValues(const SourceScopes::FSnapshot& State, const SourceScopes::FEntry& Scope, const FObject& Result)
+	{
+		const bool bSingle = Scope.Kind == TEXT("setting");
+		const FString Prefix = Scope.Path == TEXT("/") ? TEXT("/setting/") : Scope.Path + TEXT("/setting/");
+		TMap<FName, const SourceScopes::FEntry*> Declared;
+		for (const auto& Entry : State.Entries)
+		{
+			if (Entry.Kind != TEXT("setting") || (bSingle ? &Entry != &Scope
+				: !Entry.Path.Equals(Prefix + Entry.Name, ESearchCase::CaseSensitive))) { continue; }
+			const FName Name(*Entry.Name);
+			if (Entry.bAmbiguous || Declared.Contains(Name)) { Declared.Add(Name, nullptr); }
+			else { Declared.Add(Name, &Entry); }
+		}
+		for (const auto& Field : Result->GetArrayField(TEXT("fields")))
+		{
+			const auto& Row = Field->AsObject();
+			const auto* Found = Declared.Find(FName(*Row->GetStringField(TEXT("name"))));
+			if (!Found) { Row->SetStringField(TEXT("valueState"), TEXT("undeclared")); continue; }
+			if (!*Found) { Row->SetStringField(TEXT("valueState"), TEXT("ambiguous")); continue; }
+			const auto& Entry = **Found;
+			const FString& Contents = State.TextFor(Entry.File);
+			if (!Entry.Value || Entry.Value->StartOffset < Entry.Start || Entry.Value->EndOffset > Entry.End
+				|| Entry.Value->EndOffset <= Entry.Value->StartOffset || Entry.End > Contents.Len())
+			{
+				Row->SetStringField(TEXT("valueState"), TEXT("unavailable"));
+				continue;
+			}
+			const auto& V = *Entry.Value;
+			Row->SetStringField(TEXT("valueState"), State.bBuffer && State.Source.Path == Entry.File ? TEXT("buffer") : TEXT("source"));
+			Row->SetStringField(TEXT("value"), Contents.Mid(V.StartOffset, V.EndOffset - V.StartOffset));
+			Row->SetStringField(TEXT("declaration"), Entry.File);
+			Row->SetNumberField(TEXT("line"), Entry.Location.Line);
+			Row->SetStringField(TEXT("valueScope"), Entry.Path);
+		}
+	}
+
+	static void AssetValues(const NativeScopes::FEntry& Scope, const FObject& Result)
+	{
+		const TSharedPtr<FJsonObject>* Properties = nullptr;
+		Scope.Detail->TryGetObjectField(TEXT("settings"), Properties);
+		for (const auto& Field : Result->GetArrayField(TEXT("fields")))
+		{
+			const auto& Row = Field->AsObject();
+			const FString Path = Row->GetStringField(TEXT("path"));
+			FString Value;
+			bool bEnabled = false;
+			if (Path == TEXT("bIsEnabled") && Scope.Detail->TryGetBoolField(TEXT("enabled"), bEnabled))
+			{
+				Value = bEnabled ? TEXT("True") : TEXT("False");
+			}
+			else if (!Properties || !*Properties || !(*Properties)->TryGetStringField(Path, Value))
+			{
+				// A compound native value is one ExportText string. Do not parse it
+				// as a guessed JSON tree or substitute a class default for a subfield.
+				Row->SetStringField(TEXT("valueState"), TEXT("unavailable"));
+				continue;
+			}
+			Row->SetStringField(TEXT("valueState"), TEXT("asset"));
+			Row->SetStringField(TEXT("value"), Value);
+			Row->SetStringField(TEXT("valueScope"), Scope.Path);
+		}
+	}
+
 	struct FQuery
 	{
 		FString Emitter, Module, Input;
@@ -161,7 +226,9 @@ namespace UE::DreamFX::Editor::ScopeSchema
 		{
 			const bool bSystem = State.Raw.Kind == EDocumentKind::System
 				&& (Path == TEXT("/") || Path.StartsWith(TEXT("/setting/")));
-			return Settings(bSystem, Entry->Kind == TEXT("setting") ? Entry->Name : FString(), Result, Error);
+			if (!Settings(bSystem, Entry->Kind == TEXT("setting") ? Entry->Name : FString(), Result, Error)) { return false; }
+			SourceValues(State, *Entry, Result);
+			return true;
 		}
 		if (Entry->Kind != TEXT("input") && Entry->Kind != TEXT("module"))
 		{
@@ -242,7 +309,15 @@ namespace UE::DreamFX::Editor::ScopeSchema
 		if (!State.Blocker.IsEmpty()) { Result->SetStringField(TEXT("readOnlyReason"), State.Blocker); }
 		if (Entry->Kind == TEXT("system") || Entry->Kind == TEXT("settings") || Entry->Kind == TEXT("emitter"))
 		{
-			return Settings(Query.Emitter.IsEmpty(), FString(), Result, Error);
+			const auto* Values = Entry;
+			if (Entry->Kind == TEXT("system"))
+			{
+				Values = State.Entries.FindByPredicate([](const auto& Item) { return Item.Path == TEXT("system/settings"); });
+				if (!Values) { Error = TEXT("No system settings snapshot."); return false; }
+			}
+			if (!Settings(Entry->Kind != TEXT("emitter"), FString(), Result, Error)) { return false; }
+			AssetValues(*Values, Result);
+			return true;
 		}
 		if (!Module)
 		{
