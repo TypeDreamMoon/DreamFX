@@ -5,9 +5,12 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "HAL/FileManager.h"
+#include "HAL/PlatformMisc.h"
+#include "UObject/Linker.h"
 #include "Misc/PackageName.h"
 #include "Misc/ScopeExit.h"
 #include "Misc/SecureHash.h"
+#include "NiagaraScript.h"
 #include "UObject/Package.h"
 
 namespace UE::DreamFX::Editor::ChannelTests
@@ -42,6 +45,7 @@ namespace UE::DreamFX::Editor::ChannelTests
 		const FString Filename = FPackageName::LongPackageNameToFilename(Package, FPackageName::GetAssetPackageExtension());
 		TSharedRef<FJsonObject> Request = Declaration(Package);
 		FMD5Hash SavedHash;
+		TWeakObjectPtr<UNiagaraDataChannelAsset> SavedAsset;
 
 		bool CreateAsset(FString& Error)
 		{
@@ -51,6 +55,7 @@ namespace UE::DreamFX::Editor::ChannelTests
 			Request->SetStringField(TEXT("previewId"), Plan->GetStringField(TEXT("previewId")));
 			auto Result = MakeShared<FJsonObject>();
 			if (!RunChannelAction(Request, Result, Error)) { return false; }
+			SavedAsset = Find();
 			SavedHash = FMD5Hash::HashFile(*Filename);
 			if (!SavedHash.IsValid() || !Result->GetBoolField(TEXT("saved")) || !Result->GetBoolField(TEXT("reloaded")))
 			{
@@ -66,12 +71,31 @@ namespace UE::DreamFX::Editor::ChannelTests
 			return FindObject<UNiagaraDataChannelAsset>(nullptr, *Path);
 		}
 
-		bool RemoveOwnFile() const
+		bool RemoveOwnFile(FAutomationTestBase& Test) const
 		{
 			auto* Asset = Find();
-			if (!SavedHash.IsValid() || !Asset || Asset->GetOutermost()->IsDirty()
-				|| SavedHash != FMD5Hash::HashFile(*Filename)) { return false; }
-			if (!IFileManager::Get().Delete(*Filename, true, false, true)) { return false; }
+			auto Unchanged = [&]()
+			{
+				return Asset && SavedAsset.Get() == Asset && Asset->GetOutermost()->GetName() == Package
+					&& !Asset->GetOutermost()->IsDirty() && SavedHash.IsValid() && SavedHash == FMD5Hash::HashFile(*Filename);
+			};
+			if (!Unchanged())
+			{
+				Test.AddError(TEXT("Channel fixture retained. Ownership, clean state or file digest changed for ") + Package);
+				return false;
+			}
+			ResetLoaders(Asset->GetOutermost());
+			if (!Unchanged())
+			{
+				Test.AddError(TEXT("Fixture changed while releasing the loader. Retained ") + Package);
+				return false;
+			}
+			if (!IFileManager::Get().Delete(*Filename, true, false, true))
+			{
+				const uint32 Code = FPlatformMisc::GetLastError();
+				Test.AddError(FString::Printf(TEXT("Cannot remove unchanged fixture %s (platform error %u)."), *Package, Code));
+				return false;
+			}
 			FAssetRegistryModule::AssetDeleted(Asset);
 			Asset->ClearFlags(RF_Standalone | RF_Public);
 			Asset->SetFlags(RF_Transient);
@@ -157,7 +181,7 @@ bool FDreamFXChannelCreateTest::RunTest(const FString& Parameters)
 	TestNull(TEXT("Rejected creation left no package"), FindPackage(nullptr, *Fixture.Package));
 	Fixture.Request = ChannelTests::Declaration(Fixture.Package);
 	if (!Fixture.CreateAsset(Error)) { AddError(Error); return false; }
-	ON_SCOPE_EXIT { TestTrue(TEXT("Remove only the unchanged test package"), Fixture.RemoveOwnFile()); };
+	ON_SCOPE_EXIT { TestTrue(TEXT("Remove only the unchanged test package"), Fixture.RemoveOwnFile(*this)); };
 	auto* Asset = Fixture.Find();
 	if (!Asset || !Asset->Get()) { AddError(TEXT("No owned native channel.")); return false; }
 	const auto* Native = Asset->Get();
@@ -209,7 +233,7 @@ bool FDreamFXChannelProbeTest::RunTest(const FString& Parameters)
 	Request->SetObjectField(TEXT("payload"), Payload);
 	TestFalse(TEXT("Missing asset blocks consumer"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
 	if (!Fixture.CreateAsset(Error)) { AddError(Error); return false; }
-	ON_SCOPE_EXIT { TestTrue(TEXT("Delete only the unchanged probe fixture"), Fixture.RemoveOwnFile()); };
+	ON_SCOPE_EXIT { TestTrue(TEXT("Delete only the unchanged probe fixture"), Fixture.RemoveOwnFile(*this)); };
 	Request->SetStringField(TEXT("expectedVersion"), TEXT("old-version"));
 	TestFalse(TEXT("Stale dependency rejected"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
 	TestTrue(TEXT("Version conflict diagnosed"), Error.Contains(TEXT("version")));
