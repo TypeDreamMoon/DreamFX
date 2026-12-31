@@ -35,6 +35,7 @@ namespace UE::DreamFX::Editor::Mcp
 	FString EncodeHttp(const FObject& Object);
 	/** Project-local response filenames only. Never rewrite source text or object addresses. */
 	void RelativizeFiles(const FObject& Response);
+	void DescribeWrites(const FObject& Result, const FObject& Response);
 	bool FitOutline(const FObject& Envelope, int32 Budget);
 	FObject Refuse(const FString& Reason, const FString& Summary);
 	int32 Authorize(const FString& Peer, const TMap<FString, TArray<FString>>& Headers, const FString& Token);

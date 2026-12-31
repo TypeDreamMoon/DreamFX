@@ -383,7 +383,7 @@ namespace UE::DreamFX::Editor::Mcp
 		Relativize(Root, FString(), Project);
 	}
 
-	static void DescribeWrites(const FObject& Result, const FObject& Response)
+	void DescribeWrites(const FObject& Result, const FObject& Response)
 	{
 		const TSharedPtr<FJsonObject>* Native = nullptr;
 		if (!Response->TryGetObjectField(TEXT("native"), Native)) { return; }
@@ -392,8 +392,13 @@ namespace UE::DreamFX::Editor::Mcp
 			bool bFlag = false;
 			return (*Native)->TryGetBoolField(Field, bFlag) && bFlag;
 		};
-		FString Path, Status;
-		if ((Flag(TEXT("saved")) || Flag(TEXT("pendingSave"))) && (*Native)->TryGetStringField(TEXT("asset"), Path))
+		// A rejected save can report an earlier transaction as still pending.
+		// Only a new transaction receipt is a write by this request.
+		FString Path, Status, Id;
+		FGuid Transaction;
+		const bool bApplied = Flag(TEXT("pendingSave")) && (*Native)->TryGetStringField(TEXT("transactionId"), Id)
+			&& FGuid::Parse(Id, Transaction) && Transaction.IsValid();
+		if ((Flag(TEXT("saved")) || bApplied) && (*Native)->TryGetStringField(TEXT("asset"), Path))
 		{
 			Status = Flag(TEXT("saved")) ? TEXT("saved") : TEXT("memory");
 		}

@@ -63,6 +63,8 @@ and revision returned by one editor must stay with that same editor.
 - `apply-edit`, `undo-edit`, `redo-edit`, `save-selected` and `review-mirror`
   each require `nativeApply: true` on a write-enabled editor. Each still checks
   its own target, selection and review requirements. An empty selection is invalid.
+  A refused save can have `pendingSave: true` for an earlier edit. Only the action
+  that created the transaction reports that in-memory write in `writes`.
   The mirror writes only to the dedicated review tree. The HTTP surface cannot
   run legacy builds, invoke Adopt, redirect output or approve a lossy rebuild.
 

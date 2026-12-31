@@ -188,6 +188,24 @@ bool FDreamFXMcpSession::RunTest(const FString& Parameters)
 	TestEqual(TEXT("relative archive manifest"), NativeSave->GetStringField(TEXT("backupManifest")), Dir + TEXT("/manifest.json"));
 	TestEqual(TEXT("literal text untouched"), NativeSave->GetStringField(TEXT("text")), Project + TEXT("literal"));
 	TestEqual(TEXT("object path untouched"), NativeSave->GetStringField(TEXT("asset")), FString(TEXT("/Game/FX/NS_A.NS_A")));
+	NativeSave->SetBoolField(TEXT("saved"), false);
+	NativeSave->SetBoolField(TEXT("pendingSave"), true);
+	const auto Stale = Refuse(TEXT("native-refused"), TEXT("Stale selection"));
+	DescribeWrites(Stale, Receipt);
+	TestTrue(TEXT("refusal left a prior edit pending without performing a write"), Stale->GetArrayField(TEXT("writes")).IsEmpty());
+	NativeSave->SetStringField(TEXT("transactionId"), FGuid::NewGuid().ToString());
+	const auto Memory = MakeShared<FJsonObject>();
+	DescribeWrites(Memory, Receipt);
+	TestEqual(TEXT("current transaction reports one memory write"),
+		Memory->GetArrayField(TEXT("writes")).Num(), 1);
+	NativeSave->RemoveField(TEXT("transactionId"));
+	NativeSave->SetBoolField(TEXT("pendingSave"), false);
+	NativeSave->SetBoolField(TEXT("saved"), true);
+	const auto SavedReceipt = MakeShared<FJsonObject>();
+	DescribeWrites(SavedReceipt, Receipt);
+	const auto& Writes = SavedReceipt->GetArrayField(TEXT("writes"));
+	TestTrue(TEXT("saved disk state is reported even if a later check fails"),
+		Writes.Num() == 1 && Writes[0]->AsObject()->GetStringField(TEXT("state")) == TEXT("saved"));
 	Session.Poll(TEXT("nonexistent"), false, Code);
 	TestEqual(TEXT("unknown job"), Code, 404);
 	return true;
