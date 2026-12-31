@@ -172,7 +172,12 @@ bool FDreamFXEffectTypeRoundTrip::RunTest(const FString& Parameters)
 	TArray<uint8> After;
 	TestTrue(TEXT("original bytes unchanged"), FFileHelper::LoadFileToArray(After, *File) && Before == After);
 	TestEqual(TEXT("original dirty state unchanged"), Original->GetOutermost()->IsDirty(), bDirty);
-	return true;
+	// The reloaded system still owns an import of NET_Test. Release its loader and
+	// both strong references before the fixture tries to remove any saved files.
+	Reloaded.Reset();
+	Original.Reset();
+	Type.Reset();
+	return Fixture.Owned.Unload({Fixture.Package(Target), Fixture.Package(TEXT("NS_Source")), Fixture.Package(TEXT("NET_Test"))});
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXEffectTypeInvalid, "DreamFX.Native.Settings.EffectTypeInvalid",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
