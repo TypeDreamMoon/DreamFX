@@ -86,3 +86,21 @@ If restoration cannot be proved, inspect the unsaved system before proceeding.
 Run `DreamFX.Native.Scopes.Transaction` in an isolated editor test host. It uses
 a unique temporary project package and checks that its own transaction ID is
 on top before invoking Undo or Redo.
+
+## Save only the reviewed asset
+
+After an explicit native apply, request `saveSelected` with the same `asset` and
+`scope`, the **post-apply** `revision`, and `selected` containing that single
+**asset object path**. No selection, an empty array or more than one item fails.
+The save checks the pending operation in this editor session, the same asset
+editor, current package contents and other recorded state. A different edit
+requires manual review. There is no save-all fallback.
+
+A verified original is placed in the [recovery archive](recovery.md) before
+saving. The response includes `backupManifest`, `recoveryDirectory`, `saved`,
+`dirty`, `pendingSave` and a fresh revision on success. Archive identifiers
+do not grant permission to rebuild. A failed save keeps the in-memory value
+dirty. If `manualRecovery` is true or recovery evidence is incomplete, inspect
+both versions before taking any action. A post-save verification error can
+return `saved: true`. Never assume an error means the file is unchanged.
+Close the editor before using the offline recovery tool.

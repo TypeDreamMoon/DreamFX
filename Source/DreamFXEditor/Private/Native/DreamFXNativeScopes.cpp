@@ -2,6 +2,7 @@
 
 #include "Misc/PackageName.h"
 #include "Native/DreamFXNativeEdit.h"
+#include "Native/DreamFXNativeTransaction.h"
 #include "NiagaraSystem.h"
 #include "UObject/Package.h"
 
@@ -153,6 +154,7 @@ namespace UE::DreamFX::Editor
 			Result->SetBoolField(TEXT("editable"), Entry->Script && !Snapshot.bManaged && Snapshot.Blocker.IsEmpty());
 			return true;
 		}
+		if (Action == TEXT("saveSelected")) { return SaveSelected(Request, Result, Snapshot, *Entry, Error); }
 		if (Action == TEXT("previewEdit") || Action == TEXT("applyEdit"))
 		{
 			return Edit(Request, Result, Snapshot, *Entry, Error);

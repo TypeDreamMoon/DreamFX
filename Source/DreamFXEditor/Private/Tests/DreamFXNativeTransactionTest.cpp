@@ -7,7 +7,9 @@
 #include "Editor/Transactor.h"
 #include "Generation/DreamFXProvenance.h"
 #include "HAL/FileManager.h"
+#include "HAL/PlatformFileManager.h"
 #include "Misc/PackageName.h"
+#include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "Misc/SecureHash.h"
 #include "Native/DreamFXNativeScopes.h"
@@ -99,12 +101,41 @@ bool FDreamFXNativeTransactionTest::RunTest(const FString& Parameters)
 		return TestEqual(TEXT("live constant"), Current->GetObjectField(TEXT("detail"))->GetStringField(TEXT("value")), Expected);
 	};
 	if (!ReadGravity(TEXT("(0, 0, -440)"))) { return false; }
+	Request->SetStringField(TEXT("action"), TEXT("saveSelected"));
+	Request->SetStringField(TEXT("revision"), Applied->GetStringField(TEXT("revision")));
+	Selected.Reset();
+	Request->SetArrayField(TEXT("selected"), Selected);
+	TestFalse(TEXT("empty selection refuses save"), RunNativeScope(Request, MakeShared<FJsonObject>(), Error));
+	Selected.Add(MakeShared<FJsonValueString>(System->GetPathName()));
+	Selected.Add(MakeShared<FJsonValueString>(Sample->GetPathName()));
+	Request->SetArrayField(TEXT("selected"), Selected);
+	TestFalse(TEXT("batch save blocked"), RunNativeScope(Request, MakeShared<FJsonObject>(), Error));
+	Selected.Pop();
+	Request->SetArrayField(TEXT("selected"), Selected);
+	Request->SetStringField(TEXT("revision"), Read->GetStringField(TEXT("revision")));
+	TestFalse(TEXT("pre-apply revision rejected"), RunNativeScope(Request, MakeShared<FJsonObject>(), Error));
+	Request->SetStringField(TEXT("revision"), Applied->GetStringField(TEXT("revision")));
+	if (!TestTrue(TEXT("set test file read-only"), FPlatformFileManager::Get().GetPlatformFile().SetReadOnly(*File, true))) { return false; }
+	TestFalse(TEXT("read-only save refused"), RunNativeScope(Request, MakeShared<FJsonObject>(), Error));
+	TestTrue(TEXT("failure preserves disk and memory"), FMD5Hash::HashFile(*File) == Original && Package->IsDirty());
+	if (!TestTrue(TEXT("return fixture to writable"), FPlatformFileManager::Get().GetPlatformFile().SetReadOnly(*File, false))) { return false; }
+	const FObject Saved = MakeShared<FJsonObject>();
+	if (!RunNativeScope(Request, Saved, Error)) { AddError(Error); return false; }
+	const FMD5Hash NewFile = FMD5Hash::HashFile(*File);
+	TestTrue(TEXT("only explicit save replaces the original"), NewFile.IsValid() && NewFile != Original);
+	TestTrue(TEXT("save completes"), Saved->GetBoolField(TEXT("saved")) && !Package->IsDirty());
+	const FString Recovery = Saved->GetStringField(TEXT("recoveryDirectory"));
+	TestTrue(TEXT("verified pre-save backup"), FMD5Hash::HashFile(*(Recovery / TEXT("original.uasset"))) == Original);
+	TestTrue(TEXT("pre-save manifest and post-save fingerprint"),
+		IFileManager::Get().FileExists(*(Recovery / TEXT("manifest.json"))) &&
+		IFileManager::Get().FileExists(*(Recovery / TEXT("result.json"))));
+	TestFalse(TEXT("save consumed"), RunNativeScope(Request, MakeShared<FJsonObject>(), Error));
 	const FString Transaction = Applied->GetStringField(TEXT("transactionId"));
 	if (!TestEqual(TEXT("this is our undo record"), GEditor->Trans->GetUndoContext().TransactionId.ToString(), Transaction)
 		|| !TestTrue(TEXT("Undo"), GEditor->UndoTransaction()) || !ReadGravity(TEXT("(0, 0, -680)"))) { return false; }
 	if (!TestEqual(TEXT("this is our redo record"), GEditor->Trans->GetRedoContext().TransactionId.ToString(), Transaction)
 		|| !TestTrue(TEXT("Redo"), GEditor->RedoTransaction()) || !ReadGravity(TEXT("(0, 0, -440)"))) { return false; }
-	TestTrue(TEXT("undo and redo are memory only"), FMD5Hash::HashFile(*File) == Original);
+	TestTrue(TEXT("undo and redo are memory only"), FMD5Hash::HashFile(*File) == NewFile);
 	return true;
 }
 
