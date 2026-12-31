@@ -106,9 +106,9 @@ namespace UE::DreamFX::Editor::SupportTests
 			for (const auto& Pair : Saved)
 			{
 				const FString& Path = Pair.Key;
-				// Only a previously unloaded and subsequently reloaded fixture can have
-				// a reader holding its .uasset open. Do not reset other package loaders.
-				if (UPackage* Package = FindPackage(nullptr, *Path); Package && Unloaded.Contains(Path) && Package->GetLinker())
+				// A saved asset may be resolved again by a dependent build without
+				// an explicit unload. Only release this test's unchanged, clean fixtures.
+				if (UPackage* Package = FindPackage(nullptr, *Path); Package && Package->GetLinker())
 				{
 					ResetLoaders(Package);
 				}

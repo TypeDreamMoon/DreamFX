@@ -3,6 +3,7 @@
 #if WITH_AUTOMATION_TESTS
 
 #include "Dom/JsonObject.h"
+#include "DreamFXSupportTestPackages.h"
 #include "Generation/DreamFXGenerator.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformFileManager.h"
@@ -53,13 +54,14 @@ bool FDreamFXSourceScopeEditTest::RunTest(const FString& Parameters)
 		AddError(TEXT("Cannot reserve test directory and package."));
 		return false;
 	}
+	SupportTests::FCreatedPackages Owned(*this, TEXT("/Game/DreamFXAutomation/"));
 	TArray<FString> Backups;
 	bool bOwnSidecar = false;
 	ON_SCOPE_EXIT
 	{
 		if (bOwnSidecar) { Files.Delete(*Sidecar, false, true, true); }
 		for (const FString& Backup : Backups) { Files.Delete(*Backup, false, true, true); }
-		for (const FString& Created : { File, Shared, Broken, PackageFile, EffectFile }) { Files.Delete(*Created, false, true, true); }
+		for (const FString& Created : { File, Shared, Broken }) { Files.Delete(*Created, false, true, true); }
 		Files.DeleteDirectory(*Directory, false, false);
 		if (!bExistingRoot) { Files.DeleteDirectory(*Root, false, false); }
 		FDreamFXPaths::InvalidateSourceRoots();
@@ -81,11 +83,13 @@ bool FDreamFXSourceScopeEditTest::RunTest(const FString& Parameters)
 	FSavePackageArgs SaveArgs;
 	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
 	if (!TestTrue(TEXT("save test effect type"), UPackage::SavePackage(EffectOwner, Effect, *EffectFile, SaveArgs))) { return false; }
+	if (!Owned.Record(EffectPackage)) { return false; }
 	const FMD5Hash SavedEffect = FMD5Hash::HashFile(*EffectFile);
 	FDiagnosticSink Diagnostics;
 	const FGenerateResult Built = FGenerator::GenerateFromFile(File, FGenerateOptions(), Diagnostics);
 	if (!Built.bSucceeded || !Built.System) { AddError(Diagnostics.FormatAll()); return false; }
 	if (!TestTrue(TEXT("test effect type referenced"), Built.System->GetEffectType() == Effect)) { return false; }
+	if (!Owned.Record(Package)) { return false; }
 	const FMD5Hash OriginalAsset = FMD5Hash::HashFile(*PackageFile);
 	if (!TestTrue(TEXT("asset on disk"), OriginalAsset.IsValid())) { return false; }
 
