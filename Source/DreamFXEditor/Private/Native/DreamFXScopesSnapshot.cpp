@@ -1,6 +1,7 @@
 #include "Native/DreamFXScopesInternal.h"
 
 #include "Diff/DreamFXBuildSafetyGate.h"
+#include "Diff/DreamFXLossReview.h"
 #include "DreamFXParser.h"
 #include "Generation/DreamFXEmitterMerge.h"
 #include "Generation/DreamFXProvenance.h"
@@ -94,7 +95,7 @@ namespace UE::DreamFX::Editor::SourceScopes
 		auto Reference = [&](const FString& Ref, const FString& Origin, const TCHAR* Extension, FString& Resolved)
 		{
 			if (!FDreamFXPaths::ResolveSourceReference(Ref, Origin, Extension, Resolved, Error)) { return false; }
-			if (!Paths.Contains(Resolved))
+			if (!Paths.ContainsByPredicate([&](const FString& Known) { return FPaths::IsSamePath(Known, Resolved); }))
 			{
 				Error = TEXT("Dependency is outside the discovered DreamFX sources: ") + Ref;
 				return false;
@@ -234,10 +235,11 @@ namespace UE::DreamFX::Editor::SourceScopes
 		{
 			FString Filename;
 			FString Hash;
+			TArray<FLossReview::FFile> Segments;
 			if (FPackageName::TryConvertLongPackageNameToFilename(Path, Filename, FPackageName::GetAssetPackageExtension())
-				&& FPaths::FileExists(Filename))
+				&& FLossReview::ReadPackage(Filename, Segments))
 			{
-				Hash = FileDigest(Filename);
+				for (const FLossReview::FFile& Segment : Segments) { Hash += Segment.Extension + Segment.Sha1; }
 			}
 			if (Hash.IsEmpty()) { ReadOnly = TEXT("Missing or unreadable package: ") + Path; }
 			UPackage* Loaded = FindPackage(nullptr, *Path);

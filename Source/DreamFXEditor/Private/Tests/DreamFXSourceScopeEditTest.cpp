@@ -32,6 +32,7 @@ bool FDreamFXSourceScopeEditTest::RunTest(const FString& Parameters)
 	const FString Shared = Directory / TEXT("Base.dfe");
 	const FString Package = TEXT("/Game/DreamFXAutomation/") + Name;
 	const FString PackageFile = FPackageName::LongPackageNameToFilename(Package, FPackageName::GetAssetPackageExtension());
+	const FString Sidecar = FPaths::GetBaseFilename(PackageFile, false) + TEXT(".uptnl");
 	const FString Original = FString::Printf(TEXT("System(Name=\"DreamFXAutomation/%s\",Root=\"Game\") {\r\n")
 		TEXT("Properties = { float Speed = 150.0; /* keep */ int Count = 5; }\r\n")
 		TEXT("Emitter A from \"Base\" { ParticleSpawn = { Particles.SpriteRotation = 0.5; } SpriteRenderer Core { } }\r\n}"), *Name);
@@ -39,14 +40,16 @@ bool FDreamFXSourceScopeEditTest::RunTest(const FString& Parameters)
 	IFileManager& Files = IFileManager::Get();
 	IPlatformFile& Platform = FPlatformFileManager::Get().GetPlatformFile();
 	const bool bExistingRoot = Files.DirectoryExists(*Root);
-	if (Files.FileExists(*PackageFile) || Files.DirectoryExists(*Directory) || !Files.MakeDirectory(*Directory, true))
+	if (Files.FileExists(*PackageFile) || Files.FileExists(*Sidecar) || Files.DirectoryExists(*Directory) || !Files.MakeDirectory(*Directory, true))
 	{
 		AddError(TEXT("Cannot reserve test directory and package."));
 		return false;
 	}
 	TArray<FString> Backups;
+	bool bOwnSidecar = false;
 	ON_SCOPE_EXIT
 	{
+		if (bOwnSidecar) { Files.Delete(*Sidecar, false, true, true); }
 		for (const FString& Backup : Backups) { Files.Delete(*Backup, false, true, true); }
 		for (const FString& Created : { File, Shared, PackageFile }) { Files.Delete(*Created, false, true, true); }
 		Files.DeleteDirectory(*Directory, false, false);
@@ -110,6 +113,12 @@ bool FDreamFXSourceScopeEditTest::RunTest(const FString& Parameters)
 	if (!TestTrue(TEXT("alter dependency"), Write(Shared, Dependency + TEXT("// edit")))
 		|| !Run(TEXT("applyEdit"), false) || !TestTrue(TEXT("dependency conflict"), Reply->HasField(TEXT("conflict")))
 		|| !TestTrue(TEXT("restore dependency"), Write(Shared, Dependency))) { return false; }
+	bOwnSidecar = FFileHelper::SaveStringToFile(TEXT("changed package segment"), *Sidecar,
+		FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &Files, FILEWRITE_NoReplaceExisting);
+	if (!TestTrue(TEXT("stage a new segment"), bOwnSidecar) || !Run(TEXT("applyEdit"), false)
+		|| !TestTrue(TEXT("sidecar conflict"), Reply->HasField(TEXT("conflict")))
+		|| !TestTrue(TEXT("remove only the test segment"), Files.Delete(*Sidecar))) { return false; }
+	bOwnSidecar = false;
 	UPackage* Target = Built.System->GetOutermost();
 	Target->SetDirtyFlag(true);
 	const bool bDirtyRefusal = Run(TEXT("applyEdit"), false);

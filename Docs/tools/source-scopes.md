@@ -36,7 +36,7 @@ Read the declaration before editing. Summaries are for display only.
   responsible for its own changes. All `start` and `end` offsets are zero-based, half-open TCHAR
   ranges in the decoded text, including CRLF pairs. Line and column numbers start at one.
 - Revisions are local to one editor process. Changes anywhere in the document, to a source
-  dependency, the module-source set, the loaded target or its saved package can invalidate a read.
+  dependency, the module-source set, the loaded target or its saved package (including sidecar segments) can invalidate a read.
   Restarting the editor or running a fresh commandlet requires another read. A page saves response
   bytes but still resolves and fingerprints the system on every request.
 
