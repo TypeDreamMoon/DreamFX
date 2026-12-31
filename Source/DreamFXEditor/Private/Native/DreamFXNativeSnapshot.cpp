@@ -89,7 +89,9 @@ namespace UE::DreamFX::Editor::NativeScopes
 			for (int32 I = 0; I < It->ArrayDim; ++I)
 			{
 				FString Value;
-				It->ExportText_InContainer(I, Value, Address, nullptr, nullptr, PPF_None);
+				// Equal data and delta request a full export. A null delta would
+				// silently elide zero, false and null object values from the snapshot.
+				It->ExportText_InContainer(I, Value, Address, Address, nullptr, PPF_None);
 				Fields->SetStringField(It->ArrayDim == 1 ? It->GetName() :
 					FString::Printf(TEXT("%s[%d]"), *It->GetName(), I), Value);
 			}

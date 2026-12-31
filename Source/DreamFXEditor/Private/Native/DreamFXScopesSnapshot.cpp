@@ -70,7 +70,7 @@ namespace UE::DreamFX::Editor::SourceScopes
 			for (int32 I = 0; I < It->ArrayDim; ++I)
 			{
 				FString Value;
-				It->ExportText_InContainer(I, Value, &Effect, nullptr, nullptr, PPF_Delimited);
+				It->ExportText_InContainer(I, Value, &Effect, &Effect, nullptr, PPF_Delimited);
 				Keys.Add(Digest(It->GetName() + TEXT("=") + Value));
 			}
 		}

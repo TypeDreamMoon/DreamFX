@@ -119,7 +119,10 @@ bool FDreamFXScopeSchemaTest::RunTest(const FString& Parameters)
 		|| !Value(TEXT("RandomSeed"), TEXT("asset"), TEXT("7"), LiveEmitter)) { return false; }
 	for (const TCHAR* Address : { TEXT("system"), TEXT("system/settings") })
 	{
-		if (!Check(Address) || !Value(TEXT("WarmupTime"), TEXT("asset"), TEXT("0.000000"), TEXT("system/settings"))) { return false; }
+		if (!Check(Address)
+			|| !Value(TEXT("WarmupTime"), TEXT("asset"), TEXT("0.000000"), TEXT("system/settings"))
+			|| !Value(TEXT("FixedTickDelta"), TEXT("asset"), TEXT("False"), TEXT("system/settings"))
+			|| !Value(TEXT("EffectType"), TEXT("asset"), TEXT("None"), TEXT("system/settings"))) { return false; }
 	}
 	if (Live.IsEmpty() || !Check(Live)) { AddError(TEXT("No live Gravity input.")); return false; }
 	TestEqual(TEXT("asset and outline revision"), Result->GetStringField(TEXT("revision")), LiveRevision);
