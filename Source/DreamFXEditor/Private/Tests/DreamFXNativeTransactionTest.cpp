@@ -5,6 +5,10 @@
 #include "Adapter/DreamFXNiagaraAdapter.h"
 #include "Editor.h"
 #include "Editor/Transactor.h"
+#include "Misc/ITransaction.h"
+#include "ScopedTransaction.h"
+#include "Workbench/DreamFXTemplates.h"
+#include "Workbench/DreamFXTuning.h"
 #include "Generation/DreamFXProvenance.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformFileManager.h"
@@ -195,6 +199,29 @@ bool FDreamFXNativeTransactionTest::RunTest(const FString& Parameters)
 	const FString Transaction = Applied->GetStringField(TEXT("transactionId"));
 	if (!TestEqual(TEXT("this is our undo record"), GEditor->Trans->GetUndoContext().TransactionId.ToString(), Transaction)
 		|| !TestTrue(TEXT("Undo"), GEditor->UndoTransaction()) || !ReadGravity(TEXT("(0, 0, -680)"))) { return false; }
+	// The real, saved gravity edit is now on the redo stack. Preview work must
+	// neither displace it nor record any transient system as the last undo target.
+	const FGuid Previous = GEditor->Trans->GetUndoContext(false).TransactionId;
+	const int32 QueueLength = GEditor->Trans->GetQueueLength();
+	const int32 RedoCount = GEditor->Trans->GetUndoCount();
+	{
+		FWorkbenchTuning Draft;
+		FString PreviewError;
+		auto* PreviewSystem = FWorkbenchTemplates::Preview(0, Draft, PreviewError);
+		if (!TestNotNull(TEXT("draft with redo pending: ") + PreviewError, PreviewSystem)) { return false; }
+		if (GUndo || GEditor->IsTransactionActive()) { AddError(TEXT("Preview left a live transaction.")); return false; }
+		FScopedTransaction AnotherEdit(FText::FromString(TEXT("Unrelated editor operation")));
+		if (!AnotherEdit.IsOutstanding() || !GUndo) { AddError(TEXT("Cannot simulate an active editor edit.")); return false; }
+		const FGuid Active = GUndo->GetContext().TransactionId;
+		PreviewError.Reset();
+		TestNull(TEXT("refuse a nested preview"), FWorkbenchTemplates::Preview(0, Draft, PreviewError));
+		TestTrue(TEXT("nested preview explains the conflict"), PreviewError.Contains(TEXT("DFX5097")));
+		if (!TestTrue(TEXT("unrelated transaction is still active"), GUndo && GUndo->GetContext().TransactionId == Active)) { return false; }
+		AnotherEdit.Cancel();
+	}
+	TestTrue(TEXT("undo stays on the previous edit"), GEditor->Trans->GetUndoContext(false).TransactionId == Previous);
+	TestEqual(TEXT("same transaction count"), GEditor->Trans->GetQueueLength(), QueueLength);
+	TestEqual(TEXT("same redo count"), GEditor->Trans->GetUndoCount(), RedoCount);
 	if (!TestEqual(TEXT("this is our redo record"), GEditor->Trans->GetRedoContext().TransactionId.ToString(), Transaction)
 		|| !TestTrue(TEXT("Redo"), GEditor->RedoTransaction()) || !ReadGravity(TEXT("(0, 0, -440)"))) { return false; }
 	TestTrue(TEXT("undo and redo are memory only"), FMD5Hash::HashFile(*File) == NewFile);
