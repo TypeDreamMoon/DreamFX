@@ -162,4 +162,53 @@ bool FDreamFXEffectTypeRoundTrip::RunTest(const FString& Parameters)
 	TestEqual(TEXT("original dirty state unchanged"), Original->GetOutermost()->IsDirty(), bDirty);
 	return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXEffectTypeInvalid, "DreamFX.Native.Settings.EffectTypeInvalid",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXEffectTypeInvalid::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX;
+	using namespace UE::DreamFX::Editor;
+	using namespace UE::DreamFX::Editor::EffectTypeTest;
+	FCase Fixture;
+	TStrongObjectPtr<UNiagaraEffectType> Type(Fixture.Type());
+	if (!TestNotNull(TEXT("saved Effect Type"), Type.Get())) { return false; }
+	const FString UsingType = FCase::Text(FString::Printf(TEXT("Settings = { EffectType = \"%s\"; }"), *Type->GetPathName()));
+	TStrongObjectPtr<UNiagaraSystem> Original(Fixture.Build(*this, UsingType, TEXT("NS_Change"), true));
+	if (!TestNotNull(TEXT("valid seed"), Original.Get())) { return false; }
+	TestTrue(TEXT("valid reference first"), Original->GetEffectType() == Type.Get());
+	const FString File = Fixture.Filename(TEXT("NS_Change"));
+	TArray<uint8> Before;
+	if (!FFileHelper::LoadFileToArray(Before, *File)) { return false; }
+	const bool bDirty = Original->GetOutermost()->IsDirty();
+	const TArray<FString> Invalid = { TEXT("\"/Game/DreamFXAutomation/NoSuch_") + Fixture.Id + TEXT("\""),
+		TEXT("\"/NoMount_") + Fixture.Id + TEXT("/NoAsset\""), TEXT("\"/Engine/EngineMaterials/DefaultMaterial.DefaultMaterial\""),
+		TEXT("\"") + Type->GetPathName() + TEXT(":SubObject\""), TEXT("true"), TEXT("\"\"") };
+	for (const FString& Value : Invalid)
+	{
+		FDocument Doc;
+		FDiagnosticSink Sink;
+		const FString Bad = FCase::Text(TEXT("Settings = { EffectType = ") + Value + TEXT("; }"));
+		if (!FParser::ParseText(Bad, TEXT("EffectTypeTest.dfs"), Doc, Sink))
+		{
+			AddError(Sink.FormatAll()); return false;
+		}
+		Doc.Name = Fixture.Name(TEXT("NS_Change"));
+		FGenerateOptions Options;
+		Options.bForce = true;
+		const FGenerateResult Failed = FGenerator::Generate(Doc, Options, Sink);
+		TestFalse(TEXT("invalid reference refused"), Failed.bSucceeded);
+		TestTrue(TEXT("field named in diagnostic"), Sink.FormatAll().Contains(TEXT("EffectType")));
+		TestNull(TEXT("before acquiring a mutable target"), Failed.System);
+		TestTrue(TEXT("previous reference intact"), Original->GetEffectType() == Type.Get());
+		TestEqual(TEXT("no dirtying"), Original->GetOutermost()->IsDirty(), bDirty);
+		TArray<uint8> After;
+		TestTrue(TEXT("no package or stamp change"), FFileHelper::LoadFileToArray(After, *File) && Before == After);
+	}
+	UNiagaraSystem* Cleared = Fixture.Build(*this, FCase::Text(TEXT("Settings = { EffectType = None; }")), TEXT("NS_Change"));
+	if (!TestNotNull(TEXT("explicit None allowed"), Cleared)) { return false; }
+	TestNull(TEXT("None clears old reference"), Cleared->GetEffectType());
+	TestFalse(TEXT("default omitted after clearing"), Fixture.Export(*this, Cleared).Contains(TEXT("EffectType =")));
+	return true;
+}
 #endif

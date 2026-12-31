@@ -1,6 +1,7 @@
 #include "Schema/DreamFXSettings.h"
 
 #include "Dom/JsonObject.h"
+#include "Misc/PackageName.h"
 #include "Adapter/DreamFXNiagaraAdapter.h"
 
 namespace UE::DreamFX::Editor
@@ -100,6 +101,35 @@ namespace UE::DreamFX::Editor
 	bool FSettingMapping::RenderValue(const TSharedPtr<FJsonValue>& Value,
 		FString& OutSource, FString& OutWhy) const
 	{
+		// UE can expose a plain object path, an ExportText class reference or a refPath wrapper.
+		// An absent property is different from a reference explicitly cleared to None.
+		if (Kind == ESettingKind::EffectType && Value)
+		{
+			FString Raw;
+			if (Value->IsNull() || (Value->Type == EJson::String && Value->AsString() == TEXT("None")))
+			{
+				OutSource = TEXT("None");
+				return true;
+			}
+			if (Value->Type == EJson::Object && Value->AsObject()->Values.Num() == 1)
+			{
+				Value->AsObject()->TryGetStringField(TEXT("refPath"), Raw);
+			}
+			else if (Value->Type == EJson::String) { Raw = Value->AsString(); }
+			const FString Path = FPackageName::ExportTextPathToObjectPath(Raw);
+			if (Path == TEXT("None"))
+			{
+				OutSource = TEXT("None");
+				return true;
+			}
+			if (!FPackageName::IsValidObjectPath(Path) || Path.Contains(TEXT(":")) || !Path.Contains(TEXT(".")))
+			{
+				OutWhy = TEXT("EffectType is not a top-level object path");
+				return false;
+			}
+			OutSource = FString::Printf(TEXT("\"%s\""), *Path);
+			return true;
+		}
 		if (!Value.IsValid() || Value->IsNull())
 		{
 			OutWhy = TEXT("the asset holds nothing there");

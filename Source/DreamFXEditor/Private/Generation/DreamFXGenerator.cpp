@@ -18,6 +18,7 @@
 #include "Lint/DreamFXLint.h"
 #include "Schema/DreamFXModuleLibrary.h"
 #include "Schema/DreamFXSettings.h"
+#include "NiagaraEffectType.h"
 #include "Schema/DreamFXModuleLibraryCache.h"
 #include "SourceFiles/DreamFXPaths.h"
 #include "WriteBack/DreamFXSourceValue.h"
@@ -508,6 +509,46 @@ namespace UE::DreamFX::Editor
 			Object->SetField(Segments.Last(), Value);
 		}
 
+		// Do this before AcquireSystem. A failed load must not be imported as a null reference.
+		bool ResolveEffectType(const FValue& Value, const FString& Root, FDiagnosticSink& Diagnostics,
+			TSharedPtr<FJsonValue>& Out)
+		{
+			auto Reject = [&](const FString& Why)
+			{
+				Diagnostics.Error(TEXT("DFX3010"), Value.Location,
+					FString::Printf(TEXT("EffectType '%s': %s"), *Value.Text, *Why));
+				return false;
+			};
+			if ((Value.Kind == EValueKind::Name || Value.Kind == EValueKind::String)
+				&& Value.Text.Equals(TEXT("None"), ESearchCase::IgnoreCase))
+			{
+				Out = MakeShared<FJsonValueString>(TEXT("None"));
+				return true;
+			}
+			if (Value.Kind != EValueKind::String)
+			{
+				return Reject(TEXT("expected a quoted Niagara Effect Type path or None"));
+			}
+			FString Resolved, Why;
+			if (!FDreamFXPaths::ResolveAssetPath(Value.Text, Root, Resolved, Why)) { return Reject(Why); }
+			if (Resolved.Contains(TEXT(":")) || Resolved.Contains(TEXT(".")))
+			{
+				return Reject(TEXT("use a top-level package path or its matching Package.Object path"));
+			}
+			if (!FPackageName::IsValidLongPackageName(Resolved, true) || !FPackageName::DoesPackageExist(Resolved))
+			{
+				return Reject(TEXT("the package is missing or its content root is not mounted"));
+			}
+			const FString ObjectPath = Resolved + TEXT(".") + FPackageName::GetShortName(Resolved);
+			UObject* Found = StaticLoadObject(UObject::StaticClass(), nullptr, *ObjectPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+			if (!IsValid(Found) || !Found->IsA<UNiagaraEffectType>() || !Found->IsAsset())
+			{
+				return Reject(TEXT("the declared asset is not a Niagara Effect Type"));
+			}
+			Out = MakeShared<FJsonValueString>(Found->GetPathName());
+			return true;
+		}
+
 		bool PlanSettings(const TArray<FPropertyEntry>& Settings, TArrayView<const FSettingMapping> Mappings,
 			const FString& DefaultRoot, const TCHAR* ScopeLabel, FDiagnosticSink& Diagnostics, FString& OutJson,
 			const TSharedPtr<FJsonObject>& Defaults)
@@ -569,7 +610,15 @@ namespace UE::DreamFX::Editor
 				}
 
 				TSharedPtr<FJsonValue> Json;
-				if (Setting.Value->Kind == EValueKind::Call && Setting.Value->Text.Equals(TEXT("box"), ESearchCase::IgnoreCase))
+				if (Mapping->Kind == ESettingKind::EffectType)
+				{
+					if (!ResolveEffectType(*Setting.Value, DefaultRoot, Diagnostics, Json))
+					{
+						bOk = false;
+						continue;
+					}
+				}
+				else if (Setting.Value->Kind == EValueKind::Call && Setting.Value->Text.Equals(TEXT("box"), ESearchCase::IgnoreCase))
 				{
 					if (!BoxCallToJson(*Setting.Value, Setting.Name, Diagnostics, Json))
 					{

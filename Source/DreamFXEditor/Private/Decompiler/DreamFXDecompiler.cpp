@@ -18,6 +18,7 @@
 #include "NiagaraEmitter.h"
 #include "NiagaraScript.h"
 #include "NiagaraSystem.h"
+#include "NiagaraEffectType.h"
 #include "NiagaraTypes.h"
 #include "Misc/Paths.h"
 #include "Serialization/JsonReader.h"
@@ -652,7 +653,8 @@ namespace UE::DreamFX::Editor
 		 * setting the compiler would reject.
 		 */
 		void WriteChangedSettings(FWriter& Writer, const FString& Json, const FString& DefaultsJson,
-			TArrayView<const FSettingMapping> Mappings, TArray<FString>& OutLines, TArray<FString>& OutGaps)
+			TArrayView<const FSettingMapping> Mappings, TArray<FString>& OutLines, TArray<FString>& OutGaps,
+			const UNiagaraSystem* System = nullptr)
 		{
 			TSharedPtr<FJsonObject> Current;
 			TSharedPtr<FJsonObject> Defaults;
@@ -676,6 +678,20 @@ namespace UE::DreamFX::Editor
 			{
 				if (!Mapping.CanExport()) { continue; }
 				const TSharedPtr<FJsonValue> Value = Mapping.Read(Current);
+				if (Mapping.Kind == ESettingKind::EffectType && System)
+				{
+					// The native property is authoritative even when a provider filters object fields.
+					const UNiagaraEffectType* Type = System->GetEffectType();
+					if (!Type) { continue; }
+					const FString Path = Type->GetPathName();
+					if (!Type->IsAsset() || !FPackageName::DoesPackageExist(Type->GetOutermost()->GetName()))
+					{
+						OutGaps.AddUnique(FString::Printf(TEXT("system EffectType '%s' is not a saved asset"), *Path));
+						continue;
+					}
+					OutLines.Add(FString::Printf(TEXT("%s = \"%s\";"), Mapping.SourceName, *Path));
+					continue;
+				}
 				if (!Value.IsValid() || Value->IsNull())
 				{
 					if (Mapping.Kind != ESettingKind::EffectType)
@@ -2235,7 +2251,7 @@ namespace UE::DreamFX::Editor
 			if (FNiagaraAdapter::GetSystemProperties(System, Json, Errors))
 			{
 				TArray<FString> Lines;
-				WriteChangedSettings(Writer, Json, FString(), GetSettingMappings(true), Lines, Result.UnsupportedFeatures);
+				WriteChangedSettings(Writer, Json, FString(), GetSettingMappings(true), Lines, Result.UnsupportedFeatures, System);
 				if (Lines.Num() > 0)
 				{
 					Writer.Line(TEXT("Settings = {"));
@@ -2248,6 +2264,10 @@ namespace UE::DreamFX::Editor
 					Writer.Line(TEXT("}"));
 					Writer.Blank();
 				}
+			}
+			else
+			{
+				Result.UnsupportedFeatures.AddUnique(TEXT("cannot read system settings including EffectType: ") + FString::Join(Errors, TEXT(" | ")));
 			}
 		}
 
