@@ -29,6 +29,8 @@ namespace UE::DreamFX::Editor
 		FString Platform;
 		FString DiagnosticRetry = TEXT("NotRun");
 		TArray<FString> IdMismatches;
+		TArray<FString> InitialIdMismatches;
+		bool bCanRetryIdentity = false;
 		TArray<FString> Errors;
 		TArray<FString> Warnings;
 	};
@@ -62,6 +64,7 @@ namespace UE::DreamFX::Editor
 		bool AcceptsCompile() const;
 		void RecordMaterial(const UMaterialInterface* Material);
 		void RecordExecutable(const FString& Owner, UNiagaraScript* Script, bool bCpu, bool bCurrent);
+		bool RequestIdentityRecompile(UNiagaraSystem& InSystem) const;
 		void RecoverMissingDiagnostics(UNiagaraSystem& InSystem, double Deadline, TArray<FString>& OutErrors);
 		void Inspect(UNiagaraSystem& InSystem, bool bIncludingGpuShaders, ECompileCheck WaitStatus,
 			TArray<FString>& OutErrors);

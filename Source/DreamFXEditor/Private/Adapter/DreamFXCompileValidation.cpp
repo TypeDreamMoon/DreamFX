@@ -108,6 +108,8 @@ namespace UE::DreamFX::Editor
 			const bool bMapMatchesShader = Shader.IsSame(MapId);
 			Row.bCurrent = bPlatform && bShaderMatchesVm && bMapMatchesShader;
 			if (Row.bCurrent) { return; }
+			Row.bCanRetryIdentity = bPlatform && bShaderMatchesVm && !bMapMatchesShader
+				&& MapId.FeatureLevel == GMaxRHIFeatureLevel && MapId.CompilerVersionID == VmId.CompilerVersionID;
 
 			// Niagara builds the map request ID before it applies rapid-iteration
 			// parameters, then regenerates the installed script ID after applying them.
@@ -353,6 +355,51 @@ namespace UE::DreamFX::Editor
 		OutErrors.Append(ExecutableErrors);
 	}
 
+	bool FCompileValidationReport::RequestIdentityRecompile(UNiagaraSystem& InSystem) const
+	{
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+		if (ShaderMap != ECompileCheck::Failed || GpuTranslation != ECompileCheck::Passed
+			|| CpuVm != ECompileCheck::Passed || !UNiagaraScript::AreGpuScriptsCompiledBySystem()
+			|| InSystem.HasOutstandingCompilationRequests(false))
+		{
+			return false;
+		}
+
+		// The async compiler creates the map ID before it settles the parameter stores.
+		// Re-request only complete, error-free maps whose resource matches the current VM.
+		// A regular compile alone could skip them because the VM is already current.
+		TArray<UNiagaraScript*> Retry;
+		for (const FGpuScriptCheck& Row : GpuScripts)
+		{
+			if (Row.ShaderMap == ECompileCheck::Passed) { continue; }
+			if (!Row.bCanRetryIdentity || !Row.bValid || !Row.bFinished || !Row.bComplete
+				|| !Row.Errors.IsEmpty() || Row.ShaderMap != ECompileCheck::Failed)
+			{
+				return false;
+			}
+			const FNiagaraEmitterHandle* Handle = InSystem.GetEmitterHandles().FindByPredicate(
+				[&](const FNiagaraEmitterHandle& Entry) { return Entry.GetName().ToString() == Row.Emitter; });
+			FVersionedNiagaraEmitterData* Data = Handle && Handle->GetIsEnabled() ? Handle->GetEmitterData() : nullptr;
+			UNiagaraScript* Script = CompileValidation::IsGpu(Data) ? Data->GetGPUComputeScript() : nullptr;
+			if (!Script || Script->GetPathName() != Row.Script || !Script->AreScriptAndSourceSynchronized())
+			{
+				return false;
+			}
+			Retry.Add(Script);
+		}
+		if (!Retry.IsEmpty())
+		{
+			for (UNiagaraScript* Script : Retry)
+			{
+				Script->InvalidateCompileResults(TEXT("DreamFX: compute map ID differs from the settled script ID"));
+			}
+			InSystem.RequestCompile(/*bForce=*/false);
+			return true;
+		}
+#endif
+		return false;
+	}
+
 	void FCompileValidationReport::RecoverMissingDiagnostics(UNiagaraSystem& InSystem, double Deadline,
 		TArray<FString>& OutErrors)
 	{
@@ -534,6 +581,7 @@ namespace UE::DreamFX::Editor
 			Item->SetStringField(TEXT("platform"), Row.Platform);
 			Item->SetStringField(TEXT("diagnosticRetry"), Row.DiagnosticRetry);
 			Item->SetArrayField(TEXT("idMismatches"), JsonStrings(Row.IdMismatches));
+			Item->SetArrayField(TEXT("initialIdMismatches"), JsonStrings(Row.InitialIdMismatches));
 			Item->SetBoolField(TEXT("finished"), Row.bFinished);
 			Item->SetBoolField(TEXT("valid"), Row.bValid);
 			Item->SetBoolField(TEXT("complete"), Row.bComplete);

@@ -6281,8 +6281,38 @@ namespace UE::DreamFX::Editor
 		// and FinalizeBuild performs one more compile in that case. A stale VM at this point is not
 		// that convergence case: no successful result was installed for the graph we just waited on.
 		TArray<FString> StaleScripts;
-		const bool bExecutableCurrent = VerifyCompiledStateCurrent(System, StaleScripts, &Report);
-		Report.Inspect(*System, bIncludingGpuShaders, ECompileCheck::Passed, OutErrors);
+		bool bExecutableCurrent = VerifyCompiledStateCurrent(System, StaleScripts, &Report);
+		TArray<FString> ValidationErrors;
+		Report.Inspect(*System, bIncludingGpuShaders, ECompileCheck::Passed, ValidationErrors);
+		if (bExecutableCurrent && (!bStrictGpu || FPlatformTime::Seconds() < Deadline)
+			&& Report.RequestIdentityRecompile(*System))
+		{
+			const FCompileValidationReport Initial = MoveTemp(Report);
+			Report = FCompileValidationReport();
+			Report.bStrictGpu = bStrictGpu;
+			ValidationErrors.Reset();
+			const bool bExpired = bStrictGpu && !WaitForStrictCompile(*System, Deadline - FPlatformTime::Seconds());
+			if (!bStrictGpu) { System->WaitForCompilationComplete(true, false); }
+			const bool bPending = System->HasActiveCompilations() || System->NeedsRequestCompile();
+			bExecutableCurrent = !bExpired && !bPending && VerifyCompiledStateCurrent(System, StaleScripts, &Report);
+			Report.Inspect(*System, true, bExpired ? ECompileCheck::TimedOut :
+				bPending ? ECompileCheck::Pending : ECompileCheck::Passed, ValidationErrors);
+			for (FGpuScriptCheck& Row : Report.GpuScripts)
+			{
+				const FGpuScriptCheck* Prior = Initial.GpuScripts.FindByPredicate(
+					[&](const FGpuScriptCheck& Entry) { return Entry.Script == Row.Script; });
+				if (Prior) { Row.InitialIdMismatches = Prior->IdMismatches; }
+			}
+			if (bExpired || bPending)
+			{
+				OutState.StatusName = bExpired ? TEXT("CompilationTimedOut") : TEXT("CompilationPending");
+				OutState.bIsStale = true;
+				OutErrors.Add(TEXT("Niagara did not finish recompiling the compute map for the settled script ID."));
+				UE_LOG(LogDreamFX, Display, TEXT("DreamFXValidation %s"), *Report.ToString());
+				return false;
+			}
+		}
+		OutErrors.Append(ValidationErrors);
 		if (bStrictGpu && bExecutableCurrent && Report.ShaderMap == ECompileCheck::Failed)
 		{
 			Report.RecoverMissingDiagnostics(*System, Deadline, OutErrors);
