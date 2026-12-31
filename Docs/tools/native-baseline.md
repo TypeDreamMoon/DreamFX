@@ -23,8 +23,10 @@ Exit 0 means every discovered path had a successful result and the counts agree.
 Exit 1 covers a failed, skipped, inconclusive or incomplete run, including an
 empty discovery list. Exit 2 indicates an input or schema error.
 
-A log needs the discovery count, the list of full paths, completion lines and
-the matching queue drain. A replacement with the same leaf name, a repeated
+A log needs the discovery count, the list of full paths, one start before each
+completion and a matching queue drain after the final result. The reader accepts
+English result tokens and the Chinese success and failure tokens recorded by UE 5.7.
+An unknown state stays inconclusive. A replacement with the same leaf name, a repeated
 result or concatenated runs fail the audit. An exported report supplies its
 own test list. The audit compares the individual states to the aggregate
 counters. UE 5.8 excludes skipped tests from those counters, so inspect

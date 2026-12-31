@@ -45,6 +45,19 @@ class AutomationTests(unittest.TestCase):
         self.assertIn("missing completion for DreamFX.A.Read", missing["faults"])
         self.assertTrue(self.parse(LOG)["allPassed"])
 
+    def test_localized_results_and_start_order(self):
+        localized = LOG.replace("{Success}", "{成功}")
+        self.assertTrue(self.parse(localized)["allPassed"])
+        failed = self.parse(localized.replace("{成功}", "{失败}", 1))
+        self.assertEqual(failed["counts"], {"pass": 1, "fail": 1})
+        self.assertFalse(failed["allPassed"])
+        queue = LOG.splitlines()[-1]
+        for bad in (LOG.replace("Test Started.", "Truncated.", 1),
+                    LOG.replace("Display: Test Completed.", "Error: Test Completed.", 1),
+                    LOG.replace(queue, "").replace("LogAutomationController:", queue + "\nLogAutomationController:", 1),
+                    LOG + "LogAutomationController: Warning: Skipped comparison\n"):
+            self.assertFalse(self.parse(bad)["allPassed"])
+
     def test_skip_and_failure_reasons(self):
         for state in ("Skipped", "Fail", "NotRun", "Unknown"):
             self.assertFalse(self.parse(LOG.replace("{Success}", "{" + state + "}", 1))["allPassed"])

@@ -80,15 +80,25 @@ def parse_log(lines, observed):
                 found = int(hit[1])
             elif hit := re.search(r"Automation Test Queue Empty (\d+) tests performed", message):
                 queues.append(int(hit[1]))
+                if len(tests) != found:
+                    faults.append("queue drained before all completions")
             elif found is not None and len(paths) < found and not starts and not tests:
                 paths.append(message.strip())
             if severity == "Error":
                 faults.append(message)
             continue
         if hit := re.fullmatch(r"Test Started\. Name=\{.*\} Path=\{(.+)\}", message):
+            if queues or hit[1] not in paths:
+                faults.append(f"unexpected test start for {hit[1]}")
             starts[hit[1]] += 1
         elif hit := re.fullmatch(r"Test Completed\. Result=\{(\w+)\} Name=\{.*\} Path=\{(.+)\}", message):
-            record(tests, hit[2], hit[1], [], faults)
+            if queues or starts[hit[2]] != 1:
+                faults.append(f"completion without one prior start for {hit[2]}")
+            # UE 5.7 logs the localized display name. JSON states stay invariant.
+            state = {"成功": "Success", "失败": "Fail"}.get(hit[1], hit[1])
+            if state == "Success" and severity == "Error":
+                faults.append(f"error on success for {hit[2]}")
+            record(tests, hit[2], state, [], faults)
         elif message.startswith("BeginEvents: "):
             events = message[len("BeginEvents: "):]
         elif message.startswith("EndEvents: "):
@@ -97,7 +107,7 @@ def parse_log(lines, observed):
             tests[events]["reasons"].append(message)
             if severity == "Error" and tests[events]["status"] == "pass":
                 faults.append(f"error event on success for {events}")
-        elif severity == "Error":
+        elif severity == "Error" or SKIP.search(message):
             faults.append(message)
     if not found or found != len(paths) or len(set(paths)) != len(paths):
         faults.append("missing, incomplete or duplicate discovery list")
