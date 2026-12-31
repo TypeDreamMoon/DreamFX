@@ -280,3 +280,7 @@ and run in a private preview world at 60 Hz. Two consecutive particle velocities
 must match the expected rotation from the dynamic input within 0.0001. A
 stationary, missing or ambiguous sample fails. Unreal excludes this NonNullRHI
 test from headless NullRHI discovery.
+
+A consumer may include the standard numeric seed, timing values, Boolean system
+flags and six-number fixed bounds emitted by the system decompiler. Asset-valued
+settings such as EffectType remain unsupported in this isolated source.

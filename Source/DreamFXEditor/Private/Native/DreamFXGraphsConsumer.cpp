@@ -104,6 +104,46 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			return true;
 		}
 
+		static bool Number(const FValuePtr& Input)
+		{
+			return Input && (Input->Kind == EValueKind::Number
+				|| (Input->Kind == EValueKind::Negate && Input->Left && Input->Left->Kind == EValueKind::Number));
+		}
+
+		static bool SettingValue(const FPropertyEntry& Setting, bool bSystem)
+		{
+			const auto& Input = Setting.Value;
+			if (!Input) { return false; }
+			// The decompiler always emits the legacy system settings, even at class
+			// defaults. Validate these native literals without opening asset-valued settings.
+			if (Setting.Name == TEXT("FixedBounds"))
+			{
+				if (Input->Kind != EValueKind::Call || !Input->Text.Equals(TEXT("box"), ESearchCase::IgnoreCase)
+					|| Input->Elements.Num() != 6 || Input->Arguments.Num() || !Input->VersionPin.IsEmpty()) { return false; }
+				for (const auto& Element : Input->Elements) { if (!Number(Element)) { return false; } }
+				return true;
+			}
+			if (Setting.Name == TEXT("RandomSeed") || Setting.Name == TEXT("QualityLevelMask")) { return Number(Input); }
+			if (Setting.Name == TEXT("Determinism")) { return Input->Kind == EValueKind::Bool; }
+			if (bSystem)
+			{
+				static const TSet<FString> Flags = { TEXT("FixedTickDelta"), TEXT("InitialOwnerVelocityFromActor"),
+					TEXT("SupportLargeWorldCoordinates"), TEXT("UseFixedBounds") };
+				if (Setting.Name == TEXT("WarmupTime") || Setting.Name == TEXT("FixedTickDeltaTime")) { return Number(Input); }
+				return Flags.Contains(Setting.Name) && Input->Kind == EValueKind::Bool;
+			}
+			if (Setting.Name == TEXT("SimTarget")) { return Input->Kind == EValueKind::Name && Input->Text == TEXT("CPU"); }
+			if (Setting.Name == TEXT("PreAllocationCount")) { return Number(Input); }
+			if (Setting.Name == TEXT("LocalSpace") || Setting.Name == TEXT("Enabled") || Setting.Name == TEXT("RequiresPersistentIDs"))
+			{
+				return Input->Kind == EValueKind::Bool;
+			}
+			static const TSet<FString> Enums = { TEXT("AllocationMode"), TEXT("InterpolatedSpawning"),
+				TEXT("CalculateBoundsMode"), TEXT("Importance") };
+			return Enums.Contains(Setting.Name) && Input->Kind == EValueKind::Name && !Input->Text.Contains(TEXT("/"))
+				&& !Input->Text.Contains(TEXT(":"));
+		}
+
 		bool Parse(const FString& Source, FDocument& Document)
 		{
 			FDiagnosticSink Diagnostics;
@@ -113,9 +153,13 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			}
 			if (Document.Kind != EDocumentKind::System || Document.Root != TEXT("Game") || Document.Name != TEXT("GraphConsumer")
 				|| !Document.ParentPath.IsEmpty() || Document.DynamicMeshes.Num() || Document.Parameters.Num()
-				|| Document.Settings.Num() || Document.Emitters.IsEmpty())
+				|| Document.Emitters.IsEmpty())
 			{
-				return Reject(TEXT("Expected a self-contained GraphConsumer system under Game, no settings, parent, user parameters or DynamicMesh."));
+				return Reject(TEXT("Expected a self-contained GraphConsumer system under Game without a parent, user parameters or DynamicMesh."));
+			}
+			for (const auto& Setting : Document.Settings)
+			{
+				if (!SettingValue(Setting, true)) { return Reject(TEXT("Unsupported system setting: ") + Setting.Name); }
 			}
 			if (!Stacks(Document.Stacks, TEXT("system"))) { return false; }
 			for (const FEmitter& Emitter : Document.Emitters)
@@ -128,11 +172,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 				if (!Stacks(Emitter.Stacks, Owner)) { return false; }
 				for (const auto& Setting : Emitter.Settings)
 				{
-					static const TSet<FString> Settings = { TEXT("Determinism"), TEXT("RandomSeed"), TEXT("AllocationMode"),
-						TEXT("PreAllocationCount"), TEXT("SimTarget") };
-					if (!Settings.Contains(Setting.Name) || !Setting.Value
-						|| (Setting.Name == TEXT("SimTarget") && Setting.Value->Text != TEXT("CPU"))
-						|| !Value(Setting.Value, Owner)) { return Reject(Owner + TEXT(" unsupported setting ") + Setting.Name); }
+					if (!SettingValue(Setting, false)) { return Reject(Owner + TEXT(" unsupported setting ") + Setting.Name); }
 				}
 				for (const auto& Renderer : Emitter.Renderers)
 				{

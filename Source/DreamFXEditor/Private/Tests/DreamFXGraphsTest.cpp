@@ -573,6 +573,9 @@ bool FDreamFXGraphConsumer::RunTest(const FString& Parameters)
 	TestTrue(TEXT("scope error"), Error.Contains(TEXT("cannot consume")));
 	Input->SetStringField(TEXT("source"), Source.Replace(TEXT("GraphConsumer"), TEXT("ExistingProjectAsset")));
 	TestFalse(TEXT("embedded target redirect rejected"), RunGraphAction(Request, MakeShared<FJsonObject>(), Error));
+	Input->SetStringField(TEXT("source"), Source.Replace(TEXT("Emitter Motes"), TEXT("Settings={EffectType=\"/Game/Other.Other\";} Emitter Motes")));
+	TestFalse(TEXT("consumer source cannot load external setting paths"), RunGraphAction(Request, MakeShared<FJsonObject>(), Error));
+	TestTrue(TEXT("unsupported system field identified"), Error.Contains(TEXT("EffectType")));
 	TestNull(TEXT("no package from invalid source"), FindPackage(nullptr, *Target));
 	Input->SetStringField(TEXT("source"), Source);
 	const auto Result = MakeShared<FJsonObject>();
