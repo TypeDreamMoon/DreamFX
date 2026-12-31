@@ -252,12 +252,9 @@ Emitter '%s' inherits from '%s'. The export flattens the inheritance: the merged
 **Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:1005`, `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:1565`, `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2533`
 <!-- generated:end DFX8015 -->
 
-**Cause.** The emitter carries event handlers the export has no text form for. Event handlers themselves ARE supported --- they export as `OnEvent(...)` blocks --- so this now fires in two narrower cases only:
+**Cause.** The export could not read an event stack or resolve its producer. A standalone `.dfe` cannot name the sibling emitter that produced the event. Multiple handlers on the same emitter are supported when their script identities can be resolved.
 
-- the emitter has **more than one** handler (one `OnEvent` block per emitter is representable, because the write side reaches an event stack through a single zero usage id);
-- the export is a **standalone `.dfe`**, which has no sibling emitter for the handler's `Source` to name (the stored `SourceEmitterID` is a handle guid no rebuild could reproduce, so the source travels by emitter NAME).
-
-**Fix.** For the multi-handler case, split the receiving emitter so each one carries a single handler. For the standalone case, export the whole system as a `.dfs` instead, where the source emitter exists to be named. Either way the gap header names each handler's source emitter and event, so nothing is lost silently.
+**Fix.** Inspect the producer, event name and handler ID in the original system. Export that system as a `.dfs` with its siblings. Repair broken script or output identities before attempting the export again.
 
 ## DFX8016
 
@@ -296,9 +293,9 @@ emitter '%s' uses unsupported Lightweight/Stateless mode. Keep this emitter in N
 **Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2468`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5601`
 <!-- generated:end DFX8017 -->
 
-**Cause.** An emitter handle uses Niagara's Lightweight/Stateless mode. DreamFX does not yet represent its stateless modules and renderers. Export records a coverage gap and omits that emitter instead of presenting an empty standard emitter as a complete export. Adopt rejects exports with this gap before rebuilding the asset.
+**Cause.** A normal stack source cannot express the lightweight modules in a mixed asset. Export records a gap. Ordinary source generation and Adopt refuse replacement.
 
-**Fix.** Keep authoring this emitter in Niagara. A partial export remains useful for inspecting the supported portions of the system, but it is not a complete migration. Convert the emitter to a supported standard emitter in Niagara only if that is appropriate for the effect, then export again.
+**Fix.** Use the [Stateless inspector](../tools/stateless.md) to check the active template, module order and distributions. The reviewed copy operation can reproduce supported samples at a new path. Keep the original in Niagara when an unsupported feature or missing recipe prevents reconstruction.
 
 ## DFX8018
 

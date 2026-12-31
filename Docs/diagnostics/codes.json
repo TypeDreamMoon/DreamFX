@@ -1141,8 +1141,8 @@
       "severity": "error",
       "stage": "Generation and asset writing",
       "title": "Disk revision changed. Preserve both versions and review before saving. %s",
-      "meaning": "Writing the package failed -- read-only file, source control lock, or a path the process cannot write.",
-      "fix": "Check the file's permissions and check it out if it is under source control.",
+      "meaning": "The generator refused a write to a dirty or changed live package, or the destination could not be saved. Read-only files, a source control lock and an invalid destination can also trigger this message.",
+      "fix": "Preserve unsaved changes first. Resolve the conflict, reload the intended version and build the reviewed source again. For a file error, check permissions and checkout status. A failed save cannot establish an up-to-date build stamp.",
       "doc": "https://fx.toolchain.64hz.cn/en/docs/diagnostics/dfx5xxx/#dfx5030"
     },
     {
@@ -1150,8 +1150,8 @@
       "severity": "error",
       "stage": "Generation and asset writing",
       "title": "Missing previous event stack identity or module names.",
-      "meaning": "An emitter block declares two or more `OnEvent` blocks.\n\nDreamFX reaches event stacks through the external edit API's ordinary stack rails, and those rails can only address an event script whose usage id is the zero guid — which means exactly one addressable handler per emitter. A second handler would exist on the asset but be invisible to every read and write that follows, so the generator refuses it up front instead of building something it could never round-trip.",
-      "fix": "Keep one `OnEvent` block per emitter. If one emitter genuinely needs to react to two event streams, split it into two emitters, one handler each — the stacks stay identical and both spawn against the same source events.",
+      "meaning": "Incremental generation could not find a previously recorded handler identity or its module names. A receiver may have multiple [event handlers](../language/events-and-stages.md) with distinct IDs.",
+      "fix": "Verify the current source and the receiver's event group, then rebuild the complete system to refresh its plan. Keep the IDs stable across reordering. Review a reported ownership conflict before replacing any native handler.",
       "doc": "https://fx.toolchain.64hz.cn/en/docs/diagnostics/dfx5xxx/#dfx5031"
     },
     {
@@ -1734,9 +1734,9 @@
       "code": "DFX8015",
       "severity": "warning",
       "stage": "Decompiler",
-      "title": "The emitter carries event handlers the export has no text form for.",
-      "meaning": "The emitter carries event handlers the export has no text form for. Event handlers themselves ARE supported --- they export as `OnEvent(...)` blocks --- so this now fires in two narrower cases only:\n\n- the emitter has **more than one** handler (one `OnEvent` block per emitter is representable, because the write side reaches an event stack through a single zero usage id);\n- the export is a **standalone `.dfe`**, which has no sibling emitter for the handler's `Source` to name (the stored `SourceEmitterID` is a handle guid no rebuild could reproduce, so the source travels by emitter NAME).",
-      "fix": "For the multi-handler case, split the receiving emitter so each one carries a single handler. For the standalone case, export the whole system as a `.dfs` instead, where the source emitter exists to be named. Either way the gap header names each handler's source emitter and event, so nothing is lost silently.",
+      "title": "The export could not read an event stack or resolve its producer.",
+      "meaning": "The export could not read an event stack or resolve its producer. A standalone `.dfe` cannot name the sibling emitter that produced the event. Multiple handlers on the same emitter are supported when their script identities can be resolved.",
+      "fix": "Inspect the producer, event name and handler ID in the original system. Export that system as a `.dfs` with its siblings. Repair broken script or output identities before attempting the export again.",
       "doc": "https://fx.toolchain.64hz.cn/en/docs/diagnostics/dfx8xxx/#dfx8015"
     },
     {
@@ -1753,8 +1753,8 @@
       "severity": "warning",
       "stage": "Decompiler",
       "title": "emitter '%s' uses unsupported Lightweight/Stateless mode. Keep this emitter in Niagara; DreamFX cannot rebuild its stateless modules and renderers.",
-      "meaning": "An emitter handle uses Niagara's Lightweight/Stateless mode. DreamFX does not yet represent its stateless modules and renderers. Export records a coverage gap and omits that emitter instead of presenting an empty standard emitter as a complete export. Adopt rejects exports with this gap before rebuilding the asset.",
-      "fix": "Keep authoring this emitter in Niagara. A partial export remains useful for inspecting the supported portions of the system, but it is not a complete migration. Convert the emitter to a supported standard emitter in Niagara only if that is appropriate for the effect, then export again.",
+      "meaning": "A normal stack source cannot express the lightweight modules in a mixed asset. Export records a gap. Ordinary source generation and Adopt refuse replacement.",
+      "fix": "Use the [Stateless inspector](../tools/stateless.md) to check the active template, module order and distributions. The reviewed copy operation can reproduce supported samples at a new path. Keep the original in Niagara when an unsupported feature or missing recipe prevents reconstruction.",
       "doc": "https://fx.toolchain.64hz.cn/en/docs/diagnostics/dfx8xxx/#dfx8017"
     },
     {

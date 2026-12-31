@@ -146,9 +146,9 @@ Disk revision changed. Preserve both versions and review before saving. %s
 **Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5160`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5337`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5342`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5572`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5784`, `Source/DreamFXEditor/Private/Generation/DreamFXModuleGenerator.cpp:1436`
 <!-- generated:end DFX5030 -->
 
-**Cause.** Writing the package failed -- read-only file, source control lock, or a path the process cannot write.
+**Cause.** The generator refused a write to a dirty or changed live package, or the destination could not be saved. Read-only files, a source control lock and an invalid destination can also trigger this message.
 
-**Fix.** Check the file's permissions and check it out if it is under source control.
+**Fix.** Preserve unsaved changes first. Resolve the conflict, reload the intended version and build the reviewed source again. For a file error, check permissions and checkout status. A failed save cannot establish an up-to-date build stamp.
 
 ## DFX5031
 
@@ -164,11 +164,9 @@ Missing previous event stack identity or module names.
 **Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4582`
 <!-- generated:end DFX5031 -->
 
-**Cause.** An emitter block declares two or more `OnEvent` blocks.
+**Cause.** Incremental generation could not find a previously recorded handler identity or its module names. A receiver may have multiple [event handlers](../language/events-and-stages.md) with distinct IDs.
 
-DreamFX reaches event stacks through the external edit API's ordinary stack rails, and those rails can only address an event script whose usage id is the zero guid — which means exactly one addressable handler per emitter. A second handler would exist on the asset but be invisible to every read and write that follows, so the generator refuses it up front instead of building something it could never round-trip.
-
-**Fix.** Keep one `OnEvent` block per emitter. If one emitter genuinely needs to react to two event streams, split it into two emitters, one handler each — the stacks stay identical and both spawn against the same source events.
+**Fix.** Verify the current source and the receiver's event group, then rebuild the complete system to refresh its plan. Keep the IDs stable across reordering. Review a reported ownership conflict before replacing any native handler.
 
 ## DFX5032
 
