@@ -3,6 +3,7 @@
 #include "Bridge/DreamFXMcpProtocol.h"
 #include "Containers/Ticker.h"
 #include "DreamFXModule.h"
+#include "Native/DreamFXNativeService.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformProcess.h"
@@ -96,7 +97,7 @@ namespace UE::DreamFX::Editor::Mcp
 				const FUTF8ToTCHAR Decoded(reinterpret_cast<const ANSICHAR*>(Request.Body.GetData()), Request.Body.Num());
 				const FString Text(Decoded.Length(), Decoded.Get());
 				TSharedPtr<FJsonObject> Body;
-				if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Body) || !Body)
+				if (!ParseRequestObject(Text, Body))
 				{
 					return Refuse(TEXT("bad-args"), TEXT("Expected a JSON object."));
 				}

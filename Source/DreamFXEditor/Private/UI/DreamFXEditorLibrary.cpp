@@ -3,6 +3,7 @@
 #include "Bridge/DreamFXBridgeService.h"
 #include "Dom/JsonObject.h"
 #include "DreamFXModule.h"
+#include "Native/DreamFXNativeService.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "UI/DreamFXAssetCommands.h"
@@ -11,10 +12,7 @@
 FString UDreamFXEditorLibrary::ExecuteRequest(const FString& RequestJson)
 {
 	TSharedPtr<FJsonObject> Request;
-	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(RequestJson), Request))
-	{
-		Request.Reset();
-	}
+	UE::DreamFX::Editor::ParseRequestObject(RequestJson, Request);
 	return UE::DreamFX::Editor::FBridgeService::ExecuteRequest(Request);
 }
 

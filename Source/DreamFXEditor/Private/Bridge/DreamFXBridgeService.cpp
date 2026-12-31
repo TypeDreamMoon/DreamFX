@@ -682,8 +682,7 @@ namespace UE::DreamFX::Editor
 			}
 
 			TSharedPtr<FJsonObject> Request;
-			const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Text);
-			const bool bParsed = FJsonSerializer::Deserialize(Reader, Request) && Request.IsValid();
+			const bool bParsed = ParseRequestObject(Text, Request);
 
 			FString RequestId;
 			if (bParsed)
