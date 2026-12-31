@@ -72,7 +72,7 @@
       "assets": {
         "cross": {"tests": {"DreamFX.Corpus.RoundTrip.RoundTrip.EventHandler_dfs": ["read", "compile", "reExport"]}},
         "stages": {"extra": ["gpuTranslation", "gpuShaderMap"], "tests": {"DreamFX.Corpus.RoundTrip.RoundTrip.SimulationStage_dfs": ["read", "compile", "reExport"]}},
-        "multiple": {"tests": {"DreamFX.Events.Pair": ["read", "edit", "compile"], "DreamFX.Events.PairRuntime": ["runtime"], "DreamFX.Corpus.RoundTrip.RoundTrip.EventHandlerPair_dfs": ["reExport"]}}
+        "multiple": {"tests": {"DreamFX.Events.Pair": ["read", "edit", "compile"], "DreamFX.Events.PairRuntime": ["runtime"], "DreamFX.Events.PersistedPair": ["reload", "inPlace"], "DreamFX.Corpus.RoundTrip.RoundTrip.EventHandlerPair_dfs": ["reExport"]}}
       }
     },
     "S08": {

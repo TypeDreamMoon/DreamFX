@@ -1,7 +1,11 @@
 #include "Misc/AutomationTest.h"
+#include "Misc/EngineVersionComparison.h"
 
 #if WITH_AUTOMATION_TESTS
 
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+#include "DreamFXSupportTestPackages.h"
+#endif
 #include "Adapter/DreamFXNiagaraAdapter.h"
 #include "Decompiler/DreamFXDecompiler.h"
 #include "Diff/DreamFXAssetFacts.h"
@@ -261,6 +265,98 @@ static bool RunEventPairChecks(FAutomationTestBase& Test, bool bSimulate)
 	return Data && Test.TestEqual(TEXT("explicit matching source reclaims the group"), Data->EventHandlerScriptProps.Num(), 1)
 		&& Test.TestEqual(TEXT("matching native identity retained"), Data->EventHandlerScriptProps[0].Script->GetUsageId(), Unclaimed);
 }
+
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXPersistEventPair, "DreamFX.Events.PersistedPair",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXPersistEventPair::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX;
+	using namespace UE::DreamFX::Editor;
+	using namespace UE::DreamFX::Editor::EventPairTests;
+	const auto Plugin = IPluginManager::Get().FindPlugin(TEXT("DreamFX"));
+	if (!TestTrue(TEXT("plugin available"), Plugin.IsValid())) { return false; }
+	const FString File = Plugin->GetBaseDir() / TEXT("Tests/Corpus/RoundTrip/EventHandlerPair.dfs");
+	FString Original;
+	if (!TestTrue(TEXT("read S07"), FFileHelper::LoadFileToString(Original, *File))) { return false; }
+	const FString Directory = TEXT("/Game/DreamFXAutomation/Events_") + FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT("/");
+	const FString Target = Directory + TEXT("NS_Receiver");
+	const FString Path = Target + TEXT(".NS_Receiver");
+	SupportTests::FCreatedPackages Owned(*this, Directory);
+	if (FindPackage(nullptr, *Target) || FPackageName::DoesPackageExist(Target)) { AddError(TEXT("Occupied fixture.")); return false; }
+	FString Source = Original.Replace(TEXT("Root=\"Plugin.DreamFX\""), TEXT("Root=\"Game\""));
+	Source = Source.Replace(TEXT("Corpus/NS_EventHandlerPair"), *Target.RightChop(6));
+	FGenerateOptions Options;
+	Options.bForce = Options.bSave = true;
+	FDocument Doc;
+	FDiagnosticSink Sink;
+	if (!FParser::ParseText(Source, File, Doc, Sink)) { AddError(Sink.FormatAll()); return false; }
+	if (Doc.Emitters.Num() != 2) { return false; }
+	auto& Stacks = Doc.Emitters[0].Stacks;
+	const int32 Index = Stacks.IndexOfByPredicate([](const FStack& Item) { return Item.Kind == EStackKind::EventHandler; });
+	if (Index < 0 || !Stacks.IsValidIndex(Index + 1)) { return false; }
+	const FGuid Front = Stacks[Index].Handler.UsageId, Back = Stacks[Index + 1].Handler.UsageId;
+	TArray<FString> PairFacts;
+	for (int32 Step = 0; Step < 3; ++Step)
+	{
+		if (Step == 1)
+		{
+			Stacks[Index + 1].Handler.SpawnNumber = 3;
+			Stacks.Swap(Index, Index + 1);
+		}
+		if (Step == 2) { Stacks.RemoveAt(Index); }
+		Options.bIncremental = Step > 0;
+		Doc.SourceHash = HashSourceText(Source + FString::FromInt(Step));
+		Sink.Reset();
+		const FGenerateResult Built = FGenerator::Generate(Doc, Options, Sink);
+		if (!Built.bSucceeded || !Built.System || Built.System->GetPathName() != Path)
+		{
+			AddError(Sink.FormatAll() + TEXT(" Intended target: ") + Path);
+			return false;
+		}
+		if (!Owned.Record(Target, Step > 0)) { return false; }
+		const auto EventFacts = [](UNiagaraSystem* System)
+		{
+			TArray<FString> Facts;
+			DescribeSystemFacts(System, Facts);
+			Facts.RemoveAll([](const FString& Row)
+			{
+				return !Row.Contains(TEXT("Receiver event handler:")) && !Row.Contains(TEXT("FrontReceive")) && !Row.Contains(TEXT("BackReceive"));
+			});
+			Facts.Sort();
+			return Facts;
+		};
+		PairFacts = EventFacts(Built.System);
+		TWeakObjectPtr<UNiagaraSystem> Old(Built.System);
+		if (!Owned.Unload({Target}) || !TestFalse(TEXT("prior system was released"), Old.IsValid())) { return false; }
+		auto* Reloaded = LoadObject<UNiagaraSystem>(nullptr, *Path, nullptr, LOAD_NoRedirects);
+		if (!TestNotNull(TEXT("read saved pair"), Reloaded)) { return false; }
+		Reloaded->WaitForCompilationComplete(false, false);
+		const auto* Data = ReceiverData(Reloaded);
+		if (!Data || !TestEqual(TEXT("handler count"), Data->EventHandlerScriptProps.Num(), Step == 2 ? 1 : 2)) { return false; }
+		const auto& Handlers = Data->EventHandlerScriptProps;
+		const auto* Producer = Reloaded->GetEmitterHandles().FindByPredicate([](const auto& H) { return H.GetName() == TEXT("Source"); });
+		if (!TestNotNull(TEXT("source handle"), Producer)) { return false; }
+		for (int32 I = 0; I < Handlers.Num(); ++I)
+		{
+			const auto& Handler = Handlers[I];
+			const bool bFront = I == (Step == 1 ? 1 : 0);
+			if (!TestNotNull(TEXT("persistent handler script"), Handler.Script.Get())) { return false; }
+			TestEqual(TEXT("ordered script identity"), Handler.Script->GetUsageId(), bFront ? Front : Back);
+			TestEqual(TEXT("producer identity"), Handler.SourceEmitterID, Producer->GetId());
+			TestEqual(TEXT("exact payload count"), Handler.SpawnNumber, bFront ? 1u : (Step == 1 ? 3u : 2u));
+		}
+		TestTrue(TEXT("independent event facts unchanged on reload"), !PairFacts.IsEmpty() && PairFacts == EventFacts(Reloaded));
+		Sink.Reset();
+		const FDecompileResult Export = FDecompiler::Decompile(Reloaded, TEXT("Game"), Sink);
+		TestTrue(TEXT("re-export has no gaps"), Export.bSucceeded && Export.UnsupportedFeatures.IsEmpty());
+		TestTrue(TEXT("survivor exported"), Export.Source.Contains(Front.ToString(EGuidFormats::Digits)));
+		TestEqual(TEXT("second identity present until deletion"), Export.Source.Contains(Back.ToString(EGuidFormats::Digits)), Step < 2);
+	}
+	return true;
+}
+#endif
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXEventPairTest, "DreamFX.Events.Pair",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
