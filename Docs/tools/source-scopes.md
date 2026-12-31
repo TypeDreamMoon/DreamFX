@@ -63,6 +63,8 @@ and its [safety review](build-safety.md) for the generated asset.
 
 `DreamFX.Native.SourceScopes.Preview` reads the cheat sheet system, modifies the gravity of a buffer,
 checks that interleaved comments survive and rejects an outdated draft and malformed literals.
+It also checks failure and recovery when another module cannot be resolved. The read test follows
+a parent system into its shared emitter and verifies the source range of the child's override.
 
 ## Review, apply, undo and redo
 

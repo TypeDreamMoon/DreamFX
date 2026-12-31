@@ -66,6 +66,17 @@ bool FDreamFXSourceScopePreviewTest::RunTest(const FString& Parameters)
 	Request->SetStringField(TEXT("revision"), Result->GetStringField(TEXT("revision")));
 	Request->SetStringField(TEXT("buffer"), Buffer + TEXT("// local edit"));
 	if (!Run(TEXT("previewEdit"), false)) { return false; }
+	Request->SetStringField(TEXT("buffer"), Buffer.Replace(TEXT("ParticleState();"), TEXT("MissingScopeProbeModule();")));
+	Request->SetStringField(TEXT("bufferRevision"), TEXT("draft-3"));
+	if (!Run(TEXT("readScope"))) { return false; }
+	Request->SetStringField(TEXT("revision"), Result->GetStringField(TEXT("revision")));
+	if (!Run(TEXT("previewEdit"), false)) { return false; }
+	TestFalse(TEXT("failed preflight grants no approval"), Result->HasField(TEXT("reviewId")));
+	Request->SetStringField(TEXT("buffer"), Buffer);
+	Request->SetStringField(TEXT("bufferRevision"), TEXT("draft-4"));
+	if (!Run(TEXT("readScope"))) { return false; }
+	Request->SetStringField(TEXT("revision"), Result->GetStringField(TEXT("revision")));
+	if (!Run(TEXT("previewEdit"))) { return false; }
 	TestTrue(TEXT("no disk mutation"), File.IsCurrent());
 	return true;
 }

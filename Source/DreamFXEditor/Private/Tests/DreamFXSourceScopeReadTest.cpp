@@ -109,6 +109,16 @@ bool FDreamFXSourceScopeReadTest::RunTest(const FString& Parameters)
 	Request->SetStringField(TEXT("bufferRevision"), TEXT("editor:6"));
 	if (!Call(TEXT("readScope"), TEXT("/"))) { return false; }
 	TestNotEqual(TEXT("buffer generation"), Reply->GetStringField(TEXT("revision")), Revision);
+	Request->SetStringField(TEXT("bufferRevision"), TEXT("editor:7"));
+	Request->SetStringField(TEXT("buffer"), TEXT("System(Name=\"NS_Child\", Parent=\"../Samples/NS_ToonHitSpark\") { ")
+		TEXT("Emitter Sparks { ParticleUpdate = {} } }"));
+	if (!Call(TEXT("readScope"), TEXT("/emitter/Sparks"))) { return false; }
+	TestEqual(TEXT("child range after merging"), Reply->GetStringField(TEXT("text")), FString(TEXT("Emitter Sparks { ParticleUpdate = {} }")));
+	if (!Call(TEXT("readScope"), TEXT("/user/SparkSpeed"))) { return false; }
+	TestFalse(TEXT("inherited values are protected"), Reply->GetBoolField(TEXT("literalCandidate")));
+	TestTrue(TEXT("parent owner"), Reply->GetStringField(TEXT("declaration")).EndsWith(TEXT("/Samples/NS_ToonHitSpark.dfs")));
+	if (!Call(TEXT("readScope"), TEXT("/emitter/Flash/setting/LocalSpace"))) { return false; }
+	TestTrue(TEXT("inherited fragment owner"), Reply->GetStringField(TEXT("declaration")).EndsWith(TEXT("/Emitters/E_MoonFlashCard.dfe")));
 	TestTrue(TEXT("no writes"), Original.IsCurrent());
 	TestTrue(TEXT("no load or creation"), Before == FindPackage(nullptr, *Package));
 	TestTrue(TEXT("dirty flag unchanged"), !Before || Before->IsDirty() == bDirty);
