@@ -43,3 +43,23 @@ Read the declaration before editing. Summaries are for display only.
 The read path uses the parser and the existing source roots. It never creates a target package,
 builds an asset, adopts an unmanaged system or saves a source. Regression tests are
 `DreamFX.Lang.ScopeSpans` and `DreamFX.Native.SourceScopes.Read`.
+
+## Preview a local literal
+
+Send `previewEdit` with the exact `source`, `scope` and `revision` from a read and a string `value` such
+as `"(0, 0, -345)"`. Pass the same `buffer` and `bufferRevision` on every request for a draft.
+Only existing numeric, boolean and numeric tuple literals on user parameters and ordinary module
+inputs qualify. Assignments, expressions, linked parameters, static switches, disabled modules,
+ambiguous inputs, inherited declarations and DynamicMesh systems cannot be edited this way.
+
+The preview parses the proposed spelling, patches only changed components, recompiles a transient
+system and checks the active input topology and the compiled value. Numbers are entered in native
+source units. This checks type and representation limits without applying any unit conversion.
+The result records `oldValue`, `newValue`, `type`, `diagnostics` and `replacements`. Each replacement
+has `start`, `end` and `text`. In buffer mode, check that the draft is still current and apply those
+ranges in the returned descending order as a single client edit. No source or package is saved.
+An isolated compilation does not prove GPU rendering or approve asset loss. Use the normal build
+and its [safety review](build-safety.md) for the generated asset.
+
+`DreamFX.Native.SourceScopes.Preview` reads the cheat sheet system, modifies the gravity of a buffer,
+checks that interleaved comments survive and rejects an outdated draft and malformed literals.

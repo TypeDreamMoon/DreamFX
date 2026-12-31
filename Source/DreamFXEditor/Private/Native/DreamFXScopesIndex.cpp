@@ -100,7 +100,7 @@ namespace UE::DreamFX::Editor::SourceScopes
 				Entry.Type = ValueType(P.Value);
 			}
 		};
-		auto Stack = [&](const FString& Owner, const FStack& Block)
+		auto Stack = [&](const FString& Owner, const FStack& Block, const FString& EmitterName)
 		{
 			const TCHAR* Kind = LexStackKind(Block.Kind);
 			FString Path = Child(Owner, TEXT("stack"), Kind);
@@ -121,6 +121,9 @@ namespace UE::DreamFX::Editor::SourceScopes
 					FEntry& Input = Add(Child(Statement, TEXT("input"), Arg.Name), S.SourceFile, TEXT("input"),
 						Arg.Name, Arg.Location, Arg.Value->EndOffset);
 					Input.Value = Arg.Value;
+					Input.Emitter = EmitterName;
+					Input.Stack = Block.Kind;
+					Input.Module = S.InstanceName.IsEmpty() ? FPaths::GetCleanFilename(S.Name) : S.InstanceName;
 					Input.Type = ValueType(Arg.Value);
 					// Only ordinary, enabled module inputs are candidates for a schema check.
 					Input.bCandidate = !S.bDisabled && Block.Kind != EStackKind::SimulationStage
@@ -138,7 +141,7 @@ namespace UE::DreamFX::Editor::SourceScopes
 				D.Value = S.Value;
 				D.Type = S.TypeName;
 			}
-			for (const FStack& S : E.Stacks) { Stack(Owner, S); }
+			for (const FStack& S : E.Stacks) { Stack(Owner, S, E.Name); }
 			for (const FRenderer& R : E.Renderers)
 			{
 				const FString Key = R.Name.IsEmpty() ? R.TypeName : R.Name;
@@ -163,7 +166,7 @@ namespace UE::DreamFX::Editor::SourceScopes
 			Entry.Type = P.TypeName;
 			Entry.bCandidate = Raw.Kind == EDocumentKind::System && Literal(P.DefaultValue);
 		}
-		for (const FStack& S : Effective.Stacks) { Stack(TEXT(""), S); }
+		for (const FStack& S : Effective.Stacks) { Stack(TEXT(""), S, TEXT("")); }
 		if (Effective.Kind == EDocumentKind::Emitter) { Emitter(Effective.EmitterDefinition, TEXT("")); }
 		for (const FEmitter& E : Effective.Emitters)
 		{

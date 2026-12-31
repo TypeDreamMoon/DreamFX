@@ -12,6 +12,8 @@ namespace UE::DreamFX::Editor::SourceScopes
 	struct FEntry
 	{
 		FString Path, File, Kind, Name, Type;
+		FString Emitter, Module;
+		EStackKind Stack = EStackKind::ParticleUpdate;
 		FSourceLocation Location;
 		int32 Start = INDEX_NONE, End = INDEX_NONE;
 		FValuePtr Value;
@@ -37,6 +39,14 @@ namespace UE::DreamFX::Editor::SourceScopes
 		FString Revision(const FString& Scope) const;
 		const FEntry* Find(const FString& Path, const TSharedRef<FJsonObject>& Result, FString& Error) const;
 	};
+
+	struct FProposal
+	{
+		FString Value, Text;
+	};
+
+	bool Preview(const FSnapshot& State, const FEntry& Entry, const TSharedRef<FJsonObject>& Request,
+		const TSharedRef<FJsonObject>& Result, FProposal& Proposal, FString& Error);
 
 	FString Digest(const FString& Value);
 	void DescribeImpact(const FSnapshot& State, const TSharedRef<FJsonObject>& Result);

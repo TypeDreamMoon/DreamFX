@@ -132,7 +132,7 @@ namespace UE::DreamFX::Editor
 		if (!IsInGameThread()) { Error = TEXT("Source scopes require the game thread."); return false; }
 		FString Action, Path;
 		Request->TryGetStringField(TEXT("action"), Action);
-		if (Action != TEXT("outline") && Action != TEXT("readScope")) { Error = TEXT("Unknown source action."); return false; }
+		if (Action != TEXT("outline") && Action != TEXT("readScope") && Action != TEXT("previewEdit")) { Error = TEXT("Unknown source action."); return false; }
 		if (Action == TEXT("outline") && !Request->HasField(TEXT("scope"))) { Path = TEXT("/"); }
 		else if (!Request->TryGetStringField(TEXT("scope"), Path) || Path.IsEmpty())
 		{
@@ -153,6 +153,11 @@ namespace UE::DreamFX::Editor
 		if (!State.ReadOnly.IsEmpty()) { Result->SetStringField(TEXT("diskBlocked"), State.ReadOnly); }
 		if (Action == TEXT("outline")) { return Outline(State, *Entry, Request, Result, Error); }
 
+		if (Action == TEXT("previewEdit"))
+		{
+			FProposal Proposal;
+			return Preview(State, *Entry, Request, Result, Proposal, Error);
+		}
 		Describe(State, *Entry, Result);
 		DescribeImpact(State, Result);
 		const FString& Text = State.TextFor(Entry->File);
