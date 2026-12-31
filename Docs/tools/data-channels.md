@@ -154,7 +154,11 @@ pair. The service never rewrites a consumer or its channel.
 
 Use `channelPairVerify` with the same declaration to load and compile independent disk
 instances again. Verification checks typed function signatures, channel ownership,
-parameter map wiring and literal values. It also runs the reloaded modules in two
+parameter map wiring and literal values. Set `"execute": false` explicitly to request
+only these graph checks on a headless host. That response reports `graphsVerified` as true
+and `executed` as false, with no particle readback.
+
+By default verification also runs the reloaded modules in two
 separate transient CPU systems in one private preview world. Each system uses Niagara's
 EmitterState and SpawnBurst_Instantaneous modules to spawn exactly one particle. The
 writer must report success and publish one record. The game-side observer only counts
@@ -164,5 +168,10 @@ from its CPU data set. A successful run returns `executed`, `transport: "particl
 enforced tick ordering. Missing runtime support fails verification. Creation itself
 checks persistence and compilation only.
 
-Run `DreamFX.Native.Channel.PersistentPair`
-to exercise missing dependencies, retyped fields, target conflicts and cold reload.
+Run `DreamFX.Native.Channel.PersistentPair` to exercise missing dependencies, retyped
+fields, target conflicts, cold reload and the refusal to run particles on Null RHI.
+Run `DreamFX.Native.Channel.ParticleCPU` on a rendering host for the actual particle
+transfer. For a D3D12 commandlet, use `-d3d12 -AllowCommandletRendering -RenderOffscreen`
+without `-NullRHI`. Niagara requires a rendering-capable host even for this CPU simulation.
+The harness resolves the burst count through the module schema and requires a unique
+non-static integer input.

@@ -4,6 +4,8 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "DynamicRHI.h"
+#include "Misc/App.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformMisc.h"
 #include "UObject/Linker.h"
@@ -281,7 +283,11 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXChannelPairTest,
 	"DreamFX.Native.Channel.PersistentPair",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
 
-bool FDreamFXChannelPairTest::RunTest(const FString& Parameters)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXChannelParticleTest,
+	"DreamFX.Native.Channel.ParticleCPU",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
+
+static bool RunChannelPairChecks(FAutomationTestBase& Test, bool bExecute)
 {
 	using namespace UE::DreamFX::Editor;
 	ChannelTests::FFixture Fixture;
@@ -308,14 +314,14 @@ bool FDreamFXChannelPairTest::RunTest(const FString& Parameters)
 	FString Error;
 	auto Reject = [&](const TCHAR* Label)
 	{
-		TestFalse(Label, RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
-		TestFalse(TEXT("Provides a reason"), Error.IsEmpty());
-		TestFalse(TEXT("Writer not saved"), FPackageName::DoesPackageExist(Writer));
-		TestFalse(TEXT("Reader not saved"), FPackageName::DoesPackageExist(Reader));
+		Test.TestFalse(Label, RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
+		Test.TestFalse(TEXT("Provides a reason"), Error.IsEmpty());
+		Test.TestFalse(TEXT("Writer not saved"), FPackageName::DoesPackageExist(Writer));
+		Test.TestFalse(TEXT("Reader not saved"), FPackageName::DoesPackageExist(Reader));
 	};
 	Reject(TEXT("Missing channel blocks the pair"));
-	if (!Fixture.CreateAsset(Error)) { AddError(Error); return false; }
-	ON_SCOPE_EXIT { TestTrue(TEXT("Channel stays unchanged"), Fixture.RemoveOwnFile(*this)); };
+	if (!Fixture.CreateAsset(Error)) { Test.AddError(Error); return false; }
+	ON_SCOPE_EXIT { Test.TestTrue(TEXT("Channel stays unchanged"), Fixture.RemoveOwnFile(Test)); };
 
 	Request->SetStringField(TEXT("readerTarget"), Writer);
 	Reject(TEXT("Identical targets rejected"));
@@ -332,30 +338,30 @@ bool FDreamFXChannelPairTest::RunTest(const FString& Parameters)
 	Reject(TEXT("Position cannot silently become a vector"));
 	Fields[3]->AsObject()->SetStringField(TEXT("type"), TEXT("position"));
 	auto Preview = MakeShared<FJsonObject>();
-	if (!RunChannelAction(Request, Preview, Error)) { AddError(Error); return false; }
-	TestNull(TEXT("No preview writer package"), FindPackage(nullptr, *Writer));
-	TestNull(TEXT("No preview reader package"), FindPackage(nullptr, *Reader));
+	if (!RunChannelAction(Request, Preview, Error)) { Test.AddError(Error); return false; }
+	Test.TestNull(TEXT("No preview writer package"), FindPackage(nullptr, *Writer));
+	Test.TestNull(TEXT("No preview reader package"), FindPackage(nullptr, *Reader));
 	Request->SetStringField(TEXT("action"), TEXT("channelPairCreate"));
 	Request->SetStringField(TEXT("previewId"), Preview->GetStringField(TEXT("previewId")));
 	Payload->SetNumberField(TEXT("HitId"), 38);
 	Reject(TEXT("Stale payload approval refused"));
 	Payload->SetNumberField(TEXT("HitId"), 37);
 	auto Created = MakeShared<FJsonObject>();
-	if (!RunChannelAction(Request, Created, Error)) { AddError(Error); return false; }
+	if (!RunChannelAction(Request, Created, Error)) { Test.AddError(Error); return false; }
 	const auto& Records = Created->GetArrayField(TEXT("packages"));
-	if (!TestEqual(TEXT("Two package records"), Records.Num(), 2)) { return false; }
+	if (!Test.TestEqual(TEXT("Two package records"), Records.Num(), 2)) { return false; }
 	TMap<FString, FMD5Hash> Hashes;
 	for (const auto& Record : Records)
 	{
 		const auto& Entry = Record->AsObject();
 		const FString Package = Entry->GetStringField(TEXT("target"));
-		if (!TestTrue(TEXT("Expected consumer saved and reloaded"), (Package == Writer || Package == Reader)
+		if (!Test.TestTrue(TEXT("Expected consumer saved and reloaded"), (Package == Writer || Package == Reader)
 			&& Entry->GetBoolField(TEXT("saved")) && Entry->GetBoolField(TEXT("reloaded")))) { return false; }
 		FString File;
-		if (!TestTrue(TEXT("Consumer on disk"), FPackageName::DoesPackageExist(Package, &File))) { return false; }
+		if (!Test.TestTrue(TEXT("Consumer on disk"), FPackageName::DoesPackageExist(Package, &File))) { return false; }
 		Hashes.Add(Package, FMD5Hash::HashFile(*File));
 	}
-	if (!TestEqual(TEXT("Distinct files"), Hashes.Num(), 2)) { return false; }
+	if (!Test.TestEqual(TEXT("Distinct files"), Hashes.Num(), 2)) { return false; }
 	ON_SCOPE_EXIT
 	{
 		for (const auto& Entry : Hashes)
@@ -366,10 +372,10 @@ bool FDreamFXChannelPairTest::RunTest(const FString& Parameters)
 			if (!Script || Script->GetOutermost()->IsDirty() || !Entry.Value.IsValid()
 				|| !FPackageName::DoesPackageExist(Entry.Key, &File) || Entry.Value != FMD5Hash::HashFile(*File))
 			{
-				AddError(TEXT("Changed consumer retained: ") + Path);
+				Test.AddError(TEXT("Changed consumer retained: ") + Path);
 				continue;
 			}
-			if (TestTrue(TEXT("Delete only unchanged consumer"), IFileManager::Get().Delete(*File, true, false, true)))
+			if (Test.TestTrue(TEXT("Delete only unchanged consumer"), IFileManager::Get().Delete(*File, true, false, true)))
 			{
 				FAssetRegistryModule::AssetDeleted(Script);
 				Script->ClearFlags(RF_Standalone | RF_Public);
@@ -377,32 +383,59 @@ bool FDreamFXChannelPairTest::RunTest(const FString& Parameters)
 			}
 		}
 	};
-	TestFalse(TEXT("Duplicate creation blocked"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
+	Test.TestFalse(TEXT("Duplicate creation blocked"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
 	Request->SetStringField(TEXT("writerTarget"), Writer + TEXT("_Extra"));
-	TestFalse(TEXT("Occupied second target blocks first"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
-	TestNull(TEXT("Extra writer not allocated"), FindPackage(nullptr, *(Writer + TEXT("_Extra"))));
+	Test.TestFalse(TEXT("Occupied second target blocks first"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
+	Test.TestNull(TEXT("Extra writer not allocated"), FindPackage(nullptr, *(Writer + TEXT("_Extra"))));
 	Request->SetStringField(TEXT("writerTarget"), Writer);
 	Request->SetStringField(TEXT("action"), TEXT("channelPairVerify"));
 	Fields[1]->AsObject()->SetStringField(TEXT("name"), TEXT("Changed"));
-	TestFalse(TEXT("Incompatible dependency fails verification"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
+	Test.TestFalse(TEXT("Incompatible dependency fails verification"), RunChannelAction(Request, MakeShared<FJsonObject>(), Error));
 	Fields[1]->AsObject()->SetStringField(TEXT("name"), TEXT("Strength"));
+	Request->SetBoolField(TEXT("execute"), bExecute);
 	auto Verified = MakeShared<FJsonObject>();
-	if (!RunChannelAction(Request, Verified, Error)) { AddError(Error); return false; }
-	TestEqual(TEXT("Review fingerprint agrees"), Verified->GetStringField(TEXT("previewId")), Preview->GetStringField(TEXT("previewId")));
-	TestTrue(TEXT("Ran reloaded CPU modules"), Verified->GetBoolField(TEXT("executed")));
-	TestEqual(TEXT("Particle execution path"), Verified->GetStringField(TEXT("transport")), FString(TEXT("particleCPU")));
-	TestEqual(TEXT("Writer published exactly one record"), Verified->GetNumberField(TEXT("records")), 1.0);
+	if (!RunChannelAction(Request, Verified, Error)) { Test.AddError(Error); return false; }
+	Test.TestEqual(TEXT("Review fingerprint agrees"), Verified->GetStringField(TEXT("previewId")), Preview->GetStringField(TEXT("previewId")));
+	Test.TestTrue(TEXT("Verified both persisted module graphs"), Verified->GetBoolField(TEXT("graphsVerified")));
+	if (!bExecute)
+	{
+		Test.TestFalse(TEXT("Graph-only check does not claim execution"), Verified->GetBoolField(TEXT("executed")));
+		Test.TestFalse(TEXT("No particle readback on graph-only check"), Verified->HasField(TEXT("received")));
+		if (!FApp::CanEverRender() || GUsingNullRHI || !GDynamicRHI)
+		{
+			Request->RemoveField(TEXT("execute"));
+			auto Refused = MakeShared<FJsonObject>();
+			Test.TestFalse(TEXT("Execution is strict by default"), RunChannelAction(Request, Refused, Error));
+			Test.TestTrue(TEXT("Rendering requirement diagnosed"), Error.Contains(TEXT("rendering RHI")));
+			Test.TestTrue(TEXT("Graph validation was retained"), Refused->GetBoolField(TEXT("graphsVerified")));
+			Test.TestFalse(TEXT("Unavailable execution is not success"), Refused->GetBoolField(TEXT("executed")));
+		}
+		return true;
+	}
+	Test.TestTrue(TEXT("Ran reloaded CPU modules"), Verified->GetBoolField(TEXT("executed")));
+	Test.TestEqual(TEXT("Particle execution path"), Verified->GetStringField(TEXT("transport")), FString(TEXT("particleCPU")));
+	Test.TestEqual(TEXT("Writer published exactly one record"), Verified->GetNumberField(TEXT("records")), 1.0);
 	const auto& Actual = Verified->GetObjectField(TEXT("received"));
-	if (!TestTrue(TEXT("Reader particle attributes returned"), Actual.IsValid())) { return false; }
-	TestEqual(TEXT("Reader integer"), Actual->GetNumberField(TEXT("HitId")), 37.0);
-	TestEqual(TEXT("Reader scalar"), Actual->GetNumberField(TEXT("Strength")), 2.625);
-	TestTrue(TEXT("Reader Boolean"), Actual->GetBoolField(TEXT("Active")));
+	if (!Test.TestTrue(TEXT("Reader particle attributes returned"), Actual.IsValid())) { return false; }
+	Test.TestEqual(TEXT("Reader integer"), Actual->GetNumberField(TEXT("HitId")), 37.0);
+	Test.TestEqual(TEXT("Reader scalar"), Actual->GetNumberField(TEXT("Strength")), 2.625);
+	Test.TestTrue(TEXT("Reader Boolean"), Actual->GetBoolField(TEXT("Active")));
 	const auto& Position = Actual->GetArrayField(TEXT("Origin"));
 	const auto& Velocity = Actual->GetArrayField(TEXT("Velocity"));
-	if (!TestTrue(TEXT("Reader triples"), Position.Num() == 3 && Velocity.Num() == 3)) { return false; }
-	TestEqual(TEXT("Reader position"), Position[1]->AsNumber(), 2.5);
-	TestEqual(TEXT("Reader vector"), Velocity[1]->AsNumber(), -2.5);
+	if (!Test.TestTrue(TEXT("Reader triples"), Position.Num() == 3 && Velocity.Num() == 3)) { return false; }
+	Test.TestEqual(TEXT("Reader position"), Position[1]->AsNumber(), 2.5);
+	Test.TestEqual(TEXT("Reader vector"), Velocity[1]->AsNumber(), -2.5);
 	return true;
+}
+
+bool FDreamFXChannelPairTest::RunTest(const FString& Parameters)
+{
+	return RunChannelPairChecks(*this, false);
+}
+
+bool FDreamFXChannelParticleTest::RunTest(const FString& Parameters)
+{
+	return RunChannelPairChecks(*this, true);
 }
 #endif
 #endif

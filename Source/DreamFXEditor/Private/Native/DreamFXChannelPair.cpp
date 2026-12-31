@@ -183,13 +183,21 @@ namespace UE::DreamFX::Editor::Channel
 		const FString Action = Request.GetStringField(TEXT("action"));
 		const bool bVerify = Action == TEXT("channelPairVerify");
 		const bool bCreate = Action == TEXT("channelPairCreate");
+		bool bExecute = bVerify;
+		if (Request.HasField(TEXT("execute")) && (!bVerify || !Request.HasTypedField<EJson::Boolean>(TEXT("execute"))
+			|| !Request.TryGetBoolField(TEXT("execute"), bExecute)))
+		{
+			Error = TEXT("Only channelPairVerify accepts the optional boolean 'execute'.");
+			return false;
+		}
+		Result.SetBoolField(TEXT("executed"), false);
 		const TSharedPtr<FJsonObject>* Payload;
 		for (const auto& Entry : Request.Values)
 		{
 			const FString Key(Entry.Key);
 			if (Key != TEXT("action") && Key != TEXT("protocol") && Key != TEXT("requestId") && Key != TEXT("asset")
 				&& Key != TEXT("channelType") && Key != TEXT("fields") && Key != TEXT("payload") && Key != TEXT("previewId")
-				&& Key != TEXT("writerTarget") && Key != TEXT("readerTarget") && Key != TEXT("expectedVersion"))
+				&& Key != TEXT("writerTarget") && Key != TEXT("readerTarget") && Key != TEXT("expectedVersion") && Key != TEXT("execute"))
 			{
 				Error = TEXT("Unknown pair option: ") + Key;
 				return false;
@@ -238,8 +246,12 @@ namespace UE::DreamFX::Editor::Channel
 			if (!Writer.Build(Pair, bCreate, Error) || !Reader.Build(Pair, bCreate, Error)) { return false; }
 			if (bCreate && (!Writer.Publish(Pair, Error) || !Reader.Publish(Pair, Error))) { return false; }
 		}
-		else if (!Writer.Reload(Pair, Error) || !Reader.Reload(Pair, Error)
-			|| !Pair.Execute(*Writer.Reloaded.Get(), *Reader.Reloaded.Get(), Result, Error)) { return false; }
+		else
+		{
+			if (!Writer.Reload(Pair, Error) || !Reader.Reload(Pair, Error)) { return false; }
+			Result.SetBoolField(TEXT("graphsVerified"), true);
+			if (bExecute && !Pair.Execute(*Writer.Reloaded.Get(), *Reader.Reloaded.Get(), Result, Error)) { return false; }
+		}
 		if (!SourceUnchanged(Pair, Error)) { return false; }
 		Result.SetStringField(TEXT("previewId"), Pair.Digest);
 		return true;

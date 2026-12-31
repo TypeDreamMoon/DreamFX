@@ -4,7 +4,9 @@
 
 #include "Adapter/DreamFXNiagaraAdapter.h"
 #include "Components/SceneComponent.h"
+#include "DynamicRHI.h"
 #include "Engine/World.h"
+#include "Misc/App.h"
 #include "Misc/ScopeExit.h"
 #include "NiagaraDataChannelAccessor.h"
 #include "NiagaraDataChannelFunctionLibrary.h"
@@ -168,6 +170,11 @@ namespace UE::DreamFX::Editor::Channel
 	bool FPair::Execute(UNiagaraScript& Writer, UNiagaraScript& Reader, FJsonObject& Result, FString& Error) const
 	{
 		Result.SetBoolField(TEXT("executed"), false);
+		if (!FApp::CanEverRender() || GUsingNullRHI || !GDynamicRHI)
+		{
+			Error = TEXT("Particle execution requires a rendering RHI. Run with -AllowCommandletRendering and without -NullRHI.");
+			return false;
+		}
 		if (Channel->Get()->ShouldEnforceTickGroupReadWriteOrder())
 		{
 			Error = TEXT("Single-step verification cannot satisfy a channel with enforced tick order.");
