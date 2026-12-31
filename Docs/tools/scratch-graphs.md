@@ -229,3 +229,9 @@ and scoped private declarations are resolved separately. A stale, missing or
 dirty dependency aborts the save. The action never saves the dependencies.
 `DreamFX.Native.Graphs.DependencyRevision` exercises an unsaved public script,
 a dirty saved script, dirtiness after capture and recovery.
+
+An inherited entry carries the immediate native `parentAsset` and `parentVersion`
+when addressable. `DreamFX.Native.Graphs.ParentScope` builds a real child instance
+and checks that reading and rejecting an inherited catalog preserves the parent
+object and its private scripts. Flattening inherited scripts into child declarations
+is not supported.

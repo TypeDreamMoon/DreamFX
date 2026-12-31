@@ -453,6 +453,7 @@ namespace UE::DreamFX::Editor
 		struct FDeclaration { FString Owner; UNiagaraScript* Script; };
 		TArray<FDeclaration> Declarations;
 		TMap<const UNiagaraScript*, FString> Identities;
+		TMap<FString, FVersionedNiagaraEmitter> Parents;
 		TSet<FString> Seen;
 		auto Add = [&](const FString& Owner, const TArray<TObjectPtr<UNiagaraScript>>& Scripts)
 		{
@@ -482,7 +483,12 @@ namespace UE::DreamFX::Editor
 			{
 				const FString Name = Handle.GetName().ToString();
 				if (Data->ScratchPads) { Add(TEXT("emitter:") + Name, Data->ScratchPads->Scripts); }
-				if (Data->ParentScratchPads) { Add(TEXT("parent:") + Name, Data->ParentScratchPads->Scripts); }
+				if (Data->ParentScratchPads && Data->ParentScratchPads->Scripts.Num())
+				{
+					const FString ParentOwner = TEXT("parent:") + Name;
+					Parents.Add(ParentOwner, Data->GetParent());
+					Add(ParentOwner, Data->ParentScratchPads->Scripts);
+				}
 			}
 		}
 		for (const FDeclaration& Declaration : Declarations)
@@ -495,6 +501,15 @@ namespace UE::DreamFX::Editor
 			{
 				Gaps.Add(Json(Why));
 				continue;
+			}
+			if (const FVersionedNiagaraEmitter* Parent = Parents.Find(Declaration.Owner))
+			{
+				if (Parent->Emitter && Parent->Emitter->IsAsset())
+				{
+					Document->SetStringField(TEXT("parentAsset"), Parent->Emitter->GetPathName());
+					Document->SetStringField(TEXT("parentVersion"), Parent->Version.ToString(EGuidFormats::Digits));
+				}
+				else { Gaps.Add(Json(Declaration.Owner + TEXT(" has no addressable parent emitter"))); }
 			}
 			Graphs.Add(Json(Document));
 		}

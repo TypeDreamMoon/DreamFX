@@ -11,6 +11,8 @@
 #include "Adapter/DreamFXNiagaraAdapter.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraEmitterHandle.h"
+#include "NiagaraEmitterFactoryNew.h"
+#include "NiagaraSystemFactoryNew.h"
 #include "PackageTools.h"
 #include "UObject/ReferenceChainSearch.h"
 #include "UObject/SavePackage.h"
@@ -749,6 +751,58 @@ bool FDreamFXGraphDependencies::RunTest(const FString& Parameters)
 	TestNull(TEXT("dirty dependency creates no target"), FindPackage(nullptr, *Target));
 	Package->SetDirtyFlag(false); // owned fixture, no data changed
 	TestTrue(TEXT("unchanged original bytes accepted after recovery"), Captured.Verify(Error));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXGraphParentScope,
+	"DreamFX.Native.Graphs.ParentScope",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXGraphParentScope::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	const FString Id = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	const FString Name = TEXT("NE_GraphParent_") + Id;
+	auto* Package = CreatePackage(*(TEXT("/Game/DreamFXAutomation/") + Name));
+	auto* Parent = NewObject<UNiagaraEmitter>(Package, FName(*Name), RF_Public | RF_Standalone | RF_Transactional);
+	FGCObjectScopeGuard ParentGuard(Parent);
+	UNiagaraEmitterFactoryNew::InitializeEmitter(Parent, false);
+	Parent->bIsInheritable = true;
+	auto* Data = Parent->GetLatestEmitterData();
+	if (!Data || !Data->ScratchPads) { AddError(TEXT("Missing native parent Scratch Pad.")); return false; }
+	const auto Input = MakeShared<FJsonObject>();
+	if (!ScratchTests::Vortex(*this, Input)) { return false; }
+	auto* Script = NewObject<UNiagaraScript>(Data->ScratchPads.Get(), TEXT("Vortex"), RF_Transactional);
+	Data->ScratchPads->Scripts.Add(Script);
+	FString Error;
+	if (!RestoreScriptGraph(*Script, Input, Error)) { AddError(Error); return false; }
+	const FGuid Version = Parent->GetExposedVersion().VersionGuid;
+	auto* System = NewObject<UNiagaraSystem>(GetTransientPackage(), NAME_None, RF_Transient);
+	FGCObjectScopeGuard SystemGuard(System);
+	UNiagaraSystemFactoryNew::InitializeSystem(System, true);
+	TArray<FString> Errors;
+	if (!FNiagaraAdapter::ResetEmitterFromParent(System, TEXT("Child"), Parent, Version, Errors))
+	{
+		AddError(FString::Join(Errors, TEXT(" ")));
+		return false;
+	}
+	const bool bDirty = Package->IsDirty();
+	const auto Result = MakeShared<FJsonObject>();
+	if (!ReadScratchGraphs(*System, Result, Error)) { AddError(Error); return false; }
+	const auto& Graphs = Result->GetArrayField(TEXT("graphs"));
+	if (!TestEqual(TEXT("one inherited script"), Graphs.Num(), 1)) { return false; }
+	const auto& Document = Graphs[0]->AsObject();
+	TestEqual(TEXT("parent scope"), Document->GetStringField(TEXT("owner")), FString(TEXT("parent:Child")));
+	TestEqual(TEXT("parent asset"), Document->GetStringField(TEXT("parentAsset")), Parent->GetPathName());
+	TestEqual(TEXT("parent version"), Document->GetStringField(TEXT("parentVersion")), Version.ToString(EGuidFormats::Digits));
+	TestFalse(TEXT("inherited script read-only"), Document->GetBoolField(TEXT("canRestore")));
+	auto Request = MakeShared<FJsonObject>();
+	Request->SetStringField(TEXT("action"), TEXT("restoreGraphs"));
+	Request->SetObjectField(TEXT("catalog"), Result);
+	TestFalse(TEXT("cannot flatten into child"), RunGraphAction(Request, MakeShared<FJsonObject>(), Error));
+	TestEqual(TEXT("parent catalog preserved"), Data->ScratchPads->Scripts.Num(), 1);
+	TestTrue(TEXT("original script owner preserved"), Script->GetOuter() == Data->ScratchPads.Get());
+	TestEqual(TEXT("parent package dirty state preserved"), Package->IsDirty(), bDirty);
 	return true;
 }
 
