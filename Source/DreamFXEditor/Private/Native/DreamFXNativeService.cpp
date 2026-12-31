@@ -142,7 +142,7 @@ namespace UE::DreamFX::Editor
 	bool RunNativeAction(const TSharedRef<FJsonObject>& Request, const TSharedRef<FJsonObject>& Result, FString& Error)
 	{
 		Error.Reset();
-		if (!IsInGameThread() || IsGarbageCollecting() || GIsSavingPackage)
+		if (!IsInGameThread() || IsGarbageCollecting() || UE::IsSavingPackage())
 		{
 			Error = TEXT("Native actions require an idle game thread outside package saves and GC.");
 			return false;

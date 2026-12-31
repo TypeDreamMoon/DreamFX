@@ -101,7 +101,7 @@ namespace UE::DreamFX::Editor
 	{
 		using namespace NativeScopes;
 		Error.Reset();
-		if (!IsInGameThread() || IsGarbageCollecting() || GIsSavingPackage)
+		if (!IsInGameThread() || IsGarbageCollecting() || UE::IsSavingPackage())
 		{
 			Error = TEXT("Native scopes require the idle editor game thread.");
 			return false;
