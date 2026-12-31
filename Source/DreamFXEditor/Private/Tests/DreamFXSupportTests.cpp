@@ -10,6 +10,8 @@
 #include "Misc/SecureHash.h"
 #include "NiagaraComponent.h"
 #include "NiagaraEffectType.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraParameterCollection.h"
 #include "NiagaraSystem.h"
 #include "NiagaraWorldManager.h"
 #include "PackageTools.h"
@@ -173,6 +175,56 @@ bool FDreamFXSupportEffectTest::RunTest(const FString&)
 			TestEqual(FString::Printf(TEXT("System %d at %.0f cm"), Index, Distance), Manager->ShouldPreCull(System, Component), Distance > 500.f);
 		}
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXSupportCollectionTest, "DreamFX.Native.Support.Collection",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXSupportCollectionTest::RunTest(const FString&)
+{
+	using namespace UE::DreamFX::Editor::SupportTests;
+	FFixture FX(*this);
+	const FString Path = FX.Root + TEXT("NPC_Test");
+	const FString Namespace = TEXT("Weather_") + FX.Id;
+	const auto Req = FX.Request(Path, TEXT(R"({"kind":"collection","parameters":[
+		{"name":"Wind","type":"vec3","value":[0.25,1,-10]},
+		{"name":"Power","type":"float","value":2.5},
+		{"name":"Count","type":"int","value":-3},
+		{"name":"Enabled","type":"bool","value":true},
+		{"name":"Tint","type":"color","value":[1,0.5,0,1]},
+		{"name":"Axis","type":"vec2","value":[1,2]},
+		{"name":"Weights","type":"vec4","value":[1,2,3,4]},
+		{"name":"Rotation","type":"quat","value":[0,0,0,1]}]})"));
+	Req->GetObjectField(TEXT("declaration"))->SetStringField(TEXT("namespace"), Namespace);
+	FX.Run(FX.Request(Path, TEXT(R"({"kind":"collection","namespace":"FX","parameters":[]})")), TEXT("previewSupport"), TEXT("non-empty"));
+	FX.Run(FX.Request(Path, TEXT(R"({"kind":"collection","namespace":"FX","parameters":[
+		{"name":"Power","type":"float","value":0},{"name":"power","type":"int","value":1}]})")), TEXT("previewSupport"), TEXT("duplicate"));
+	FX.Run(FX.Request(Path, TEXT(R"({"kind":"collection","namespace":"FX","parameters":[
+		{"name":"Wind","type":"vec3","value":[0,1]}]})")), TEXT("previewSupport"), TEXT("Invalid vec3"));
+	if (!FX.Create(Req)) { return false; }
+	Req->SetStringField(TEXT("asset"), FX.Root + TEXT("NPC_Duplicate"));
+	FX.Run(Req, TEXT("previewSupport"), TEXT("Namespace already used"));
+	Req->SetStringField(TEXT("asset"), Path);
+	if (!FX.Unload({Path}) || !FX.Run(Req, TEXT("readSupport"))) { return false; }
+	auto* Parent = FindObject<UNiagaraParameterCollection>(nullptr, *FFixture::ObjectPath(Path));
+	if (!TestNotNull(TEXT("Reloaded collection"), Parent)) { return false; }
+	TestTrue(TEXT("All types read back"), FX.Result->GetArrayField(TEXT("gaps")).IsEmpty());
+	TestEqual(TEXT("Native parameter count"), Parent->GetParameters().Num(), 8);
+	TestEqual(TEXT("Reloaded prefix"), Parent->GetFullNamespaceName().ToString(), TEXT("NPC.") + Namespace + TEXT("."));
+	if (!FX.Run(Req, TEXT("previewSupport"))) { return false; }
+	TestFalse(TEXT("Reloaded declaration stable"), FX.Result->GetBoolField(TEXT("changed")));
+	FPreviewScene Preview(FPreviewScene::ConstructionValues().SetTransactional(false));
+	if (!TestNotNull(TEXT("Niagara manager"), FNiagaraWorldManager::Get(Preview.GetWorld()))) { return false; }
+	auto* WorldInstance = UNiagaraFunctionLibrary::GetNiagaraParameterCollection(Preview.GetWorld(), Parent);
+	if (!TestNotNull(TEXT("World collection instance"), WorldInstance)) { return false; }
+	TestEqual(TEXT("Float value"), WorldInstance->GetFloatParameter(TEXT("Power")), 2.5f);
+	TestEqual(TEXT("Int value"), WorldInstance->GetIntParameter(TEXT("Count")), -3);
+	TestTrue(TEXT("Bool value"), WorldInstance->GetBoolParameter(TEXT("Enabled")));
+	TestTrue(TEXT("World wind"), WorldInstance->GetVectorParameter(TEXT("Wind")).Equals(FVector(0.25, 1, -10)));
+	TestTrue(TEXT("World tint"), WorldInstance->GetColorParameter(TEXT("Tint")).Equals(FLinearColor(1, 0.5f, 0, 1)));
+	TestTrue(TEXT("World rotation"), WorldInstance->GetQuatParameter(TEXT("Rotation")).Equals(FQuat::Identity));
+	TestFalse(TEXT("World reads do not dirty the asset"), Parent->GetOutermost()->IsDirty());
 	return true;
 }
 #endif

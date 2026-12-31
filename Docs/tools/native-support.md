@@ -31,6 +31,31 @@ Read the current object, including unsaved state, with `{"action":"readSupport",
 - Supply 1–32 settings rows. Each must enable at least one limit. Distances use centimetres. Instance counts are positive integers. Global budget usage is a positive fraction of the engine FX budget. Omitting a limit disables that check.
 - `qualityMask` uses Niagara quality bits, starting with bit 0. Use -1 for every level. The example leaves all other levels unmatched. Each row optionally takes `"profiles":[{"name":"Windows","setMask":1,"enabledMask":0}]` to disable that row for the Windows profile at quality 0. Bits in `setMask` override the base selection, enabled bits must be a subset. Use an installed device profile. Overlapping rules detected by Niagara are rejected.
 
+## Parameter collections
+
+Create the collection before any instance or consumer. The namespace is independent of the package name.
+
+```json
+{
+  "action": "previewSupport",
+  "asset": "/Game/FX/NPC_Weather",
+  "declaration": {
+    "kind": "collection",
+    "namespace": "Weather",
+    "parameters": [
+      {"name": "Wind", "type": "vec3", "value": [10, 0, -3]},
+      {"name": "Power", "type": "float", "value": 2.5}
+    ]
+  }
+}
+```
+
+Use short identifiers up to 128 characters, with letters, digits and underscores. The first character cannot be a digit. Names have Niagara's case-insensitive identity. The resulting native names are `NPC.Weather.Wind` and `NPC.Weather.Power`. A namespace already owned by another collection blocks creation. Discovery checks the registry and loaded assets.
+
+The supported types are `bool`, signed 32-bit `int`, `float`, `vec2`, `vec3`, `vec4`, `color` (linear RGBA) and `quat` (XYZW). Use JSON booleans, numbers and fixed-length arrays. The preview shows values at native float precision. Material-driven collections, unsupported types and invalid names have read gaps. A new collection must have at least one parameter.
+
+Run `DreamFX.Native.Support.Collection` for namespace conflicts, invalid tuples, all eight native types, cold reload and a Niagara world collection consumer.
+
 ## Safety and verification
 
 UE 5.8 or later is required. Creation targets are new packages under `/Game/` in project content. Use one writer per host. The review fingerprint binds the project, target and normalized declaration across commandlet processes. Creation checks the constructed object against the review before saving. Only a successful save of a nonempty package reports `saved: true`. A failure with `allocated: true` may leave a new in-memory object or a partial file. Stop dependent work and inspect that exact package in the editor. Preserve any user edits. Choose a fresh path for a retry. No source, provenance stamp, prior package or backup is replaced.

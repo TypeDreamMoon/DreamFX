@@ -9,6 +9,7 @@
 #include "Misc/Paths.h"
 #include "Misc/SecureHash.h"
 #include "NiagaraEffectType.h"
+#include "Native/DreamFXSupportCollection.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
 #include "Workspace/DreamFXPullOnSave.h"
@@ -57,6 +58,10 @@ namespace UE::DreamFX::Editor::Support
 	static bool Inspect(UObject* Asset, const FObject& Snapshot, FString& Error)
 	{
 		if (Asset->GetClass() == UNiagaraEffectType::StaticClass()) { return InspectEffect(Asset, Snapshot, Error); }
+		if (Asset->GetClass() == UNiagaraParameterCollection::StaticClass())
+		{
+			return Collection::InspectCollection(CastChecked<UNiagaraParameterCollection>(Asset), Snapshot, Error);
+		}
 		return Fail(Error, TEXT("Unsupported asset class: ") + Asset->GetClass()->GetName());
 	}
 
@@ -158,6 +163,10 @@ namespace UE::DreamFX::Editor
 		if (Kind == TEXT("effectType"))
 		{
 			if (!PlanEffect(Declaration, Plan, Error)) { return false; }
+		}
+		else if (Kind == TEXT("collection"))
+		{
+			if (!Collection::PlanCollection(Path, Declaration, Plan, Error)) { return false; }
 		}
 		else { return Fail(Error, TEXT("Unknown support declaration kind: ") + Kind); }
 
