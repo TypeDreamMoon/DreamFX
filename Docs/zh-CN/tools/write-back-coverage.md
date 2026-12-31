@@ -486,14 +486,14 @@ MIRR   compiled 刀光纹理   ParticleSpawnScriptInterpolated di 'Emitter.Float
 - **规则 3——保留下来的结构中发生变化的事实，只有在未声明时才会被阻止。**请参考解析后的声明，而不是猜测的名称。设置使用计划 JSON 中的顶层键，正是生成器所写入的内容。模块输入使用在 `ApplyStack` 中注册的 AST 参数名和 Niagara 变量名，与**实际的引擎分配节点名称**进行匹配。只有在那里，`as <name>` 之后的名称才是已知的；猜测“模块资产名加计数器”的做法被明确拒绝。
 - **规则 4——不确定时阻止，并使用不同的措辞。**当已检查声明时，详细信息以 `[deterministic drift (the text does not name this input)]` 结尾；当该结构不存在声明记录时，以 `[suspected drift (cannot tell)]` 结尾。
 - **自包含的事实族**：`di`、`compiled`、`user`、事件处理器、Stage 以及没有数据的发射器，都缺少可注册的源地址。每个完整事实被视为其结构，因此规则 1 将差异解释为整条记录的添加/删除。这是一个明确的限制：DI/编译后的事实缺少节点名称，而 Stage 内部属性与 `Stage(...)` 参数拼写并非一一对应。
-- `-Force` 仍然保存，以**警告**形式发出相同的详细信息，并使用相同的标记。
-- **新的目标资产**不受门禁限制。`verify` 和 `-NoSave` 也不受限制，因为它们不保存。
+- `-Force` 只跳过新鲜度检查。`-NoSave` 运行与写包构建相同的丢失检查。
+- 新资产没有可供比较的先前状态。`verify` 检查标记但不重建。
 - 比较**稳定**的事实：剥离 `bBindingExistsOnSource`、`bIsCachedParticleValue` 以及由 PostLoad 丢弃缓存 VM 数据导致的空 `compiled … writes:` 列表。这些变化只影响门禁；`asset-diff` 输出和先前记录的计数保持不变。
 - **新的收集面**：系统对象属性现在表现为 `system WarmupTime = …`。跳过列表排除了编译器产物、编辑器簿记、身份标识以及 R3 提取的暂存区。
-- **只有显式的 `-Force` 会绕过门禁**，独立于普通的 `bForce` 溯源绕过。采纳、监视器重建和 DreamGUI 桥接只设置后者。正常的已声明编辑会自动通过；真正的丢失会被阻止。
-- 每次触发时的产物：`Saved/DreamFX/BuildSafety/<asset>.{before,after,lost}.facts`。强制之后，资产不再包含先前的状态，因此这些文件保留了证据。
+- 只有显式且匹配的 [单系统确认](build-safety.md) 才允许有损保存。必须先完成经过验证的备份。Adopt、监视器和 DreamGUI 桥接仍保持严格。
+- 报告和备份使用唯一的 `Saved/DreamFX/BuildSafety/<prefix>/<run GUID>/` 目录。
 
-测量使用相同的已编译插件，每个命令一个编辑器进程。日志：`Saved/DreamFX/gate-probe/runs5|runs6/`。
+以下测量早于强制确认。第 4b 行记录历史行为。测量使用相同的已编译插件，每个命令一个编辑器进程。日志：`Saved/DreamFX/gate-probe/runs5|runs6/`。
 
 | # | 命令/变更 | 结果 |
 |---|---|---|
@@ -511,7 +511,7 @@ MIRR   compiled 刀光纹理   ParticleSpawnScriptInterpolated di 'Emitter.Float
 
 **一个作者们可能有异议的刻意边界：**在保留其模块的同时移除一个参数，仍会按规则 3 被阻止，因为源不再指定该输入（第 4 行）。删除整个模块则通过，因为源明确移除了整个结构。如果“将此字段重置为其模块默认值”也应算作意图，那么放宽应放在单个 `Declared.Names` 决策中。
 
-**第 8 行揭示了一个有用的次要发现：**所维护的模板源 `DFX/Templates/NS_Atlas2D_Mesh.dfs` 缺少镜像导出中存在的 `MaterialParameters = "{…}"` blob。使用文档化的模板工作流重建它会清除 Sheet 绑定并重新产生白块问题。门禁会捕获它；该工作流现在需要显式 `-Force`，随后执行模板头部已请求的 `AtlasFXSetup` 步骤。`ci.ps1` 使用 `build -All -Force`，因此 CI 仍会继续，并将损失报告为警告。
+**第 8 行揭示了一个有用的次要发现：**所维护的模板源 `DFX/Templates/NS_Atlas2D_Mesh.dfs` 缺少镜像导出中存在的 `MaterialParameters = "{…}"` blob。使用文档化的模板工作流重建它会清除 Sheet 绑定并再次产生白块问题。门禁会捕获它。应先在源中包含该绑定。`ci.ps1` 使用 `build -All -Force`，因此现在发生丢失会使门禁失败。
 
 **捆绑语料库所需的关联修复：**收集系统事实暴露了 `RoundTrip/ValueModes.dfs`，它声明了 `FixedBounds = box(-50…50)`，但重建为默认 ±100。写入方设置了该框，却没有启用 `bFixedBounds`，而读取方仅在启用时才输出它。其他夹具都使用默认 ±100，因此掩盖了这一点。在系统 `FixedBounds` 映射上添加一个伴随布尔值（`FSettingMapping::CompanionBool`）修复了它。后果：唯一声明了系统边界的项目源 `DFX/Templates/NS_Atlas2D_Mesh.dfs` 和 `NS_Atlas2D_Sprite.dfs`（±300）将在下次重建时实际启用固定边界。这符合其声明的意图，但属于行为变更。修复后的语料库通过了 **55/55**。
 
@@ -556,7 +556,7 @@ MIRR   compiled 刀光纹理   ParticleSpawnScriptInterpolated di 'Emitter.Float
 
    原始日志：`CollapseProbe/A3-refusal-before-fix.log`。
 2. **触发窗口比最初怀疑的更窄。** 该重复项只存在于写入它的那个会话中。即便是同一会话，也会在 `SaveSystem` 之后丢失其 `ri system-spawn` 副本：编辑前实测为 `187 facts / 0 system-spawn`，编辑后为 `188 / 1`，保存后为 `189 / 0`。新进程同样只会读取到一个。因此 **滑块 → Ctrl+S → 重建** 不会触发它（CLI A1/A2 构建均通过）。失败的路径是 **在编辑器中编辑某个值，使文本在同一会话中与存储中的值匹配（拉取或手动编辑），然后在不保存资产的情况下重建**。这正是当前讨论的双向工作流。
-3. **编辑器入口点不会绕过该门控。** `FGenerateOptions::bForce` 跳过溯源；`bForceLossyRebuild` 允许丢失。Watcher、DreamGUI 桥接与 Adopt 只设置前者，如 `DreamFXGenerator.h` 所述。因此，在该会话中，一次由 `.dfs` 保存触发的 watcher 重建可能会被拒绝，且该入口点没有 CLI `-Force` 开关。
+3. **编辑器入口点不会绕过门禁。** `FGenerateOptions::bForce` 跳过新鲜度检查。监视器、DreamGUI 桥接和 Adopt 从不提供丢失确认。
 4. **修复方案：一条以值加脚本无关地址为键的规则 2 例外。** `FBuildSafetyGate::Compare` 会检查哪些 `(address,value)` 对得以保留。地址是 `Constants.<emitter>.<node>.<input>`；脚本标签只说明**该值存储在何处**。对于实测的 EmitterUpdate 常量，编辑会添加一个与 system-update 值同字节的 system-spawn 副本，而重建后只保留一个。地址与值均相同且仍然存在，意味着一个表示层面的重复项被合并，而非状态丢失。允许这种情况，但需输出详细的 `merged | …` 以及摘要 `a further N cop(y/ies) of a constant another script's store still carries collapsed into one -- not drift`。**只有相等的值才符合条件**。不同的值或真正缺失的值仍适用规则 2/3/4，并保持 `(missing)`、确定性与疑似标记不变。唯一的放宽是 `AfterValuesByKey` 查找，而非一概跳过名称中包含 `system-spawn` 的情况。
 5. **语料库断言：** 新增的 `DreamFX.Corpus.WriteBack.CollapsedCopy` 直接针对 `Compare` 测试四组事实对，断言其判定结果，而非重新实现这些判定：两份相等的副本合并为一份 → 零阻断、一次合并；副本不相等且旧值已消失 → 一次确定性阻断；同样的不相等情况但输入被声明 → 在规则 3 不变的前提下零阻断；地址保留但整个主体缺失 → 一次 `(missing)` 阻断。`ModuleInput` 现在对重建时的 `0 lost / 1 collapsed` 进行断言，而不仅仅是报告：
 

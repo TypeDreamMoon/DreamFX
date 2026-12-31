@@ -59,9 +59,26 @@
 | 更改字面量或表达式 | 该参数 | 编辑本身——在上述系统上约一秒，其中大部分是重新编译 |
 | 在动态输入链内部编辑以使其结构改变 | 该参数，作为组 | 该链 |
 | 移除某个设置字面量参数的行；更改曲线或其他数据接口 | 一个堆栈 | 该堆栈 |
-| 添加、移除、重排序或更换版本模块；切换 `disabled`；更改 Set Parameters 条目或静态开关 | 一个堆栈 | 该堆栈 |
+| 重排未变更且全部带别名的线性发射器堆栈 | 现有调用之间的链接 | 堆栈验证与编译 |
+| 添加、移除、以其他方式重排或更换版本模块；切换 `disabled`；更改 Set Parameters 条目或静态开关 | 一个堆栈 | 该堆栈 |
 | 添加发射器；更改 `inherits` 或 `SimTarget` | 一个发射器 | 该发射器 |
 | 重排序发射器；[回退列表](#when-it-falls-back-to-a-full-rebuild) 上的任何内容 | 整个系统 | 完整重建 |
+
+<a id="moving-calls-in-place"></a>
+
+### 就地移动调用
+
+对于普通发射器堆栈中的纯排列，为每个调用赋予唯一的 `as` 别名。增量构建会将每个别名、脚本版本、启用状态、开关和输入与之前的计划进行比较。然后，它可以移动每个函数调用及其私有的字面量覆盖。只有组之间的参数映射链接会发生变化。这样可保留节点标识和快速迭代值。例如，交换此块中的前两个调用。
+
+```cpp
+ParticleUpdate = {
+    GravityForce(CoordinateSpace = Local, Gravity = (0,0,-680)) as Downward;
+    disabled Drag(Drag = 2.2) as Friction;
+    SolveForcesAndVelocity() as Integrate;
+}
+```
+
+已更改的脚本、未命名的调用、Set Parameters 条目或继承的发射器会走正常的重建路径。在移动过程中发现的过时地址、共享映射边或已连接的输入子图会触发完整构建，原因会记录在增量报告中。保存门控仍然适用。另请参见 [有序处理程序与阶段](../language/events-and-stages.md)。
 
 <a id="compile"></a>
 
@@ -110,6 +127,14 @@ UnrealEditor-Cmd <uproject> -ExecCmds="Automation RunTests DreamFX.Incremental; 
 日志在每一步有一行 `DFXINCR`，包含增量报告和每次构建的墙钟时间，这同时也是前后测量。差异会在造成差异的那一步报告，并附上双方的事实，随后两个资源都会被从头重建，以便下一步独立评判。`-DreamFXIncrementalDump=<dir>` 为两个资源写出每一步的事实、名称和输入，而 `-DreamFXIncrementalFixture=<name>` 配合 `-DreamFXIncrementalSteps=<word>|<word>` 可将一次运行缩小到少量变更。
 
 `DescribeSystemFacts` 只统计**从系统出发通过非瞬态引用可达的**数据接口。重建后在内存中遗留的接口——被移除的节点、`Invalidated_*` 缓存的默认值、瞬态占位符——不会被报告。这对比较很重要：以前，同一资源在垃圾回收或保存前后可能对自身作出不同的描述，因此事实比较可能取决于资源最后一次保存或回收的时间。构建安全门和 `asset-diff` 读取相同的事实，因此两者在保存和重新加载后都保持稳定。
+
+<a id="stable-inputs-after-compilation"></a>
+
+### 编译后的稳定输入
+
+从生成器 1.6 开始，DreamFX 会在异步编译之后、检查最终 VM、评估构建安全性或记录摘要之前，协调 Niagara 的快速迭代参数存储。否则，被删除的阶段、被重命名的发射器或用链接替换字面量，可能会在依赖脚本上留下常量的副本，直到下一次打开视图模型。这会让新保存的系统在下一次构建时看起来像是被编辑过。
+
+对于直接动态输入，先前的字面量也可能以相同的输入名称继续存在。在移除该被遮蔽的字面量之前，生成器会检查源声明以及一个活动的、已连接的覆盖引脚。动态输入上的子值保留各自独立的地址。真正会丢弃数据的源编辑或资产编辑仍会经过[构建安全性](build-safety.md)。
 
 <a id="switching-it-on-and-off"></a>
 

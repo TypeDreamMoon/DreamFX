@@ -18,7 +18,7 @@ description: 反编译契约、缺口如何暴露、四个验证层各自回答�
 
 **[DFX8014](../diagnostics/DFX8xxx.md#dfx8014)：** 系统导出会保留原生 `inherits` 和选定的父版本，但完整覆盖、事件/阶段快照以及不可用的父基线仍然存在限制。独立 `.dfe` 导出会扁平化该关系。有关确切契约，请参见[原生发射器继承](../language/native-emitter-inheritance.md)。
 
-**[DFX8015](../diagnostics/DFX8xxx.md#dfx8015)：** 发射器上的多个事件处理器无法被携带，导出会列出重建后的发射器将不再接收哪些事件。
+**[DFX8015](../diagnostics/DFX8xxx.md#dfx8015)** 标记无法安全读取或识别的事件组，或独立发射器在没有其系统时无法绑定的事件组。[多个事件处理器](../language/events-and-stages.md#distinguishing-handlers)保留其声明顺序、来源和事件。资产比较按位置检查每个处理器的配置、快速迭代参数和编译器事实。
 
 **[DFX8016](../diagnostics/DFX8xxx.md#dfx8016)：** 自定义 C++ 阶段类（不是引擎的通用阶段）的一个阶段没有 DreamFXLang 形式。
 
@@ -50,6 +50,12 @@ description: 反编译契约、缺口如何暴露、四个验证层各自回答�
 ### 语料库还比较第五样东西
 
 除此之外，55 个用例的语料库会对比“按夹具构建的资产”与“按其导出重建的资产”。这能捕获**对称丢失**：在文本比较的两侧被同样丢弃、因而对它不可见的东西。
+
+<a id="simcache-coverage"></a>
+
+## SimCache 覆盖范围
+
+有效缓存可以在整个窗口内包含零个观测位置。L3 将这样的一对报告为`unobservable`，并将其计为不可判定。缺少捕获、发射器仅被部分录制，或两个发射器共享同一序列，都会使本次运行无效。如果只有一侧产生粒子，差异仍然可见。对于 CPU 和 GPU 混合效果，精确的 L3 判定仅覆盖已观测的通道。使用[帧比较](../tools/visual-regression.md)检查 GPU 和材质输出。
 
 <a id="three-measurement-lessons"></a>
 

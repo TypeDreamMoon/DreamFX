@@ -20,7 +20,7 @@ description: 仓库结构、两个模块、在测试宿主中构建、ci.ps1 门
 | :-- | :-- |
 | `Source/DreamFX/` | 运行时模块：解析器、语言类型、诊断 |
 | `Source/DreamFXEditor/` | 编辑器模块：生成、Niagara 适配器、反编译器、lint、schema 探测、commandlet、编辑器 UI、写回、自动化测试 |
-| `.skill/` | `dfx.ps1`（无头驱动程序）、`ci.ps1`（门禁）、`gen-diagnostics.ps1`、`sync-skills.ps1`、`close-round.ps1`，以及四个代理技能 |
+| `.skill/` | `dfx.ps1`（无头驱动程序）、`ci.ps1`（门禁）、`gen-diagnostics.ps1`、`sync-skills.ps1`、`close-round.ps1`，以及五个代理技能 |
 | `Tests/Corpus/` | 自动化套件的测试夹具：`Parse`、`Generate`、`RoundTrip`、`WriteBack`、`Support`。`*.bad.*` 文件是故意无效的；它们是测试用例，不是示例 |
 | `Tests/Tools/` | 无需引擎即可运行的驱动程序和 L3 回归测试 |
 | `Tools/TestHost/` | `New-DreamFXTestHost.ps1` 以及最小测试项目的模板 |

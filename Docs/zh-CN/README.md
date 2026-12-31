@@ -39,11 +39,28 @@
 - [Export 与 Adopt](generation/adopt.md)。
 - [引擎与后端](generation/engines.md)。
 
+<a id="native-niagara-assets"></a>
+
+## 原生 Niagara 资产
+
+- [构建 Astral Iris、预览一处更改并恢复 GPU 故障](getting-started/native-walkthrough.md)。
+- [选择编辑所有者并检查活动输入](tools/native-editing.md)。
+- [在工作台中审查并应用更改](tools/workbench-review.md)。
+- [编译副本并比较帧序列](tools/native-observation.md)。
+- [离线请求](tools/native-driver.md)、[文件 Bridge 与编辑器库](tools/native-bridge.md)、[本地 DreamMCP](tools/dreammcp.md)。
+- [类型化设置](language/settings-registry.md)、[私有脚本图](tools/scratch-graphs.md)和[无状态发射器](tools/stateless.md)。
+- [独立脚本与发射器](tools/standalone-assets.md)、[支持资产](tools/native-support.md)、[Data Channels](tools/data-channels.md)。
+- [引擎能力清单](tools/capabilities.md)和[示例验证](tools/native-baseline.md)。
+
 <a id="tools"></a>
 
 ## 工具
 
 - [无头命令行](tools/headless-compilation.md)和 [CI 门禁](tools/ci.md)。
+- [检查潜在损失](tools/build-safety.md)和[恢复备份的包](tools/recovery.md)。
+- [Workbench 模板、调优与实时检查](tools/workbench.md)。
+- [渲染 Niagara 系统](tools/capture.md)和[检查关键帧或比较捕获结果](tools/visual-regression.md)。
+- [一起构建 DreamShader 材质和 DreamFX 系统](tools/shader-sets.md)。
 - [编辑器集成](tools/editor-integration.md)、[增量构建](tools/incremental-builds.md)，以及[保存时构建与最新性检查](tools/build-on-save.md)。
 - [资产比较与导出](tools/asset-comparison-and-export.md)。
 - [将资产值拉取到源代码](tools/pull.md)。

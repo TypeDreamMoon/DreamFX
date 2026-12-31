@@ -81,7 +81,7 @@ pwsh -File Plugins/DreamFX/.skill/dfx.ps1 verify DreamSource/FX/Effects/NS_Hello
 
 ## 保护编辑器编写的值
 
-构建安全门控可以拒绝会丢失未声明资产状态的保存（`DFX8018`）。显式的 CLI `-Force` 可以在有警告的情况下允许该丢失；编辑器重建请求不会绕过该门控。在重建之前，使用 [pull](pull.md) 或 [Write Back to Source](editor-integration.md#write-back-to-source) 将符合条件的已调整资产值带入源文件。
+构建安全门控可以拒绝会丢失未声明资产状态的保存（`DFX8018`）。`-Force` 仅绕过最新性检查。在进行更改之前，请参阅[如何审查丢失](build-safety.md)。在重建之前，使用 [pull](pull.md) 或 [Write Back to Source](editor-integration.md#write-back-to-source) 将符合条件的已调整资产值带入源文件。
 
 <a id="verification"></a>
 

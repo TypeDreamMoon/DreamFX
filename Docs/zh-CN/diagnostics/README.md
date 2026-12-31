@@ -43,7 +43,7 @@
 | [DFX2022](DFX2xxx.md#dfx2022) | error | 文档结束后出现意外的 '%s'。一个 DreamFX 文件只声明一个顶层对象。 |
 | [DFX2023](DFX2xxx.md#dfx2023) | error | '%s' 是模块调用，因此不能赋予类型。类型只能写在赋值上。 |
 | [DFX2024](DFX2xxx.md#dfx2024) | error | Defaults 声明不能被禁用；默认值不是被执行的堆栈节点。 |
-| [DFX2025](DFX2xxx.md#dfx2025) | error | 未知的 OnEvent 参数 '%s'。应为 Source、Event、Mode、SpawnNumber、MaxEventsPerFrame、UpdateAttribut... |
+| [DFX2025](DFX2xxx.md#dfx2025) | 错误 | OnEvent Id 需要一个标识符或带引号的由 32 位数字组成的非零 GUID。 |
 | [DFX2026](DFX2xxx.md#dfx2026) | error | 未知的 Stage 参数 '%s'。应为阶段迭代、enabled、dispatch 或 particle-state 选项；请参阅 th... |
 | [DFX2027](DFX2xxx.md#dfx2027) | error | Group(...) 接受一个带引号的名称：Group(\"Name\") { ... }。 |
 | [DFX2028](DFX2xxx.md#dfx2028) | error | Group(...) 需要一个非空名称。 |
@@ -138,8 +138,8 @@
 | [DFX5015](DFX5xxx.md#dfx5015) | error | 发射器 '%s' 在上次构建的计划中没有记录。 |
 | [DFX5020](DFX5xxx.md#dfx5020) | error | 此堆栈的上次构建为 %d 个模块记录了 %d 个模块节点，因此其节点无法寻址。 |
 | [DFX5027](DFX5xxx.md#dfx5027) | error | 无法读取原生父级默认值：%s。 |
-| [DFX5030](DFX5xxx.md#dfx5030) | error | 对 '%s' 的 SavePackage 失败。 |
-| [DFX5031](DFX5xxx.md#dfx5031) | error | 发射器 '%s' 声明了多个 OnEvent 块。每个发射器只能表示一个事件处理器；请拆分... |
+| [DFX5030](DFX5xxx.md#dfx5030) | 错误 | 磁盘修订已更改。请保留两个版本并在保存前审阅。%s |
+| [DFX5031](DFX5xxx.md#dfx5031) | 错误 | 缺少先前的事件栈标识或模块名称。 |
 | [DFX5032](DFX5xxx.md#dfx5032) | error | 发射器 '%s' 声明了两个名为 '%s' 的 Stage 块。Stage 按名称标识；请重命名其中一个。 |
 | [DFX5033](DFX5xxx.md#dfx5033) | error | 发射器 '%s' 声明了 Stage 块，但在 CPU 上模拟。模拟阶段是 GPU 功能：设置 `SimT... |
 | [DFX5034](DFX5xxx.md#dfx5034) | error | 发射器 '%s' 在两个模块调用上使用了 'as %s'。节点名称在每个发射器中必须唯一；请重命名其中一个。 |
@@ -147,7 +147,7 @@
 | [DFX5036](DFX5xxx.md#dfx5036) | 警告 | OnEvent 源 '%s' 是一个 ID，本系统中没有任何发射器响应该 ID，因此此处理器永远不会触发。请将其指向... |
 | [DFX5037](DFX5xxx.md#dfx5037) | error | DreamFX 为此 DynamicMesh 生成的模块未能解析（%s 为文本内容）。这是 DreamFX 的缺陷 ... |
 | [DFX5093](DFX5xxx.md#dfx5093) | 错误 | 'MaterialParam' 是保留语法，在 v1 中未实现（计划第 7 节）。 |
-| [DFX5097](DFX5xxx.md#dfx5097) | 错误 | 目前只能生成 System 文档；此文件声明了一个 %s。 |
+| [DFX5097](DFX5xxx.md#dfx5097) | 错误 | 模板预览需要一个独立的 System 以及同步的未保存构建。 |
 | [DFX5098](DFX5xxx.md#dfx5098) | 错误 | 数据接口参数 '%s' 采用带引号的 JSON 对象作为其配置，即反编译器所写入的形式。 |
 | [DFX5100](DFX5xxx.md#dfx5100) | 错误 | '%s' 是一个 %s，在 '%s' 处没有生成的资产，并且 %s |
 | [DFX5101](DFX5xxx.md#dfx5101) | 错误 | （在运行时构建） |
@@ -158,6 +158,11 @@
 | [DFX5106](DFX5xxx.md#dfx5106) | 错误 | 无法连接模块图。Niagara 架构拒绝了参数映射连接。 |
 | [DFX5107](DFX5xxx.md#dfx5107) | 错误 | '%s' 不再与 '%s' 处的模块资产匹配，并且此构建无法重新生成它。请在支持图的地方重新构建它... |
 | [DFX5109](DFX5xxx.md#dfx5109) | error | '%s' 引用了 '%s'，但该资产不存在。请在构建前创建该资产（基于 mi... 构建的渲染器 |
+| [DFX5200](DFX5xxx.md#dfx5200) | 错误 | '%s' 中的多个 OnEvent 块需要不同的非零 Id 值。请检查第 %d 行的事件处理器。 |
+| [DFX5201](DFX5xxx.md#dfx5201) | 错误 | 发射器 '%s' 无法接收来自未声明发射器 '%s' 的事件 '%s'。 |
+| [DFX5202](DFX5xxx.md#dfx5202) | 错误 | 无法在 '%s' 中复用模块顺序。%s |
+| [DFX5203](DFX5xxx.md#dfx5203) | 错误 | 发射器 '%s' 包含 id 为 %s 的事件 '%s'，该事件不归此源所有。请检查原始源并导出... |
+| [DFX5204](DFX5xxx.md#dfx5204) | 错误 | （运行时构建） |
 | [DFX6001](DFX6xxx.md#dfx6001) | 错误 | （在运行时构建） |
 | [DFX6002](DFX6xxx.md#dfx6002) | 警告 | （在运行时构建） |
 | [DFX6003](DFX6xxx.md#dfx6003) | 错误 | （在运行时构建） |
@@ -176,7 +181,7 @@
 | [DFX7103](DFX7xxx.md#dfx7103) | 警告 | 发射器 '%s' 使用了随机性（'%s'），但未设置 Determinism = true，因此它在每次... 时看起来都会不同 |
 | [DFX7104](DFX7xxx.md#dfx7104) | 警告 | 此渲染器没有材质，并且 DreamFX 不知道其类型的默认材质，因此它不会绘制。设置 'Material...' |
 | [DFX7105](DFX7xxx.md#dfx7105) | 警告 | MeshRenderer 的 OverrideMaterials 非空，但材质覆盖已禁用。设置 bOverrideMaterials = tr... |
-| [DFX7106](DFX7xxx.md#dfx7106) | 信息 | pull：%s.%s 存储在资产上，未在此文本中声明 -- 已跳过。pull 不添加任何结构。 |
+| [DFX7106](DFX7xxx.md#dfx7106) | 信息 | ScaleColor.ScaleRGBA 存储在资产上，但未在此源中声明。 |
 | [DFX7107](DFX7xxx.md#dfx7107) | 信息 | pull：'%s' 已包含 '%s' 为其声明的输入存储的每个值（比较了 %d 个，未声明 %d 个...） |
 | [DFX7108](DFX7xxx.md#dfx7108) | 错误 | pull 读取 .dfs 及其指定的 Niagara 系统：'%s' 声明了一个 %s 文档。 |
 | [DFX7109](DFX7xxx.md#dfx7109) | 警告 | pull：%s：%s。pull 重写双方都认同的结构内的字面量，因此此堆栈中没有任何内容被... |
@@ -199,8 +204,8 @@
 | [DFX8012](DFX8xxx.md#dfx8012) | 错误 | '%s' 已被收养，但重新导出重建后的资产无法重现此文件。首个差异位于 %s |
 | [DFX8013](DFX8xxx.md#dfx8013) | 错误 | 此文件位于反编译输出目录中，但 Name=\"%s\" 构建了 '%s'，位于 '%s/' 命名空间之外.... |
 | [DFX8014](DFX8xxx.md#dfx8014) | 警告 | 发射器 '%s' 继承自 '%s'。导出会扁平化继承：合并后的堆栈被完整携带，... |
-| [DFX8015](DFX8xxx.md#dfx8015) | 警告 | 发射器 '%s' 携带 %d 个此导出无法表示的事件处理器%s。重建后的发射器将获得 n... |
+| [DFX8015](DFX8xxx.md#dfx8015) | 警告 | （运行时构建） |
 | [DFX8016](DFX8xxx.md#dfx8016) | 警告 | 发射器 '%s' 携带 %d 个此导出无法表示的模拟阶段（自定义阶段类或缺少 scr...） |
 | [DFX8017](DFX8xxx.md#dfx8017) | 警告 | 发射器 '%s' 使用不受支持的 Lightweight/Stateless 模式。将此发射器保留在 Niagara 中；DreamFX 无法重新... |
-| [DFX8018](DFX8xxx.md#dfx8018) | 错误 | '%s' 未保存：重新构建它会丢弃 %d 个此源无法表达的事实，而保存会销毁... |
+| [DFX8018](DFX8xxx.md#dfx8018) | 错误 | '%s' 未保存。重新构建将丢弃 %d 个未声明的事实。LossId=%s。%s请查看上面的列表并 %s.... |
 

@@ -39,7 +39,9 @@ description: 有意不做的、还没做的、往返带不走的，以及 1.0.0 
 
 **[DFX8014](DFX8xxx.md#dfx8014)：** **原生 emitter 继承的限制。** 系统导出会保留 `inherits` 并锁定父版本，对完整栈/renderer 覆盖、事件/stage 快照以及不可用的父基线都有已记录的限制。独立 `.dfe` 导出仍会摊平父关系。见[原生 emitter 继承](../language/native-emitter-inheritance.md)。
 
-**[DFX8015](DFX8xxx.md#dfx8015)：** **一个 emitter 上的第二个事件处理器。** 一个可表达；多的不行。独立 `.dfe` 导出也带不走处理器的 `Source`，因为那里没有兄弟 emitter 可以命名。
+**[DFX8015](DFX8xxx.md#dfx8015)** 会标记出无法读取的事件栈，或缺少同级来源上下文的独立导出。导出完整系统以保留[多个接收器与处理器 ID](../language/events-and-stages.md)。
+
+**[DFX8017](DFX8xxx.md#dfx8017)** 保护轻量级发射器免受普通栈替换。使用[无状态操作](../tools/stateless.md)检查它们。
 
 **[DFX8016](DFX8xxx.md#dfx8016)：** **自定义 C++ stage 类。** 普通 stage 导出成 `Stage name(...)`；类不是引擎通用 stage 的带不走。
 

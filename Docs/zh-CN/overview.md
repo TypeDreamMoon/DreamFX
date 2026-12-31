@@ -5,7 +5,7 @@ description: DreamFXLang 是 Unreal Niagara 特效的文本优先语言，由 Dr
 
 DreamFXLang 是 Unreal Engine Niagara 的文本优先创作语言。你编写 `.dfs`、`.dfe` 和 `.dfm` 文件，**DreamFX** 插件将它们编译成标准资产—— `UNiagaraSystem`、`UNiagaraEmitter`、`UNiagaraScript`——关卡、蓝图或 Sequencer 引用它们的方式与引用任何其他资产完全一样。
 
-源文件才是你维护的东西。`.uasset` 是构建产物：随时可以丢弃并重新生成，绝不手工编辑。
+维护源文件，并在重新构建前[查看编辑器调整](tools/pull.md)。[构建安全性](tools/build-safety.md) 会在保存系统前比较受支持的资产事实。对于源文件无法表达的数据，请保留备份。
 
 反方向同样成立：**任何**现有 Niagara 系统都能反编译回 `.dfs`。这不是便利导出，而是一份契约——语言无法表达的任何内容都会作为显式缺口写进文件头，绝不静默丢弃。
 

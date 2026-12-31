@@ -223,4 +223,4 @@ pwsh -File Plugins/DreamFX/.skill/dfx.ps1 mirror-diff       # L1 text + L2 compi
 pwsh -File Plugins/DreamFX/.skill/dfx.ps1 asset-diff        # facts, independent of the exporter
 ```
 
-有四项技能可用于代理辅助工作：`dream-fx-create`、`dream-fx-verify`、`dream-fx-diagnose` 和 `dream-fx-decompile`。
+使用 `dream-fx-create`、`dream-fx-verify`、`dream-fx-diagnose` 和 `dream-fx-decompile` 进行创作，或使用 `dream-fx-preview` 进行[关键帧和视觉对比](../tools/visual-regression.md)。
