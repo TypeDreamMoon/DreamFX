@@ -28,6 +28,7 @@ namespace UE::DreamFX::Editor
 		bool bCurrent = false;
 		FString Platform;
 		FString DiagnosticRetry = TEXT("NotRun");
+		TArray<FString> IdMismatches;
 		TArray<FString> Errors;
 		TArray<FString> Warnings;
 	};

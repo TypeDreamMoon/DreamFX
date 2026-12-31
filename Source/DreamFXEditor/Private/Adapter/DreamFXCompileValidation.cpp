@@ -97,6 +97,72 @@ namespace UE::DreamFX::Editor
 			}
 		}
 
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+		void CheckShaderIdentity(const UNiagaraScript& Script, const FNiagaraShaderScript& Shader,
+			const FNiagaraShaderMap& Map, FGpuScriptCheck& Row)
+		{
+			const FNiagaraVMExecutableDataId& VmId = Script.GetVMExecutableDataCompilationId();
+			const FNiagaraShaderMapId& MapId = Map.GetShaderMapId();
+			const bool bPlatform = Map.GetShaderPlatform() == GMaxRHIShaderPlatform;
+			const bool bShaderMatchesVm = Shader.MatchesScript(GMaxRHIFeatureLevel, GMaxRHIShaderPlatform, VmId);
+			const bool bMapMatchesShader = Shader.IsSame(MapId);
+			Row.bCurrent = bPlatform && bShaderMatchesVm && bMapMatchesShader;
+			if (Row.bCurrent) { return; }
+
+			// Niagara builds the map request ID before it applies rapid-iteration
+			// parameters, then regenerates the installed script ID after applying them.
+			TArray<FString>& Reasons = Row.IdMismatches;
+			if (!bPlatform) { Reasons.Add(TEXT("map.target")); }
+			if (!bShaderMatchesVm) { Reasons.Add(TEXT("resource.vm")); }
+			if (!bMapMatchesShader) { Reasons.Add(TEXT("map.resource")); }
+			if (Shader.GetShaderPlatform() != GMaxRHIShaderPlatform) { Reasons.Add(TEXT("resource.target")); }
+			if (Shader.GetFeatureLevel() != GMaxRHIFeatureLevel) { Reasons.Add(TEXT("resource.featureLevel")); }
+			if (MapId.FeatureLevel != GMaxRHIFeatureLevel) { Reasons.Add(TEXT("map.featureLevel")); }
+			if (MapId.CompilerVersionID != VmId.CompilerVersionID) { Reasons.Add(TEXT("map.vm.compilerVersion")); }
+			if (MapId.bUsesRapidIterationParams != VmId.bUsesRapidIterationParams) { Reasons.Add(TEXT("map.vm.rapidIteration")); }
+			if (MapId.BaseCompileHash != VmId.BaseScriptCompileHash)
+			{
+				Reasons.Add(FString::Printf(TEXT("map.vm.baseHash %s != %s"),
+					*MapId.BaseCompileHash.ToString(), *VmId.BaseScriptCompileHash.ToString()));
+			}
+			if (MapId.ReferencedCompileHashes.Num() != VmId.ReferencedCompileHashes.Num())
+			{
+				Reasons.Add(FString::Printf(TEXT("map.vm.references %d != %d"),
+					MapId.ReferencedCompileHashes.Num(), VmId.ReferencedCompileHashes.Num()));
+			}
+			else
+			{
+				for (int32 Index = 0; Index < VmId.ReferencedCompileHashes.Num(); ++Index)
+				{
+					if (MapId.ReferencedCompileHashes[Index] != VmId.ReferencedCompileHashes[Index])
+					{
+						Reasons.Add(FString::Printf(TEXT("map.vm.references[%d] %s != %s"), Index,
+							*MapId.ReferencedCompileHashes[Index].ToString(), *VmId.ReferencedCompileHashes[Index].ToString()));
+						break;
+					}
+				}
+			}
+			auto CheckInputs = [&](const TCHAR* Key, const auto& MapValues, const TArray<FString>& VmValues)
+			{
+				if (MapValues.Num() != VmValues.Num())
+				{
+					Reasons.Add(FString::Printf(TEXT("map.vm.%s %d != %d"), Key, MapValues.Num(), VmValues.Num()));
+					return;
+				}
+				for (int32 Index = 0; Index < VmValues.Num(); ++Index)
+				{
+					if (VmValues[Index] != *MapValues[Index])
+					{
+						Reasons.Add(FString::Printf(TEXT("map.vm.%s[%d]"), Key, Index));
+						break;
+					}
+				}
+			};
+			CheckInputs(TEXT("defines"), MapId.AdditionalDefines, VmId.AdditionalDefines);
+			CheckInputs(TEXT("variables"), MapId.AdditionalVariables, VmId.GetAdditionalVariableStrings());
+		}
+#endif
+
 		void CheckShader(const UNiagaraScript* Script, bool bRendering, FGpuScriptCheck& Row)
 		{
 #if !UE_VERSION_OLDER_THAN(5, 8, 0)
@@ -113,10 +179,7 @@ namespace UE::DreamFX::Editor
 				if (Row.bValid)
 				{
 					Row.Platform = LegacyShaderPlatformToShaderFormat(Map->GetShaderPlatform()).ToString();
-					Row.bCurrent = Map->GetShaderPlatform() == GMaxRHIShaderPlatform
-						&& Shader->IsSame(Map->GetShaderMapId())
-						&& Shader->MatchesScript(GMaxRHIFeatureLevel, GMaxRHIShaderPlatform,
-							Script->GetVMExecutableDataCompilationId());
+					CheckShaderIdentity(*Script, *Shader, *Map, Row);
 				}
 				ReadDiagnostics(*Shader, Row);
 			}
@@ -470,6 +533,7 @@ namespace UE::DreamFX::Editor
 			Item->SetStringField(TEXT("shaderMap"), CompileValidation::Name(Row.ShaderMap));
 			Item->SetStringField(TEXT("platform"), Row.Platform);
 			Item->SetStringField(TEXT("diagnosticRetry"), Row.DiagnosticRetry);
+			Item->SetArrayField(TEXT("idMismatches"), JsonStrings(Row.IdMismatches));
 			Item->SetBoolField(TEXT("finished"), Row.bFinished);
 			Item->SetBoolField(TEXT("valid"), Row.bValid);
 			Item->SetBoolField(TEXT("complete"), Row.bComplete);
