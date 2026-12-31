@@ -26,6 +26,7 @@ namespace UE::DreamFX::Editor
 
 		bool CanExport() const { return Access != ESettingAccess::GenerateOnly; }
 		bool CanGenerate() const { return Access != ESettingAccess::ReadOnly; }
+		const FProperty* ResolveProperty(FString& Why) const;
 		TSharedPtr<FJsonValue> Read(const TSharedPtr<FJsonObject>& Properties) const;
 		FString ToNativeToken(const FString& Token) const;
 		bool RenderValue(const TSharedPtr<FJsonValue>& Value, FString& OutSource, FString& OutWhy) const;
@@ -33,4 +34,7 @@ namespace UE::DreamFX::Editor
 
 	TArrayView<const FSettingMapping> GetSettingMappings(bool bSystemScope);
 	const FSettingMapping* FindSettingMapping(const FString& SettingName, bool bSystemScope);
+
+	/** Read-only reflection inventory for this engine. Does not instantiate a probe system. */
+	bool RunSettingsAction(const TSharedRef<FJsonObject>& Request, const TSharedRef<FJsonObject>& Result, FString& Error);
 }

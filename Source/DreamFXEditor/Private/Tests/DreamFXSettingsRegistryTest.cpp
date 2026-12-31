@@ -66,6 +66,8 @@ bool FDreamFXSettingsFieldRegistry::RunTest(const FString& Parameters)
 		const FSettingMapping* Field = FindSettingMapping(Case.Name, Case.bSystem);
 		if (!TestNotNull(Case.Name, Field)) { continue; }
 		TestTrue(Case.Name, Field->CanGenerate() && Field->CanExport());
+		FString Reason;
+		if (!Field->ResolveProperty(Reason)) { AddError(FString(Case.Name) + TEXT(" - ") + Reason); }
 		TestTrue(Case.Name, (Field->Owner == ESettingOwner::System) == Case.bSystem);
 		TestEqual(Case.Name, FString(Field->PropertyName), FString(Case.Path));
 		const FString Setting = FString::Printf(TEXT("Settings = { %s = %s; }"), Case.Name, Case.Literal);
@@ -179,6 +181,79 @@ bool FDreamFXSettingsParentReset::RunTest(const FString& Parameters)
 	if (!TestNotNull(TEXT("child data"), Data)) { return false; }
 	TestEqual(TEXT("omission restores parent, not engine default"), Data->RandomSeed, 83);
 	TestEqual(TEXT("parent remains unchanged"), Parent->GetLatestEmitterData()->RandomSeed, 83);
+	return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXSettingsSchema,
+	"DreamFX.Native.Settings.Schema",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXSettingsSchema::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	FString Error;
+	const TSharedRef<FJsonObject> Request = MakeShared<FJsonObject>();
+	const TSharedRef<FJsonObject> Result = MakeShared<FJsonObject>();
+	Request->SetStringField(TEXT("action"), TEXT("settingsSchema"));
+	Request->SetStringField(TEXT("scope"), TEXT("renderer"));
+	TestFalse(TEXT("unsupported scope rejected"), RunSettingsAction(Request, Result, Error));
+	TestFalse(TEXT("bad scope has reason"), Error.IsEmpty());
+	TestTrue(TEXT("bad scope returns no inventory"), Result->Values.IsEmpty());
+	Request->RemoveField(TEXT("scope"));
+	if (!TestTrue(TEXT("all scopes recover"), RunSettingsAction(Request, Result, Error))) { AddError(Error); return false; }
+	TestTrue(TEXT("old error cleared"), Error.IsEmpty());
+	TestEqual(TEXT("no mapped fields drifted"), Result->GetIntegerField(TEXT("incompatibleMappings")), 0);
+	const auto Counts = Result->GetObjectField(TEXT("counts"));
+	TestEqual(TEXT("both directions"), Counts->GetIntegerField(TEXT("roundTrip")),
+		GetSettingMappings(true).Num() + GetSettingMappings(false).Num());
+	TestTrue(TEXT("unsafe fields reported"), Counts->GetIntegerField(TEXT("excluded")) > 0);
+	TestTrue(TEXT("unclassified fields reported"), Counts->GetIntegerField(TEXT("unclassified")) > 0);
+	const auto& Fields = Result->GetArrayField(TEXT("fields"));
+	int32 Total = 0;
+	for (const auto& Count : Counts->Values) { Total += static_cast<int32>(Count.Value->AsNumber()); }
+	TestEqual(TEXT("inventory partition"), Fields.Num(), Total);
+	TSet<FString> Paths;
+	bool bCompanion = false, bHandle = false, bMask = false, bAlias = false, bUnsupported = false;
+	for (const auto& Value : Fields)
+	{
+		const auto Row = Value->AsObject();
+		const FString Path = Row->GetStringField(TEXT("path"));
+		const FString Owner = Row->GetStringField(TEXT("owner"));
+		const FString Key = Owner + TEXT(".") + Path;
+		TestFalse(*Key, Paths.Contains(Key));
+		Paths.Add(Key);
+		if (!Row->HasField(TEXT("name")))
+		{
+			TestFalse(*Key, Row->GetBoolField(TEXT("canGenerate")) || Row->GetBoolField(TEXT("canExport")));
+			TestTrue(*Key, Row->HasField(TEXT("reason")));
+			bUnsupported |= Path == TEXT("SystemScalabilityOverrides");
+			continue;
+		}
+		const FString Name = Row->GetStringField(TEXT("name"));
+		if (Name == TEXT("FixedBounds") && Row->GetStringField(TEXT("scope")) == TEXT("system"))
+		{
+			bCompanion = Row->GetStringField(TEXT("impliesTrueUnlessDeclared")) == TEXT("bFixedBounds");
+		}
+		if (Name == TEXT("Enabled")) { bHandle = Owner.EndsWith(TEXT(".NiagaraEmitterHandle")); }
+		if (Name == TEXT("QualityLevelMask")) { bMask = Path == TEXT("Platforms.QualityLevelMask"); }
+		if (Name == TEXT("SimTarget"))
+		{
+			bAlias = Row->GetObjectField(TEXT("aliases"))->GetStringField(TEXT("GPU")) == TEXT("GPUComputeSim");
+		}
+	}
+	TestTrue(TEXT("system companion"), bCompanion);
+	TestTrue(TEXT("handle ownership"), bHandle);
+	TestTrue(TEXT("nested mask"), bMask);
+	TestTrue(TEXT("enum alias"), bAlias);
+	TestTrue(TEXT("complex override stays outside Settings"), bUnsupported);
+	const FSettingMapping Drifted{TEXT("Bad"), TEXT("WarmupTime"), ESettingOwner::System, ESettingKind::Bool};
+	TestNull(TEXT("wrong reflected type rejected"), Drifted.ResolveProperty(Error));
+	TestFalse(TEXT("type drift has a reason"), Error.IsEmpty());
+	Request->SetStringField(TEXT("scope"), TEXT("emitter"));
+	if (!TestTrue(TEXT("emitter view"), RunSettingsAction(Request, Result, Error))) { return false; }
+	for (const auto& Value : Result->GetArrayField(TEXT("fields")))
+	{
+		TestEqual(TEXT("scope filter"), Value->AsObject()->GetStringField(TEXT("scope")), FString(TEXT("emitter")));
+	}
 	return true;
 }
 #endif

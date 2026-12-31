@@ -21,3 +21,22 @@ the generator separately. Renderer blocks use the renderer class schema.
 
 Run `DreamFX.Native.Settings` in a test host for field spelling, disabled controls
 and native inheritance. The independent asset-fact traversal is a separate check.
+
+## Inspect the current engine
+
+Send `{"action":"settingsSchema","scope":"all"}` to the editor service.
+The optional `scope` accepts `system`, `emitter` or `all`. This read uses the
+loaded types. It does not create a probe, read a package or change an asset.
+
+* `engine`, `counts` and `fields` identify this build and the inventory.
+  The inventory includes system properties, versioned emitter data and emitter
+  handles. It expands registered nested paths such as the quality mask.
+* Each field carries its native `owner`, `path`, `status`, `canExport` and
+  `canGenerate`. Mapped fields include the source `name`, `kind` and
+  `defaultPolicy`, plus applicable enum aliases and implied switches.
+  `EditCondition` is the native expression when the engine exposes one.
+* Status is `roundTrip`, `readOnly`, `generateOnly`, `excluded` or `unclassified`.
+  Counts describe available mappings, not the result of a build or a simulation.
+  Inspect `reason` for excluded or unclassified fields. A registered path with
+  missing or incompatible reflection data also increases `incompatibleMappings`.
+  A newly discovered property never grants write access.
