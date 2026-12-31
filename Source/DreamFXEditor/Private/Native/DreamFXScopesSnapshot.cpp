@@ -10,6 +10,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Misc/SecureHash.h"
+#include "Native/DreamFXPackageRevision.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "NiagaraEffectType.h"
 #include "NiagaraEmitter.h"
@@ -375,6 +376,10 @@ namespace UE::DreamFX::Editor::SourceScopes
 				Keys.Add(FString::FromInt(GetTypeHash(FObjectKey(System.Get()))));
 				Keys.Add(Digest(Stamp.SourceHash + Stamp.PlanDigest + Stamp.GeneratorVersion));
 				Keys.Add(FBuildSafetyGate::HashFacts(FBuildSafetyGate::Capture(System.Get()).Facts));
+				if (const UNiagaraEffectType* Type = System->GetEffectType())
+				{
+					PackageDependencies.AddUnique(Type->GetOutermost()->GetName());
+				}
 				for (const FString& Path : Stamp.ModuleDependencies)
 				{
 					PackageDependencies.AddUnique(FPackageName::ObjectPathToPackageName(Path));
@@ -394,6 +399,14 @@ namespace UE::DreamFX::Editor::SourceScopes
 			}
 			if (Hash.IsEmpty()) { ReadOnly = TEXT("Missing or unreadable package: ") + Path; }
 			UPackage* Loaded = FindPackage(nullptr, *Path);
+			FString Reason;
+			if (Loaded && !HasCurrentSavedPackage(Loaded, Reason))
+			{
+				ReadOnly = Reason;
+				// A newly loaded stale object must invalidate a review even if
+				// the disk files did not change during transient compilation.
+				Keys.Add(Digest(Path + Reason));
+			}
 			const bool bModified = Loaded && Loaded->IsDirty();
 			if (Path == Package) { bDirty = bModified; }
 			else { Dependencies.AddUnique(Path); }

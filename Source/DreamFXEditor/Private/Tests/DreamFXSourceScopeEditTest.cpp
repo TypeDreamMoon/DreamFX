@@ -116,7 +116,17 @@ bool FDreamFXSourceScopeEditTest::RunTest(const FString& Parameters)
 		Request->SetStringField(TEXT("reviewId"), Reply->GetStringField(TEXT("reviewId")));
 		Request->SetStringField(TEXT("revision"), Reply->GetStringField(TEXT("revision")));
 	};
-	if (!Run(TEXT("readScope"))) { return false; }
+	UPackage* Target = Built.System->GetOutermost();
+	const FIoHash SavedHash = Target->GetSavedHash();
+	Target->SetSavedHash(FIoHash::Zero);
+	const bool bReadable = Run(TEXT("readScope"));
+	Target->SetSavedHash(SavedHash);
+	FString Reason;
+	if (!bReadable || !TestTrue(TEXT("untrusted baseline is readable but blocked"),
+		Reply->TryGetStringField(TEXT("diskBlocked"), Reason) && Reason.Contains(Package))) { return false; }
+	const FString Stale = Reply->GetStringField(TEXT("revision"));
+	if (!Run(TEXT("readScope")) || !TestTrue(TEXT("restoring trust invalidates stale review"),
+		Stale != Reply->GetStringField(TEXT("revision")))) { return false; }
 	Request->SetStringField(TEXT("revision"), Reply->GetStringField(TEXT("revision")));
 	Request->SetStringField(TEXT("value"), TEXT("320.0"));
 	if (!Run(TEXT("previewEdit"))) { return false; }
@@ -205,7 +215,6 @@ bool FDreamFXSourceScopeEditTest::RunTest(const FString& Parameters)
 		|| !TestTrue(TEXT("sidecar conflict"), Reply->HasField(TEXT("conflict")))
 		|| !TestTrue(TEXT("remove only the test segment"), Files.Delete(*Sidecar))) { return false; }
 	bOwnSidecar = false;
-	UPackage* Target = Built.System->GetOutermost();
 	Target->SetDirtyFlag(true);
 	const bool bDirtyRefusal = Run(TEXT("applyEdit"), false);
 	TestTrue(TEXT("did not clear unrelated dirty state"), Target->IsDirty());
