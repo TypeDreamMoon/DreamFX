@@ -23,6 +23,7 @@ namespace UE::DreamFX::Editor::Stateless
 #if DREAMFX_STATELESS_CREATE
 	bool StampSample(UNiagaraSystem& System, const TSharedRef<FJsonObject>& Spec, FString& Error);
 	bool TargetAvailable(const FString& Target, FString& Error);
+	bool SampleDependencies(UNiagaraSystem& System, FString& Revision, FString& Error);
 #endif
 	void DescribeSystem(UNiagaraSystem& System, const TSharedRef<FJsonObject>& Result);
 }

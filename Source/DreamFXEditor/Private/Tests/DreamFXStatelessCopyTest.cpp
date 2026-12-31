@@ -70,6 +70,12 @@ bool FDreamFXStatelessCopyTest::RunTest(const FString& Parameters)
 	Request->RemoveField(TEXT("spec"));
 	Request->SetStringField(TEXT("operation"), TEXT("previewCopy"));
 	Request->SetStringField(TEXT("target"), Clone.Target);
+	const FIoHash OriginalHash = Source->GetOutermost()->GetSavedHash();
+	Source->GetOutermost()->SetSavedHash(FIoHash::Zero);
+	TestFalse(TEXT("stale first read cannot issue a review"), RunStatelessAction(Request, MakeShared<FJsonObject>(), Error));
+	TestTrue(TEXT("identify stale sample"), Error.Contains(Original.Target) && Error.Contains(TEXT("DFX8017")));
+	Source->GetOutermost()->SetSavedHash(OriginalHash);
+	TestNull(TEXT("rejected review leaves destination free"), FindPackage(nullptr, *Clone.Target));
 	const auto Preview = MakeShared<FJsonObject>();
 	if (!RunStatelessAction(Request, Preview, Error)) { AddError(Error); return false; }
 	TestTrue(TEXT("no requested changes"), Preview->GetArrayField(TEXT("changes")).IsEmpty());

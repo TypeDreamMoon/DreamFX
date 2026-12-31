@@ -503,6 +503,14 @@ namespace UE::DreamFX::Editor::Stateless
 			return true;
 		}
 
+		FString Dependencies;
+		if (!SampleDependencies(*Preview.Get(), Dependencies, Error)) { return false; }
+		auto Recheck = [&](UNiagaraSystem& System)
+		{
+			FString Current;
+			if (!SampleDependencies(System, Current, Error)) { return false; }
+			return Current == Dependencies || Refuse(Error, TEXT("Sample dependencies changed during compilation."));
+		};
 		// Awaiting Niagara compilation can pump editor work. Recheck both memory and disk before
 		// allocating the only named package. No existing asset enters this path, even as a template.
 		if (!TargetAvailable(Target, Error)) { return false; }
@@ -517,7 +525,7 @@ namespace UE::DreamFX::Editor::Stateless
 		TArray<FString> Errors;
 		FNiagaraAdapter::RequestCompileAsync(Copy.Get(), true);
 		if (!FNiagaraAdapter::WaitAndCollect(Copy.Get(), false, State, Errors)
-			|| !StampSample(*Copy.Get(), Object->ToSharedRef(), Error) || !SourceUnchanged()
+			|| !StampSample(*Copy.Get(), Object->ToSharedRef(), Error) || !SourceUnchanged() || !Recheck(*Copy.Get())
 			|| FPackageName::DoesPackageExist(Target) || !FNiagaraAdapter::SaveSystem(Copy.Get(), Errors))
 		{
 			Copy->ClearFlags(RF_Public | RF_Standalone);

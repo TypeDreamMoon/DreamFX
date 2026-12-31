@@ -7,18 +7,23 @@
 #include "Diff/DreamFXBuildSafetyGate.h"
 #include "Diff/DreamFXLossReview.h"
 #include "DreamFXTypes.h"
+#include "Materials/MaterialInterface.h"
 #include "Misc/EngineVersion.h"
 #include "Misc/PackageName.h"
+#include "Native/DreamFXPackageRevision.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraGraph.h"
+#include "NiagaraNodeFunctionCall.h"
 #include "NiagaraScript.h"
 #include "NiagaraScriptSource.h"
+#include "NiagaraSpriteRendererProperties.h"
 #include "NiagaraSystem.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/MetaData.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
+#include "UObject/UObjectHash.h"
 #include "UObject/UnrealType.h"
 #endif
 
@@ -124,6 +129,42 @@ namespace UE::DreamFX::Editor::Stateless
 		return true;
 	}
 
+	// The mixed sample has external standard-stack modules and sprite materials.
+	// Include their saved revisions without changing the persisted recipe format.
+	bool SampleDependencies(UNiagaraSystem& System, FString& Revision, FString& Error)
+	{
+		TArray<UObject*> Inner;
+		GetObjectsWithOuter(&System, Inner);
+		TSet<const UPackage*> Packages;
+		for (const UObject* Object : Inner)
+		{
+			const UObject* Dependency = nullptr;
+			if (const auto* Call = Cast<UNiagaraNodeFunctionCall>(Object)) { Dependency = Call->FunctionScript.Get(); }
+			else if (const auto* Sprite = Cast<UNiagaraSpriteRendererProperties>(Object)) { Dependency = Sprite->Material.Get(); }
+			if (Dependency && !Dependency->IsIn(&System)) { Packages.Add(Dependency->GetOutermost()); }
+		}
+		if (Packages.IsEmpty())
+		{
+			Error = TEXT("DFX8017: No saved module or sprite material dependencies found for the mixed sample.");
+			return false;
+		}
+		TArray<FString> Revisions;
+		for (const UPackage* Dependency : Packages)
+		{
+			if (Dependency->IsDirty())
+			{
+				Error = TEXT("DFX8017: Unsaved sample dependency: ") + Dependency->GetName();
+				return false;
+			}
+			FString Why;
+			if (!HasCurrentSavedPackage(Dependency, Why)) { Error = TEXT("DFX8017: ") + Why; return false; }
+			Revisions.Add(Dependency->GetName() + TEXT("@") + LexToString(Dependency->GetSavedHash()));
+		}
+		Revisions.Sort();
+		Revision = FString::Join(Revisions, TEXT("\n"));
+		return true;
+	}
+
 	static bool SourceRevision(UNiagaraSystem& Source, const FString& Recipe, FString& Revision, FString& Error)
 	{
 		UPackage* Package = Source.GetOutermost();
@@ -135,7 +176,9 @@ namespace UE::DreamFX::Editor::Stateless
 			return false;
 		}
 		FString Baseline;
-		if (!ReadBaseline(Source, Recipe, Baseline, Error)) { return false; }
+		FString Why, Dependencies;
+		if (!HasCurrentSavedPackage(Package, Why)) { Error = TEXT("DFX8017: ") + Why; return false; }
+		if (!ReadBaseline(Source, Recipe, Baseline, Error) || !SampleDependencies(Source, Dependencies, Error)) { return false; }
 		if (Package->GetMetaData().GetValue(&Source, BaselineKey) != Baseline || Package->IsDirty())
 		{
 			Error = TEXT("DFX8017: Native sample state has changed. Inspect it in Niagara before authoring a new sample.");
@@ -147,7 +190,7 @@ namespace UE::DreamFX::Editor::Stateless
 			Error = TEXT("DFX8017: Source package segments could not be read.");
 			return false;
 		}
-		FString Fingerprint = Source.GetPathName() + TEXT("\n") + Baseline;
+		FString Fingerprint = Source.GetPathName() + TEXT("\n") + Baseline + TEXT("\n") + Dependencies;
 		for (const FLossReview::FFile& File : Files) { Fingerprint += TEXT("\n") + File.Extension + TEXT(" ") + File.Sha1; }
 		Revision = HashSourceText(Fingerprint);
 		return true;
