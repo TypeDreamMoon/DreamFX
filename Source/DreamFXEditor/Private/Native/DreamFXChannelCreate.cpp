@@ -8,6 +8,7 @@
 #include "Misc/PackagePath.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
+#include "UObject/Linker.h"
 #include "UObject/LinkerInstancingContext.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
@@ -26,6 +27,9 @@ namespace UE::DreamFX::Editor::Channel
 		FLinkerInstancingContext Context;
 		Context.AddPackageMapping(Original.GetOutermost()->GetFName(), Copy->GetFName());
 		UPackage* Loaded = LoadPackage(Copy, *Decl.Package, LOAD_None, nullptr, &Context);
+		// The instanced package's linker can keep the real .uasset open on
+		// Windows until the next GC. Release only our private verification loader.
+		ON_SCOPE_EXIT { ResetLoaders(Copy); };
 		auto* ReadBack = FindObject<UNiagaraDataChannelAsset>(Copy, *Original.GetName());
 		Copy->SetFlags(RF_Transient);
 		if (ReadBack && ReadBack->GetOuter() == Copy)
