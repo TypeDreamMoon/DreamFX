@@ -4559,7 +4559,8 @@ namespace UE::DreamFX::Editor
 		}
 	}
 
-	bool FNiagaraAdapter::VerifyCompiledStateCurrent(UNiagaraSystem* System, TArray<FString>& OutStaleScripts)
+	bool FNiagaraAdapter::VerifyCompiledStateCurrent(UNiagaraSystem* System, TArray<FString>& OutStaleScripts,
+		FCompileValidationReport* Report)
 	{
 		if (System == nullptr)
 		{
@@ -4605,12 +4606,15 @@ namespace UE::DreamFX::Editor
 			// request makes, asked after the fact.
 			if (Script == nullptr)
 			{
+				if (Report) { Report->RecordExecutable(Entry.Get<0>(), Script, RequiresCpuByteCode.Contains(Script), false); }
 				OutStaleScripts.Add(Entry.Get<0>() + TEXT("/missing script"));
 				continue;
 			}
 			const bool bHasExecutable = Script->GetVMExecutableDataCompilationId().IsValid()
 				&& (!RequiresCpuByteCode.Contains(Script) || Script->GetVMExecutableData().HasByteCode());
-			if (!bHasExecutable || !Script->AreScriptAndSourceSynchronized())
+			const bool bCurrent = bHasExecutable && Script->AreScriptAndSourceSynchronized();
+			if (Report) { Report->RecordExecutable(Entry.Get<0>(), Script, RequiresCpuByteCode.Contains(Script), bCurrent); }
+			if (!bCurrent)
 			{
 				OutStaleScripts.Add(FString::Printf(TEXT("%s/%s"), *Entry.Get<0>(), *Script->GetName()));
 			}
@@ -6236,10 +6240,12 @@ namespace UE::DreamFX::Editor
 	}
 
 	bool FNiagaraAdapter::WaitAndCollect(UNiagaraSystem* System, bool bIncludingGpuShaders,
-		FCompileStateInfo& OutState, TArray<FString>& OutErrors)
+		FCompileStateInfo& OutState, TArray<FString>& OutErrors, bool bStrictGpu, double TimeoutSeconds)
 	{
 		FOpTimer OpTimer(TEXT("CompileAndWait"));
 		OutState = FCompileStateInfo();
+		FCompileValidationReport& Report = OutState.Validation;
+		Report.bStrictGpu = bStrictGpu;
 		if (System == nullptr)
 		{
 			OutErrors.Add(TEXT("Cannot compile a null system."));
@@ -6247,11 +6253,23 @@ namespace UE::DreamFX::Editor
 		}
 
 		UE_LOG(LogDreamFX, Verbose, TEXT("PHASE WaitForCompilationComplete begin '%s'"), *System->GetName());
-		System->WaitForCompilationComplete(bIncludingGpuShaders, /*bShowProgress=*/false);
-		UE_LOG(LogDreamFX, Verbose, TEXT("PHASE WaitForCompilationComplete end '%s'"), *System->GetName());
-		if (System->HasActiveCompilations() || System->NeedsRequestCompile())
+		const bool bTimedOut = bStrictGpu && !WaitForStrictCompile(*System, TimeoutSeconds);
+		if (!bStrictGpu)
 		{
-			OutState.StatusName = TEXT("CompilationPending");
+			System->WaitForCompilationComplete(bIncludingGpuShaders, /*bShowProgress=*/false);
+		}
+		UE_LOG(LogDreamFX, Verbose, TEXT("PHASE WaitForCompilationComplete end '%s'"), *System->GetName());
+		if (bTimedOut || System->HasActiveCompilations() || System->NeedsRequestCompile())
+		{
+			Report.Inspect(*System, bIncludingGpuShaders, bTimedOut ? ECompileCheck::TimedOut : ECompileCheck::Pending, OutErrors);
+			UE_LOG(LogDreamFX, Display, TEXT("DreamFXValidation %s"), *Report.ToString());
+			OutState.StatusName = bTimedOut ? TEXT("CompilationTimedOut") : TEXT("CompilationPending");
+			if (bTimedOut)
+			{
+				OutErrors.Add(FString::Printf(TEXT("Niagara strict compilation exceeded %.3f seconds."), TimeoutSeconds));
+				OutState.bIsStale = true;
+				return false;
+			}
 			OutState.bIsStale = true;
 			OutErrors.Add(TEXT("Niagara returned from its compile wait with work still active or queued. The new VM has not been installed; the build cannot be saved as successful."));
 			return false;
@@ -6261,7 +6279,8 @@ namespace UE::DreamFX::Editor
 		// and FinalizeBuild performs one more compile in that case. A stale VM at this point is not
 		// that convergence case: no successful result was installed for the graph we just waited on.
 		TArray<FString> StaleScripts;
-		const bool bExecutableCurrent = VerifyCompiledStateCurrent(System, StaleScripts);
+		const bool bExecutableCurrent = VerifyCompiledStateCurrent(System, StaleScripts, &Report);
+		Report.Inspect(*System, bIncludingGpuShaders, ECompileCheck::Passed, OutErrors);
 
 		FNiagaraExternalEditContext Context(System);
 		FNiagaraExt_SystemCompileState State;
@@ -6302,7 +6321,13 @@ namespace UE::DreamFX::Editor
 		}
 		const bool bContextOk = Drain(Context, OutErrors);
 		const bool bSucceeded = bContextOk && bStatusOk && !State.bHasErrors
-			&& !State.bIsCompiling && !State.bIsStale && bExecutableCurrent;
+			&& !State.bIsCompiling && !State.bIsStale && bExecutableCurrent && Report.AcceptsCompile();
+		Report.bSucceeded = bSucceeded;
+		OutState.bHasErrors |= !Report.AcceptsCompile();
+		if (bStrictGpu || bIncludingGpuShaders || !bSucceeded)
+		{
+			UE_LOG(LogDreamFX, Display, TEXT("DreamFXValidation %s"), *Report.ToString());
+		}
 		if (bSucceeded)
 		{
 			RefreshRendererBindings(System);

@@ -1,0 +1,345 @@
+#include "Adapter/DreamFXCompileValidation.h"
+
+#include "AssetCompilingManager.h"
+#include "Dom/JsonObject.h"
+#include "DynamicRHI.h"
+#include "Materials/MaterialInterface.h"
+#include "MaterialShared.h"
+#include "Misc/App.h"
+#include "Misc/EngineVersionComparison.h"
+#include "NiagaraEmitter.h"
+#include "NiagaraEmitterHandle.h"
+#include "NiagaraRendererProperties.h"
+#include "NiagaraScript.h"
+#include "NiagaraShared.h"
+#include "NiagaraSystem.h"
+#include "RHIStrings.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+#include "NiagaraShaderCompilationManager.h"
+#endif
+
+namespace UE::DreamFX::Editor
+{
+	namespace CompileValidation
+	{
+		const TCHAR* Name(ECompileCheck State)
+		{
+			switch (State)
+			{
+			case ECompileCheck::Passed: return TEXT("Passed");
+			case ECompileCheck::Failed: return TEXT("Failed");
+			case ECompileCheck::Pending: return TEXT("Pending");
+			case ECompileCheck::TimedOut: return TEXT("TimedOut");
+			case ECompileCheck::NotApplicable: return TEXT("NotApplicable");
+			case ECompileCheck::Unavailable: return TEXT("Unavailable");
+			default: return TEXT("NotRun");
+			}
+		}
+
+		bool IsCompiled(ENiagaraScriptCompileStatus Status)
+		{
+			return Status == ENiagaraScriptCompileStatus::NCS_UpToDate
+				|| Status == ENiagaraScriptCompileStatus::NCS_UpToDateWithWarnings
+				|| Status == ENiagaraScriptCompileStatus::NCS_ComputeUpToDateWithWarnings;
+		}
+
+		bool IsGpu(const FVersionedNiagaraEmitterData* Data)
+		{
+			return Data && Data->SimTarget == ENiagaraSimTarget::GPUComputeSim;
+		}
+
+		bool HasPendingShaders(UNiagaraSystem& System)
+		{
+			for (const FNiagaraEmitterHandle& Handle : System.GetEmitterHandles())
+			{
+				const FVersionedNiagaraEmitterData* Data = Handle.GetEmitterData();
+				if (!Handle.GetIsEnabled() || !IsGpu(Data)) { continue; }
+				const UNiagaraScript* Script = Data->GetGPUComputeScript();
+				const FNiagaraShaderScript* Shader = Script ? Script->GetRenderThreadScript() : nullptr;
+				if (Shader && !Shader->IsCompilationFinished()) { return true; }
+			}
+			return false;
+		}
+
+		// A renderer's authored materials only. Bound runtime overrides need a real capture.
+		void CheckMaterials(const FVersionedNiagaraEmitterData& Data, FCompileValidationReport& Report)
+		{
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+			TArray<UMaterialInterface*> Materials;
+			for (const UNiagaraRendererProperties* Renderer : Data.GetRenderers())
+			{
+				if (Renderer && Renderer->GetIsEnabled()) { Renderer->GetUsedMaterials(nullptr, Materials); }
+			}
+			for (const UMaterialInterface* Material : Materials)
+			{
+				const FMaterialResource* Resource = Material ? Material->GetMaterialResource(GMaxRHIShaderPlatform) : nullptr;
+				if (!Resource || !Resource->IsGameThreadShaderMapComplete())
+				{
+					Report.UnreadyMaterials.AddUnique(GetPathNameSafe(Material));
+				}
+			}
+			if (!Materials.IsEmpty())
+			{
+				Report.Materials = Report.UnreadyMaterials.IsEmpty() ? ECompileCheck::Passed : ECompileCheck::Pending;
+			}
+#else
+			Report.Materials = ECompileCheck::Unavailable;
+#endif
+		}
+
+		void CheckShader(const UNiagaraScript* Script, bool bRendering, FGpuScriptCheck& Row)
+		{
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+			const FNiagaraShaderScript* Shader = Script ? Script->GetRenderThreadScript() : nullptr;
+			if (Shader)
+			{
+				Row.bFinished = Shader->IsCompilationFinished();
+				const FNiagaraShaderMap* Map = Shader->GetGameThreadShaderMap();
+				Row.bValid = Map && Map->IsValid();
+				Row.Permutations = Shader->GetNumPermutations();
+				Row.bComplete = Row.bValid && Row.Permutations > 0
+					&& Row.Permutations == Script->GetVMExecutableData().SimulationStageMetaData.Num()
+					&& Shader->IsShaderMapComplete();
+				if (Row.bValid)
+				{
+					Row.Platform = LegacyShaderPlatformToShaderFormat(Map->GetShaderPlatform()).ToString();
+					Row.bCurrent = Map->GetShaderPlatform() == GMaxRHIShaderPlatform
+						&& Shader->IsSame(Map->GetShaderMapId())
+						&& Shader->MatchesScript(GMaxRHIFeatureLevel, GMaxRHIShaderPlatform,
+							Script->GetVMExecutableDataCompilationId());
+				}
+				// Both successful jobs with warnings and failed jobs use GetCompileErrors().
+				// Niagara masks "error" as "err0r" in the stored text. Keep the raw strings.
+				for (const FString& Line : Shader->GetCompileErrors())
+				{
+					const bool bError = !Row.bValid || Line.Contains(TEXT("err0r"))
+						|| Line.Contains(TEXT("error:")) || Line.Contains(TEXT("error X"));
+					(bError ? Row.Errors : Row.Warnings).Add(Line);
+				}
+			}
+			if (!bRendering || !Script || !Script->ShouldCompile(GMaxRHIShaderPlatform))
+			{
+				Row.ShaderMap = ECompileCheck::Unavailable;
+			}
+			else if (Shader && !Row.bFinished)
+			{
+				Row.ShaderMap = ECompileCheck::Pending;
+			}
+			else if (!Row.Errors.IsEmpty() || !Row.bComplete || !Row.bCurrent)
+			{
+				Row.ShaderMap = ECompileCheck::Failed;
+			}
+			else
+			{
+				Row.ShaderMap = ECompileCheck::Passed;
+			}
+#else
+			Row.ShaderMap = ECompileCheck::Unavailable;
+#endif
+		}
+	}
+
+	bool WaitForStrictCompile(UNiagaraSystem& System, double TimeoutSeconds)
+	{
+		if (!FMath::IsFinite(TimeoutSeconds) || TimeoutSeconds <= 0.0) { return false; }
+		const double Deadline = FPlatformTime::Seconds() + TimeoutSeconds;
+		while (System.HasOutstandingCompilationRequests(false) || CompileValidation::HasPendingShaders(System))
+		{
+			if (FPlatformTime::Seconds() >= Deadline) { return false; }
+
+			// The system compiler needs game-thread callbacks and completed shader jobs to
+			// make progress even in a commandlet. Poll's return value alone is ambiguous.
+			FAssetCompilingManager::Get().ProcessAsyncTasks(true);
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+			GNiagaraShaderCompilationManager.ProcessAsyncResults();
+#endif
+			System.PollForCompilationComplete(true);
+			FPlatformProcess::Sleep(0.001f);
+		}
+		return FPlatformTime::Seconds() < Deadline;
+	}
+
+	void FCompileValidationReport::RecordExecutable(const FString& Owner, UNiagaraScript* Script, bool bCpu, bool bCurrent)
+	{
+		// GPU particle spawn/update are stubs. Check their IDs, and inspect translated
+		// HLSL on the combined compute script only.
+		const bool bCompute = !bCpu && Script && Script->IsGPUScript();
+		ECompileCheck& Layer = bCpu ? CpuVm : GpuTranslation;
+		if (Layer == ECompileCheck::NotRun) { Layer = ECompileCheck::Passed; }
+		const FString Label = Owner + TEXT("/") + GetNameSafe(Script);
+		if (!Script || !bCurrent)
+		{
+			Layer = ECompileCheck::Failed;
+			ExecutableErrors.Add(Label + TEXT(": missing or stale executable"));
+		}
+		if (!Script || (!bCpu && !bCompute)) { return; }
+		const FNiagaraVMExecutableData& VM = Script->GetVMExecutableData();
+		if (!CompileValidation::IsCompiled(VM.LastCompileStatus) || (bCompute && VM.LastHlslTranslationGPU.IsEmpty()))
+		{
+			Layer = ECompileCheck::Failed;
+			ExecutableErrors.Add(FString::Printf(TEXT("%s: status %d, GPU HLSL length %d. %s"),
+				*Label, static_cast<int32>(VM.LastCompileStatus), VM.LastHlslTranslationGPU.Len(), *VM.ErrorMsg));
+		}
+		for (const FNiagaraCompileEvent& Event : VM.LastCompileEvents)
+		{
+			if (Event.Severity == FNiagaraCompileEventSeverity::Error)
+			{
+				Layer = ECompileCheck::Failed;
+				ExecutableErrors.Add(Label + TEXT(": ") + Event.Message);
+			}
+		}
+	}
+
+	bool FCompileValidationReport::AcceptsCompile() const
+	{
+		if (CpuVm != ECompileCheck::Passed) { return false; }
+		if (bStrictGpu)
+		{
+			return !GpuScripts.IsEmpty() && GpuTranslation == ECompileCheck::Passed && ShaderMap == ECompileCheck::Passed;
+		}
+		return (GpuTranslation == ECompileCheck::Passed || GpuTranslation == ECompileCheck::NotApplicable)
+			&& ShaderMap != ECompileCheck::Failed && ShaderMap != ECompileCheck::TimedOut;
+	}
+
+	void FCompileValidationReport::Inspect(UNiagaraSystem& InSystem, bool bIncludingGpuShaders, ECompileCheck WaitStatus,
+		TArray<FString>& OutErrors)
+	{
+		System = InSystem.GetPathName();
+		const bool bRendering = FApp::CanEverRender() && !GUsingNullRHI && GDynamicRHI;
+		Rhi = GUsingNullRHI ? TEXT("NullRHI") : GDynamicRHI ? GDynamicRHI->GetName() : TEXT("None");
+		if (bRendering) { Target = LegacyShaderPlatformToShaderFormat(GMaxRHIShaderPlatform).ToString(); }
+		const bool bWaitFailed = WaitStatus != ECompileCheck::Passed;
+		if (bWaitFailed) { CpuVm = WaitStatus; }
+
+		for (const FNiagaraEmitterHandle& Handle : InSystem.GetEmitterHandles())
+		{
+			const FVersionedNiagaraEmitterData* Data = Handle.GetEmitterData();
+			if (!CompileValidation::IsGpu(Data)) { continue; }
+			if (!Handle.GetIsEnabled())
+			{
+				DisabledGpuEmitters.Add(Handle.GetName().ToString());
+				continue;
+			}
+			const UNiagaraScript* Script = Data->GetGPUComputeScript();
+			FGpuScriptCheck& Row = GpuScripts.AddDefaulted_GetRef();
+			Row.Emitter = Handle.GetName().ToString();
+			Row.Script = GetPathNameSafe(Script);
+			if (bWaitFailed)
+			{
+				Row.Translation = Row.ShaderMap = GpuTranslation = ShaderMap = WaitStatus;
+				continue;
+			}
+
+			if (Script) { Row.HlslChars = Script->GetVMExecutableData().LastHlslTranslationGPU.Len(); }
+			Row.Translation = Script && Script->IsGPUScript() && Row.HlslChars > 0
+				&& CompileValidation::IsCompiled(Script->GetVMExecutableData().LastCompileStatus)
+				? ECompileCheck::Passed : ECompileCheck::Failed;
+			if (Row.Translation == ECompileCheck::Failed) { GpuTranslation = ECompileCheck::Failed; }
+
+			if (bIncludingGpuShaders || bStrictGpu)
+			{
+				CompileValidation::CheckShader(Script, bRendering, Row);
+				if (bRendering) { CompileValidation::CheckMaterials(*Data, *this); }
+				else { Materials = ECompileCheck::Unavailable; }
+			}
+			if (ShaderMap == ECompileCheck::NotRun || ShaderMap == ECompileCheck::Passed
+				|| Row.ShaderMap == ECompileCheck::Failed)
+			{
+				ShaderMap = Row.ShaderMap;
+			}
+
+			if (Row.ShaderMap == ECompileCheck::Failed || (bStrictGpu && Row.ShaderMap != ECompileCheck::Passed))
+			{
+				const FString Owner = Row.Emitter + TEXT("/") + Row.Script;
+				OutErrors.Add(FString::Printf(
+					TEXT("GPU ShaderMap %s for %s (RHI %s, target %s, finished=%d valid=%d complete=%d current=%d)."),
+					CompileValidation::Name(Row.ShaderMap), *Owner, *Rhi, *Target,
+					Row.bFinished, Row.bValid, Row.bComplete, Row.bCurrent));
+				for (const FString& Error : Row.Errors) { OutErrors.Add(Owner + TEXT(": ") + Error); }
+			}
+		}
+		if (GpuScripts.IsEmpty())
+		{
+			GpuTranslation = ShaderMap = Materials = ECompileCheck::NotApplicable;
+			if (bStrictGpu) { OutErrors.Add(TEXT("Strict GPU validation requires an enabled GPU compute emitter.")); }
+		}
+		OutErrors.Append(ExecutableErrors);
+	}
+
+	TArray<FString> FCompileValidationReport::NewShaderErrors(const FCompileValidationReport& Before) const
+	{
+		TArray<FString> Result;
+		for (const FGpuScriptCheck& Row : GpuScripts)
+		{
+			const FGpuScriptCheck* Previous = Before.GpuScripts.FindByPredicate([&](const FGpuScriptCheck& Other)
+			{
+				return System == Before.System && Target == Before.Target
+					&& Row.Emitter == Other.Emitter && Row.Script == Other.Script;
+			});
+			TArray<FString> Remaining = Previous ? Previous->Errors : TArray<FString>();
+			for (const FString& Error : Row.Errors)
+			{
+				if (Remaining.RemoveSingle(Error) == 0)
+				{
+					Result.Add(Row.Emitter + TEXT("/") + Row.Script + TEXT(": ") + Error);
+				}
+			}
+		}
+		return Result;
+	}
+
+	TSharedRef<FJsonObject> FCompileValidationReport::ToJson() const
+	{
+		auto JsonStrings = [](const TArray<FString>& Values)
+		{
+			TArray<TSharedPtr<FJsonValue>> Array;
+			for (const FString& Value : Values) { Array.Add(MakeShared<FJsonValueString>(Value)); }
+			return Array;
+		};
+		TSharedRef<FJsonObject> Json = MakeShared<FJsonObject>();
+		Json->SetStringField(TEXT("system"), System);
+		Json->SetStringField(TEXT("rhi"), Rhi);
+		Json->SetStringField(TEXT("target"), Target);
+		Json->SetBoolField(TEXT("strictGpu"), bStrictGpu);
+		Json->SetBoolField(TEXT("succeeded"), bSucceeded);
+		Json->SetStringField(TEXT("cpuVm"), CompileValidation::Name(CpuVm));
+		Json->SetStringField(TEXT("gpuTranslation"), CompileValidation::Name(GpuTranslation));
+		Json->SetStringField(TEXT("shaderMap"), CompileValidation::Name(ShaderMap));
+		Json->SetStringField(TEXT("materials"), CompileValidation::Name(Materials));
+		Json->SetStringField(TEXT("frame"), TEXT("NotRun"));
+		Json->SetArrayField(TEXT("unreadyMaterials"), JsonStrings(UnreadyMaterials));
+		Json->SetArrayField(TEXT("disabledGpuEmitters"), JsonStrings(DisabledGpuEmitters));
+		Json->SetArrayField(TEXT("executableErrors"), JsonStrings(ExecutableErrors));
+		TArray<TSharedPtr<FJsonValue>> Rows;
+		for (const FGpuScriptCheck& Row : GpuScripts)
+		{
+			TSharedRef<FJsonObject> Item = MakeShared<FJsonObject>();
+			Item->SetStringField(TEXT("emitter"), Row.Emitter);
+			Item->SetStringField(TEXT("script"), Row.Script);
+			Item->SetStringField(TEXT("gpuTranslation"), CompileValidation::Name(Row.Translation));
+			Item->SetNumberField(TEXT("hlslChars"), Row.HlslChars);
+			Item->SetStringField(TEXT("shaderMap"), CompileValidation::Name(Row.ShaderMap));
+			Item->SetStringField(TEXT("platform"), Row.Platform);
+			Item->SetBoolField(TEXT("finished"), Row.bFinished);
+			Item->SetBoolField(TEXT("valid"), Row.bValid);
+			Item->SetBoolField(TEXT("complete"), Row.bComplete);
+			Item->SetBoolField(TEXT("current"), Row.bCurrent);
+			Item->SetNumberField(TEXT("permutations"), Row.Permutations);
+			Item->SetArrayField(TEXT("errors"), JsonStrings(Row.Errors));
+			Item->SetArrayField(TEXT("warnings"), JsonStrings(Row.Warnings));
+			Rows.Add(MakeShared<FJsonValueObject>(Item));
+		}
+		Json->SetArrayField(TEXT("gpuScripts"), Rows);
+		return Json;
+	}
+
+	FString FCompileValidationReport::ToString() const
+	{
+		FString Result;
+		const auto Writer = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Result);
+		FJsonSerializer::Serialize(ToJson(), Writer);
+		return Result;
+	}
+}

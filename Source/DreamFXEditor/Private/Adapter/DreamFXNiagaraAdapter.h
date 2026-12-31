@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "DreamFXTypes.h"
+#include "Adapter/DreamFXCompileValidation.h"
 #include "NiagaraTypes.h"
 
 class UNiagaraDataInterface;
@@ -300,6 +301,7 @@ namespace UE::DreamFX::Editor
 		bool bHasWarnings = false;
 		bool bIsStale = false;
 		TArray<FCompileEventInfo> Events;
+		FCompileValidationReport Validation;
 	};
 
 	struct FStackIssueInfo
@@ -959,8 +961,10 @@ namespace UE::DreamFX::Editor
 
 		/** Settle dependent script stores before the generator records the output of this compilation. */
 		static void ReconcileCompiledInputs(UNiagaraSystem& System, const TMap<FName, TSet<FName>>& DynamicInputs);
+		/** Strict validation additionally requires at least one enabled, current compute ShaderMap. */
 		static bool WaitAndCollect(UNiagaraSystem* System, bool bIncludingGpuShaders,
-			FCompileStateInfo& OutState, TArray<FString>& OutErrors);
+			FCompileStateInfo& OutState, TArray<FString>& OutErrors, bool bStrictGpu = false,
+			double TimeoutSeconds = 120.0);
 
 		/**
 		 * Re-resolves renderer attribute bindings against the compiled emitter. Called by the two
@@ -1002,7 +1006,8 @@ namespace UE::DreamFX::Editor
 		 * write path -- the class of bug, not the one instance -- fails a build loudly instead of
 		 * shipping a stale simulation that only a human eye would catch.
 		 */
-		static bool VerifyCompiledStateCurrent(UNiagaraSystem* System, TArray<FString>& OutStaleScripts);
+		static bool VerifyCompiledStateCurrent(UNiagaraSystem* System, TArray<FString>& OutStaleScripts,
+			FCompileValidationReport* Report = nullptr);
 
 		/**
 		 * The parent asset an emitter inherits from, when it inherits at all.
