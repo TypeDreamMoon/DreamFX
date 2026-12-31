@@ -284,3 +284,7 @@ test from headless NullRHI discovery.
 A consumer may include the standard numeric seed, timing values, Boolean system
 flags and six-number fixed bounds emitted by the system decompiler. Asset-valued
 settings such as EffectType remain unsupported in this isolated source.
+
+Editing HLSL can also refresh its signature and ports. If an earlier difference
+or a gap is reported first, comparison additionally identifies a changed original
+body by its exact `graph.nodes[…].properties.CustomHlsl` path.

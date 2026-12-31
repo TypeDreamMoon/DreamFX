@@ -250,7 +250,8 @@ bool FDreamFXRestoreScratchVortex::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("edited native HLSL"), bEdited);
 	TestFalse(TEXT("stale extraction refused"), CompareMaterializedScript(*Candidate, *Existing, Error));
-	TestTrue(TEXT("drift diagnosed at original field"), Error.Contains(TEXT("CustomHlsl")));
+	AddInfo(TEXT("Extraction comparison: ") + Error);
+	TestTrue(TEXT("drift diagnosed at original field"), Error.Contains(TEXT(".properties.CustomHlsl")));
 	return true;
 }
 

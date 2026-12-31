@@ -425,18 +425,47 @@ namespace UE::DreamFX::Editor
 		return ScratchGraphs::Inspect(Script, Owner, Context, Result, Error, false, false);
 	}
 
+	static FString ChangedHlslPath(const TSharedRef<FJsonObject>& Original, const TSharedRef<FJsonObject>& Existing)
+	{
+		// A native HLSL edit refreshes the signature and may reallocate ports. Those
+		// secondary changes can precede the body in property or traversal order.
+		// Compare actual bodies independently, matching equal bodies across reordering.
+		TArray<FString> Remaining;
+		for (const auto& Row : Existing->GetObjectField(TEXT("graph"))->GetArrayField(TEXT("nodes")))
+		{
+			FString Body;
+			if (Row->AsObject()->GetObjectField(TEXT("properties"))->TryGetStringField(TEXT("CustomHlsl"), Body))
+			{
+				Remaining.Add(Body);
+			}
+		}
+		const auto& Nodes = Original->GetObjectField(TEXT("graph"))->GetArrayField(TEXT("nodes"));
+		for (int32 Index = 0; Index < Nodes.Num(); ++Index)
+		{
+			FString Body;
+			if (Nodes[Index]->AsObject()->GetObjectField(TEXT("properties"))->TryGetStringField(TEXT("CustomHlsl"), Body)
+				&& !Remaining.RemoveSingle(Body))
+			{
+				return FString::Printf(TEXT("graph.nodes[%d].properties.CustomHlsl"), Index);
+			}
+		}
+		return FString();
+	}
+
 	bool CompareMaterializedScript(UNiagaraScript& Original, UNiagaraScript& Existing, FString& Error)
 	{
 		const auto A = MakeShared<FJsonObject>();
 		const auto B = MakeShared<FJsonObject>();
 		if (!ReadScriptGraph(Original, TEXT("original"), A, Error)
 			|| !ReadScriptGraph(Existing, TEXT("extracted"), B, Error)) { return false; }
+		const FString BodyPath = ChangedHlslPath(A, B);
+		const FString BodyChange = BodyPath.IsEmpty() ? FString() : TEXT(" Changed source at ") + BodyPath + TEXT(".");
 		for (const auto& Document : { A, B })
 		{
 			const auto& Gaps = Document->GetArrayField(TEXT("gaps"));
 			if (!Gaps.IsEmpty())
 			{
-				Error = TEXT("Cannot verify existing extraction ") + Existing.GetPathName() + TEXT(": ") + Gaps[0]->AsString();
+				Error = TEXT("Cannot verify existing extraction ") + Existing.GetPathName() + TEXT(": ") + Gaps[0]->AsString() + BodyChange;
 				return false;
 			}
 		}
@@ -444,7 +473,8 @@ namespace UE::DreamFX::Editor
 		if (!Mismatch.IsEmpty())
 		{
 			Error = Existing.GetPathName() + TEXT(" differs from ") + Original.GetPathName() + TEXT(" at ") + Mismatch
-				+ TEXT(". Preserve both graphs and review the extraction before reusing it.");
+				+ TEXT(".") + (Mismatch == BodyPath ? FString() : BodyChange)
+				+ TEXT(" Preserve both graphs and review the extraction before reusing it.");
 			return false;
 		}
 		return true;
