@@ -8,6 +8,8 @@ class UNiagaraSystem;
 
 namespace UE::DreamFX::Editor
 {
+	struct FCompileValidationReport;
+
 	struct FGenerateOptions
 	{
 		/** Save the package after a successful build. */
@@ -72,6 +74,11 @@ namespace UE::DreamFX::Editor
 		 * reference the incremental path is tested against.
 		 */
 		bool bIncremental = false;
+
+		/** Require a current compute shader map on an enabled GPU emitter before any save. */
+		bool bStrictGpu = false;
+		/** Optional destination for this build's final compile evidence, including failures. */
+		TSharedPtr<FCompileValidationReport> CompileReport;
 	};
 
 	/** What an incremental build did, or why it did not. */

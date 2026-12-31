@@ -4864,6 +4864,7 @@ namespace UE::DreamFX::Editor
 		FString SourceHash;
 		bool bHasGpuEmitter = false;
 		FGenerateOptions Options;
+		FCompileValidationReport BeforeCompile;
 
 		/** The asset's facts as they were read, before this build's first write to it. */
 		FBuildSafetySnapshot PreBuildFacts;
@@ -4920,7 +4921,9 @@ namespace UE::DreamFX::Editor
 
 			FCompileStateInfo CompileState;
 			TArray<FString> Errors;
-			const bool bCompiled = FNiagaraAdapter::WaitAndCollect(System, Pending.bHasGpuEmitter, CompileState, Errors);
+			const bool bCompiled = FNiagaraAdapter::WaitAndCollect(System, Pending.bHasGpuEmitter, CompileState, Errors,
+				Pending.Options.bStrictGpu, 120.0, &Pending.BeforeCompile);
+			if (Pending.Options.CompileReport) { *Pending.Options.CompileReport = CompileState.Validation; }
 			ReportAdapterErrors(Errors, TEXT("DFX6000"), Pending.HeaderLocation, Diagnostics);
 			ReportNiagaraDiagnostics(System, CompileState, Pending.Plan, Pending.ModuleLocations, Diagnostics);
 
@@ -4933,7 +4936,7 @@ namespace UE::DreamFX::Editor
 				// A failed compile cannot establish what would be lost. Never replace an original,
 				// even for a diagnostic dump or a previously confirmed build.
 				FString FailedPath;
-				if (Pending.Options.bSave && Pending.Options.ConfirmedLossId.IsEmpty()
+				if (Pending.Options.bSave && !Pending.Options.bStrictGpu && Pending.Options.ConfirmedLossId.IsEmpty()
 					&& !Pending.PreBuildFacts.bCaptured && FParse::Param(FCommandLine::Get(), TEXT("DreamFXSaveFailedBuilds"))
 					&& FPackageName::TryConvertLongPackageNameToFilename(System->GetOutermost()->GetName(),
 						FailedPath, FPackageName::GetAssetPackageExtension()) && !FPaths::FileExists(FailedPath))
@@ -4975,7 +4978,9 @@ namespace UE::DreamFX::Editor
 				FNiagaraAdapter::RequestCompileAsync(System, /*bForce=*/true);
 				FCompileStateInfo SecondState;
 				Errors.Reset();
-				const bool bRecompiled = FNiagaraAdapter::WaitAndCollect(System, Pending.bHasGpuEmitter, SecondState, Errors);
+				const bool bRecompiled = FNiagaraAdapter::WaitAndCollect(System, Pending.bHasGpuEmitter, SecondState, Errors,
+					Pending.Options.bStrictGpu, 120.0, &Pending.BeforeCompile);
+				if (Pending.Options.CompileReport) { *Pending.Options.CompileReport = SecondState.Validation; }
 				ReportAdapterErrors(Errors, TEXT("DFX6000"), Pending.HeaderLocation, Diagnostics);
 				ReportNiagaraDiagnostics(System, SecondState, Pending.Plan, Pending.ModuleLocations, Diagnostics);
 				if (!bRecompiled)
@@ -5127,6 +5132,17 @@ namespace UE::DreamFX::Editor
 
 		if (!GuardDecompiledNamespace(Flattened, Diagnostics))
 		{
+			return Result;
+		}
+
+		if (Options.CompileReport) { *Options.CompileReport = FCompileValidationReport(); }
+		// Generated DynamicMesh dependencies can save before the system compiles. Keep the
+		// strict boundary at a single system until those writes can also be staged.
+		if (Options.bStrictGpu && (Flattened.Kind != EDocumentKind::System || !Flattened.DynamicMeshes.IsEmpty()
+			|| Options.bVerifyOnly || Options.bIncremental || !Options.ConfirmedLossId.IsEmpty()))
+		{
+			Diagnostics.Error(TEXT("DFX6005"), Flattened.HeaderLocation,
+				TEXT("Strict GPU validation needs one .dfs system without DynamicMesh, verify, incremental or loss approval."));
 			return Result;
 		}
 
@@ -5346,7 +5362,7 @@ namespace UE::DreamFX::Editor
 			return Result;
 		}
 
-		if (bUpToDate && !Options.bForce && !Options.bSafetyPreflight)
+		if (bUpToDate && !Options.bForce && !Options.bSafetyPreflight && !Options.bStrictGpu && !Options.CompileReport)
 		{
 			Result.bSucceeded = true;
 			Result.bSkipped = true;
@@ -5359,6 +5375,7 @@ namespace UE::DreamFX::Editor
 		// Two cases are deliberately not captured: a verify (nothing is written at all) and a first
 		// generation -- a package that did not exist has no earlier content for a rebuild to replace,
 		// so there is nothing to lose and nothing to compare against.
+		FCompileValidationReport BeforeCompile = FCompileValidationReport::CaptureShaderErrors(*System);
 		FBuildSafetySnapshot PreBuildFacts;
 		if ((Options.bSave || Options.bSafetyPreflight || Options.bIncremental) && !bCreated)
 		{
@@ -5533,6 +5550,7 @@ namespace UE::DreamFX::Editor
 		Pending.SourceHash = Pending.Plan.EffectiveSourceHash;
 		Pending.bHasGpuEmitter = bHasGpuEmitter;
 		Pending.Options = Options;
+		Pending.BeforeCompile = MoveTemp(BeforeCompile);
 		Pending.Options.ClaimedPackages = nullptr;
 		Pending.PreBuildFacts = MoveTemp(PreBuildFacts);
 		Pending.Declared = MoveTemp(Declared);

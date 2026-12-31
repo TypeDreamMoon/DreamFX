@@ -151,6 +151,7 @@ public class DreamFXEditor : ModuleRules
 				// GetMergeId (the durable stage usage id) is NIAGARACORE_API, not NIAGARA_API.
 				"NiagaraCore",
 				"NiagaraEditor",
+				"NiagaraShader",
 				"Projects",
 				"PropertyEditor",
 				"RenderCore",
