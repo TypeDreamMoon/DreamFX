@@ -32,7 +32,7 @@ namespace UE::DreamFX::Editor::Mcp
 		{ TEXT("outline"), TEXT("outline"), false, TEXT("asset source buffer bufferRevision scope offset budgetBytes"), TEXT("") },
 		{ TEXT("read-scope"), TEXT("readScope"), false, TEXT("asset source buffer bufferRevision scope"), TEXT("scope") },
 		{ TEXT("preview-edit"), TEXT("previewEdit"), false, TEXT("asset source buffer bufferRevision scope revision value target"), TEXT("scope revision value") },
-		{ TEXT("apply-edit"), TEXT("applyEdit"), true, TEXT("asset source buffer bufferRevision scope revision value target reviewId selected nativeApply"), TEXT("scope revision value reviewId selected nativeApply") },
+		{ TEXT("apply-edit"), TEXT("applyEdit"), true, TEXT("asset source scope revision value target reviewId selected nativeApply"), TEXT("scope revision value reviewId selected nativeApply") },
 		{ TEXT("undo-edit"), TEXT("undoEdit"), true, TEXT("source scope revision reviewId selected nativeApply"), TEXT("source scope revision reviewId selected nativeApply") },
 		{ TEXT("redo-edit"), TEXT("redoEdit"), true, TEXT("source scope revision reviewId selected nativeApply"), TEXT("source scope revision reviewId selected nativeApply") },
 		{ TEXT("save-selected"), TEXT("saveSelected"), true, TEXT("asset scope revision selected nativeApply"), TEXT("asset scope revision selected nativeApply") },
@@ -131,7 +131,10 @@ namespace UE::DreamFX::Editor::Mcp
 		for (const auto& Pair : Args->Values)
 		{
 			const FString Key(*Pair.Key);
-			if (!Fields.Contains(Key)) { return TEXT("Unexpected argument: ") + Key; }
+			if (!Fields.ContainsByPredicate([&](const FString& Field) { return Field.Equals(Key, ESearchCase::CaseSensitive); }))
+			{
+				return TEXT("Unexpected argument: ") + Key;
+			}
 			if (Key == TEXT("nativeApply"))
 			{
 				if (!Args->HasTypedField<EJson::Boolean>(Key) || !Args->GetBoolField(Key))
@@ -308,12 +311,9 @@ namespace UE::DreamFX::Editor::Mcp
 			FString Path = Item->AsString();
 			FPaths::NormalizeFilename(Path);
 			if (Path.StartsWith(Project)) { Path.RightChopInline(Project.Len()); }
-			else if (Path.StartsWith(TEXT("/Game/")) || Path.StartsWith(TEXT("/Script/")) || Path.StartsWith(TEXT("/Engine/")))
-			{
-				// A dependency can be an object path rather than a filesystem path.
-				return;
-			}
-			else if (!FPaths::IsRelative(Path) && !FPackageName::IsValidLongPackageName(Path, true))
+			// Preserve object paths on all mounted content roots, including plugins.
+			else if (!FPaths::IsRelative(Path)
+				&& !FPackageName::IsValidLongPackageName(FPackageName::ObjectPathToPackageName(Path), true))
 			{
 				Path = TEXT("<external>/") + FPaths::GetCleanFilename(Path);
 			}

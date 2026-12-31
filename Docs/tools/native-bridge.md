@@ -61,11 +61,12 @@ A successful compile still requires a separate frame capture for visual validati
 1. Read the exact input. Pass its `scope`, `revision`, the same target and a string
    `value` in DreamFXLang literal syntax to `previewEdit`. Use `target: "native"`
    for a review intended for an unmanaged asset transaction. Inspect the old and
-   proposed values. Retain the returned `reviewId`.
+   proposed values. For an unsaved buffer, stop here and apply the returned replacements
+   in the client that owns the buffer. There is no disk approval for a buffer preview.
+   Otherwise retain the returned `reviewId`.
 2. Only after approval, submit `applyEdit` with the same fields, the review ID,
    `selected: ["<exact scope>"]` and the JSON boolean `nativeApply: true`. A
-   changed revision requires a fresh read and review. Apply source-buffer replacements
-   in the client holding the buffer.
+   changed revision requires a fresh read and review.
 3. A change to an unmanaged asset may remain dirty in memory. To save it, submit
    `saveSelected` with the same asset and scope, the new revision, `selected` containing
    exactly the asset path, and `nativeApply: true`. Use editor Undo for native transactions.

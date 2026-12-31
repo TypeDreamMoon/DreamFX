@@ -92,6 +92,14 @@ bool FDreamFXMcpSession::RunTest(const FString& Parameters)
 	Args->SetStringField(TEXT("action"), TEXT("saveSelected"));
 	Send(TEXT("outline"), Args, 400);
 	Args->RemoveField(TEXT("action"));
+	Args->SetStringField(TEXT("Scope"), TEXT("system"));
+	Send(TEXT("outline"), Args, 400);
+	Args->RemoveField(TEXT("Scope"));
+	Args->SetStringField(TEXT("buffer"), TEXT("unsaved"));
+	Args->SetStringField(TEXT("bufferRevision"), TEXT("unsaved-1"));
+	Send(TEXT("outline"), Args, 400);
+	Args->RemoveField(TEXT("buffer"));
+	Args->RemoveField(TEXT("bufferRevision"));
 	Args->SetStringField(TEXT("nativeApply"), TEXT("true"));
 	Send(TEXT("review-mirror"), Args, 400);
 	Args->SetBoolField(TEXT("nativeApply"), true);
@@ -117,6 +125,20 @@ bool FDreamFXMcpSession::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Bridge payload forwarded"), Result->GetObjectField(TEXT("data"))->HasTypedField<EJson::Object>(TEXT("native")));
 	TestTrue(TEXT("capabilities writes no assets"), Result->GetArrayField(TEXT("writes")).IsEmpty());
 	TestFalse(TEXT("cannot undo completed job with cancel"), Session.Poll(Job, true, Code)->GetBoolField(TEXT("cancelled")));
+	// An online read resolves the project-relative filename only inside the editor.
+	// Neither declaration paths nor source paths should leak a machine directory.
+	const FString RelativeFile = TEXT("Plugins/DreamFX/DreamSource/FX/CheatSheet/NS_CheatSheetSparks.dfs");
+	const auto ReadArgs = MakeShared<FJsonObject>();
+	ReadArgs->SetStringField(TEXT("source"), RelativeFile);
+	ReadArgs->SetStringField(TEXT("scope"), TEXT("/"));
+	const FString ReadJob = Send(TEXT("read-scope"), ReadArgs, 202)->GetStringField(TEXT("job"));
+	Session.RunPending();
+	const auto ReadStatus = Session.Poll(ReadJob, false, Code);
+	if (!TestEqual(TEXT("source read completed"), ReadStatus->GetStringField(TEXT("state")), FString(TEXT("done")))) { return false; }
+	const auto Data = ReadStatus->GetObjectField(TEXT("result"))->GetObjectField(TEXT("data"))->GetObjectField(TEXT("native"));
+	TestEqual(TEXT("relative source preserved"), Data->GetStringField(TEXT("source")), RelativeFile);
+	TestEqual(TEXT("relative declaration preserved"), Data->GetStringField(TEXT("declaration")), RelativeFile);
+	TestTrue(TEXT("scope text forwarded"), Data->GetStringField(TEXT("text")).Contains(TEXT("-680")));
 	Session.Poll(TEXT("nonexistent"), false, Code);
 	TestEqual(TEXT("unknown job"), Code, 404);
 	return true;

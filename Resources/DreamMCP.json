@@ -110,8 +110,6 @@
         "properties": {
           "asset": { "type": "string", "description": "Mounted Niagara system package or object path." },
           "source": { "type": "string", "description": "Project-relative .dfs in a DreamFX source root." },
-          "buffer": { "type": "string", "description": "Full unsaved source text, paired with bufferRevision." },
-          "bufferRevision": { "type": "string" },
           "scope": { "type": "string", "description": "Exact scope address from outline." },
           "revision": { "type": "string" },
           "value": { "type": "string", "description": "Proposed DreamFXLang literal." },
