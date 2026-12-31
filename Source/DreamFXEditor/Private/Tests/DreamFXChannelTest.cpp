@@ -3,7 +3,11 @@
 #include "Native/DreamFXChannelInternal.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "HAL/FileManager.h"
 #include "Misc/PackageName.h"
+#include "Misc/ScopeExit.h"
+#include "Misc/SecureHash.h"
 #include "UObject/Package.h"
 
 namespace UE::DreamFX::Editor::ChannelTests
@@ -30,6 +34,52 @@ namespace UE::DreamFX::Editor::ChannelTests
 		Request->SetArrayField(TEXT("fields"), MoveTemp(Fields));
 		return Request;
 	}
+
+#if DREAMFX_CHANNEL_API_AVAILABLE
+	struct FFixture
+	{
+		const FString Package = TEXT("/Game/DreamFXTests/NDC_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+		const FString Filename = FPackageName::LongPackageNameToFilename(Package, FPackageName::GetAssetPackageExtension());
+		TSharedRef<FJsonObject> Request = Declaration(Package);
+		FMD5Hash SavedHash;
+
+		bool CreateAsset(FString& Error)
+		{
+			auto Plan = MakeShared<FJsonObject>();
+			if (!RunChannelAction(Request, Plan, Error)) { return false; }
+			Request->SetStringField(TEXT("action"), TEXT("channelCreate"));
+			Request->SetStringField(TEXT("previewId"), Plan->GetStringField(TEXT("previewId")));
+			auto Result = MakeShared<FJsonObject>();
+			if (!RunChannelAction(Request, Result, Error)) { return false; }
+			SavedHash = FMD5Hash::HashFile(*Filename);
+			if (!SavedHash.IsValid() || !Result->GetBoolField(TEXT("saved")) || !Result->GetBoolField(TEXT("reloaded")))
+			{
+				Error = TEXT("No verified disk package.");
+				return false;
+			}
+			return true;
+		}
+
+		UNiagaraDataChannelAsset* Find() const
+		{
+			const FString Path = Package + TEXT(".") + FPackageName::GetShortName(Package);
+			return FindObject<UNiagaraDataChannelAsset>(nullptr, *Path);
+		}
+
+		bool RemoveOwnFile() const
+		{
+			auto* Asset = Find();
+			if (!SavedHash.IsValid() || !Asset || Asset->GetOutermost()->IsDirty()
+				|| SavedHash != FMD5Hash::HashFile(*Filename)) { return false; }
+			if (!IFileManager::Get().Delete(*Filename, true, false, true)) { return false; }
+			FAssetRegistryModule::AssetDeleted(Asset);
+			Asset->ClearFlags(RF_Standalone | RF_Public);
+			Asset->SetFlags(RF_Transient);
+			if (Asset->Get()) { Asset->Get()->SetFlags(RF_Transient); }
+			return true;
+		}
+	};
+#endif
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXChannelSchemaTest,
@@ -82,4 +132,49 @@ bool FDreamFXChannelSchemaTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("No file created"), FPackageName::DoesPackageExist(Path));
 	return true;
 }
+
+#if DREAMFX_CHANNEL_API_AVAILABLE
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXChannelCreateTest,
+	"DreamFX.Native.Channel.CreateReload",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXChannelCreateTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	ChannelTests::FFixture Fixture;
+	auto Plan = MakeShared<FJsonObject>();
+	FString Error;
+	if (!RunChannelAction(Fixture.Request, Plan, Error)) { AddError(Error); return false; }
+	Fixture.Request->SetStringField(TEXT("action"), TEXT("channelCreate"));
+	TestFalse(TEXT("Unreviewed creation fails"), RunChannelAction(Fixture.Request, MakeShared<FJsonObject>(), Error));
+	Fixture.Request->SetStringField(TEXT("previewId"), Plan->GetStringField(TEXT("previewId")));
+	Fixture.Request->GetArrayField(TEXT("fields"))[0]->AsObject()->SetStringField(TEXT("name"), TEXT("Renamed"));
+	TestFalse(TEXT("Changed declaration rejected"), RunChannelAction(Fixture.Request, MakeShared<FJsonObject>(), Error));
+	TestNull(TEXT("Rejected creation left no package"), FindPackage(nullptr, *Fixture.Package));
+	Fixture.Request = ChannelTests::Declaration(Fixture.Package);
+	if (!Fixture.CreateAsset(Error)) { AddError(Error); return false; }
+	ON_SCOPE_EXIT { TestTrue(TEXT("Remove only the unchanged test package"), Fixture.RemoveOwnFile()); };
+	auto* Asset = Fixture.Find();
+	if (!Asset || !Asset->Get()) { AddError(TEXT("No owned native channel.")); return false; }
+	const auto* Native = Asset->Get();
+	TestTrue(TEXT("Global channel"), Native->GetClass() == UNiagaraDataChannel_Global::StaticClass());
+	if (!TestEqual(TEXT("All native fields"), Native->GetVariables().Num(), 5)) { return false; }
+	TestTrue(TEXT("Integer type"), Native->GetVariables()[0].GetType() == FNiagaraTypeDefinition::GetIntDef());
+	TestTrue(TEXT("Game float uses double"), Native->GetVariables()[1].GetType() == FNiagaraTypeHelper::GetDoubleDef());
+	TestTrue(TEXT("Position distinct from vector"), Native->GetVariables()[3].GetType() == FNiagaraTypeDefinition::GetPositionDef()
+		&& Native->GetVariables()[4].GetType() == FNiagaraTypeHelper::GetVectorDef());
+	TestFalse(TEXT("Repeating the request never replaces"), RunChannelAction(Fixture.Request, MakeShared<FJsonObject>(), Error));
+
+	auto Read = MakeShared<FJsonObject>();
+	Read->SetStringField(TEXT("action"), TEXT("channelRead"));
+	Read->SetStringField(TEXT("asset"), Fixture.Package);
+	auto Facts = MakeShared<FJsonObject>();
+	if (!RunChannelAction(Read, Facts, Error)) { AddError(Error); return false; }
+	TestTrue(TEXT("Known schema with no gaps"), Facts->GetArrayField(TEXT("gaps")).IsEmpty());
+	TestEqual(TEXT("Version agrees"), Facts->GetStringField(TEXT("channelVersion")), Native->GetVersion().ToString());
+	TestFalse(TEXT("Read leaves package clean"), Asset->GetOutermost()->IsDirty());
+	TestTrue(TEXT("Read and conflict leave disk unchanged"), Fixture.SavedHash == FMD5Hash::HashFile(*Fixture.Filename));
+	return true;
+}
+#endif
 #endif

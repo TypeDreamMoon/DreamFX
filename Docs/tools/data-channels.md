@@ -42,3 +42,23 @@ derived from the project, package and typed fields. No package is created.
 
 Run `DreamFX.Native.Channel.SchemaAndPreview` to exercise schema discovery, preview,
 invalid declarations and recovery.
+
+## Create and verify
+
+Review the preview, keep the target, type and ordered fields unchanged, switch the action
+to `channelCreate` and add the returned `previewId`. A changed declaration or occupied
+destination requires another review. Creation uses Niagara's default Global transfer
+settings. The declaration covers the field schema only. It cannot clone non-default
+transfer settings or subclass behavior.
+
+The editor builds a fresh owned channel, requests a native layout refresh, then stages
+a single package under `Saved/DreamFX/Channels/`. It moves the package without replacement
+and loads the resulting file through an independent linker instance. Verification compares
+the ordered fields, native types, channel version and transfer settings. The temporary
+instance never replaces a live object. The UE 5.8 variable serializer persists the name and
+type handle. Treat `nativeFields[].sessionVersion` as session-local.
+
+Inspect both `saved` and `reloaded`. A failed move retains the staged file for inspection.
+If verification fails after the move, the saved package remains at the target. Inspect it
+before selecting a fresh target. No rollback deletes an existing asset. Run
+`DreamFX.Native.Channel.CreateReload` for the review, save, reload and collision tests.

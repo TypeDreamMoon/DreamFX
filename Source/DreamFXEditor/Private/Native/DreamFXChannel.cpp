@@ -213,7 +213,9 @@ namespace UE::DreamFX::Editor::Channel
 			auto Native = MakeShared<FJsonObject>();
 			Native->SetStringField(TEXT("name"), Name);
 			Native->SetStringField(TEXT("nativeType"), GetPathNameSafe(Var.GetType().ClassStructOrEnum.Get()));
-			Native->SetStringField(TEXT("version"), Var.Version.ToString());
+			// The UE 5.8 custom variable serializer writes Name and TypeDefHandle
+			// only. This GUID may change after reload and is not a persistent ID.
+			Native->SetStringField(TEXT("sessionVersion"), Var.Version.ToString());
 			NativeFields.Add(MakeShared<FJsonValueObject>(Native));
 			if (!Spec || !Identifier(Name) || Names.Contains(Var.GetName()))
 			{
@@ -266,7 +268,7 @@ namespace UE::DreamFX::Editor
 			Describe(*Asset, *Result);
 			return true;
 		}
-		if (Action == TEXT("channelPreview"))
+		if (Action == TEXT("channelPreview") || Action == TEXT("channelCreate"))
 		{
 			if (!INiagaraModule::DataChannelsEnabled() || !Storage.Resolve())
 			{
@@ -277,10 +279,31 @@ namespace UE::DreamFX::Editor
 			FString Filename;
 			Request->TryGetStringField(TEXT("target"), Decl.Package);
 			if (!ParseDeclaration(*Request, Decl, Error) || !TargetAvailable(Decl.Package, Filename, Error)) { return false; }
-			Result->SetStringField(TEXT("previewId"), Decl.Fingerprint());
+			if (Request->HasField(TEXT("asset")))
+			{
+				Error = TEXT("A channel declaration accepts a new target only. Remove 'asset'.");
+				return false;
+			}
+			const FString Id = Decl.Fingerprint();
+			if (Action == TEXT("channelCreate"))
+			{
+				FString Reviewed;
+				if (!Request->TryGetStringField(TEXT("previewId"), Reviewed) || Reviewed != Id)
+				{
+					Error = TEXT("Missing or stale previewId. Review channelPreview again.");
+					return false;
+				}
+				return Create(Decl, Storage, *Result, Error);
+			}
+			Result->SetStringField(TEXT("previewId"), Id);
 			Result->SetStringField(TEXT("target"), Decl.Package);
 			Result->SetStringField(TEXT("channelType"), TEXT("Global"));
-			Result->SetArrayField(TEXT("fields"), Request->GetArrayField(TEXT("fields")));
+			TArray<TSharedPtr<FJsonValue>> PreviewFields;
+			for (const auto& Field : Request->GetArrayField(TEXT("fields")))
+			{
+				PreviewFields.Add(FJsonValue::Duplicate(Field));
+			}
+			Result->SetArrayField(TEXT("fields"), MoveTemp(PreviewFields));
 			Result->SetBoolField(TEXT("saved"), false);
 			return true;
 		}
