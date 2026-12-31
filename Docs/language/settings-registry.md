@@ -55,9 +55,10 @@ Emitter Motes {
 ```
 
 The two shadow fields are independent. With the override off, the stored cast
-value is preserved without turning the override on. This pair is enabled only
-on UE 5.8. The newer edit API checks the previous toggle before accepting a
-dependent value. `SupportLargeWorldCoordinates` and `Importance` are registered
+value is preserved without turning the override on. This pair is writable
+on UE 5.8. On UE 5.9 the pair is read-only because the edit API checks the
+previous toggle before accepting a dependent value. Non-default values
+produce an export gap and cannot be pulled into source. `SupportLargeWorldCoordinates` and `Importance` are registered
 from UE 5.8 onward. Use the reported native enum tokens for the running engine.
 Numbers, unknown tokens and raw JSON objects cannot set these new fields.
 

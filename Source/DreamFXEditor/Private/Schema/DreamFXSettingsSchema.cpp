@@ -130,7 +130,7 @@ namespace UE::DreamFX::Editor
 					Row->SetStringField(TEXT("name"), Field->SourceName);
 					Row->SetStringField(TEXT("kind"), KindName(Field->Kind));
 					Row->SetStringField(TEXT("defaultPolicy"), bSystem ? TEXT("classDefault") : TEXT("freshEmitterOrNativeParent"));
-					Row->SetBoolField(TEXT("reviewImplicitReset"), Field->bReviewImplicitReset);
+					Row->SetBoolField(TEXT("reviewImplicitReset"), Field->CanGenerate() && Field->bReviewImplicitReset);
 					if (Field->CompanionBool) { Row->SetStringField(TEXT("impliesTrueUnlessDeclared"), Field->CompanionBool); }
 					if (Field->ValueAliases)
 					{
@@ -153,6 +153,7 @@ namespace UE::DreamFX::Editor
 					FString Reason;
 					const FProperty* Property = Field.ResolveProperty(Reason);
 					if (!Property) { ++Incompatible; }
+					else if (!Field.CanGenerate()) { Reason = TEXT("this engine cannot reliably restore the value with its override disabled"); }
 					const TCHAR* Status = !Property ? TEXT("excluded") : !Field.CanGenerate() ? TEXT("readOnly")
 						: !Field.CanExport() ? TEXT("generateOnly") : TEXT("roundTrip");
 					Add(Field.Owner, Field.PropertyName, Property, &Field, Reason, Status);

@@ -4720,7 +4720,7 @@ namespace UE::DreamFX::Editor
 		// the build would reject as unknown (DFX3020), so refusing here is not a limitation of the
 		// read path -- it is the same contract.
 		const FSettingMapping* Mapping = FindSettingMapping(SettingName, bSystemScope);
-		if (!Mapping || !Mapping->CanExport())
+		if (!Mapping || !Mapping->CanExport() || !Mapping->CanGenerate())
 		{
 			TArray<FString> Available;
 			const TArrayView<const FSettingMapping> Mappings = GetSettingMappings(bSystemScope);
@@ -4756,7 +4756,7 @@ namespace UE::DreamFX::Editor
 		const TSharedPtr<FJsonObject>& PropertiesJson)
 	{
 		const FSettingMapping* Mapping = FindSettingMapping(SettingName, bSystemScope);
-		return Mapping && Mapping->CanExport() ? Mapping->Read(PropertiesJson) : nullptr;
+		return Mapping && Mapping->CanExport() && Mapping->CanGenerate() ? Mapping->Read(PropertiesJson) : nullptr;
 	}
 
 	bool LowerDeclaredPropertyToJson(const FPropertyEntry& Property, bool bSystemScope,

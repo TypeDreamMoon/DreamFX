@@ -4,6 +4,7 @@
 
 class FJsonObject;
 class FJsonValue;
+class FProperty;
 
 namespace UE::DreamFX::Editor
 {

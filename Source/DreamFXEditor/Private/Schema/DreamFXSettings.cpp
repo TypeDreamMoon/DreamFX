@@ -12,6 +12,13 @@ namespace UE::DreamFX::Editor
 		const TCHAR* const SimTargetAliases[] = { TEXT("CPU"), TEXT("CPUSim"), TEXT("GPU"), TEXT("GPUComputeSim"), nullptr };
 		const TCHAR* const AllocationAliases[] = { TEXT("Fixed"), TEXT("FixedCount"), TEXT("Automatic"), TEXT("AutomaticEstimate"), TEXT("Manual"), TEXT("ManualEstimate"), nullptr };
 
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+		// The newer API checks EditCondition against the pre-edit object. Avoid emitting
+		// a declaration it cannot reliably rebuild while the override is off.
+		constexpr ESettingAccess ShadowAccess = UE_VERSION_OLDER_THAN(5, 9, 0)
+			? ESettingAccess::RoundTrip : ESettingAccess::ReadOnly;
+#endif
+
 		// Keep the historical export order. Source, asset and editor queries share these rows.
 		const FSettingMapping SystemSettings[] =
 		{
@@ -24,12 +31,8 @@ namespace UE::DreamFX::Editor
 			{ TEXT("InitialOwnerVelocityFromActor"), TEXT("bInitialOwnerVelocityFromActor"), ESettingOwner::System, ESettingKind::Bool },
 #if !UE_VERSION_OLDER_THAN(5, 8, 0)
 			{ TEXT("SupportLargeWorldCoordinates"), TEXT("bSupportLargeWorldCoordinates"), ESettingOwner::System, ESettingKind::Bool, nullptr, nullptr, ESettingAccess::RoundTrip, true },
-#if UE_VERSION_OLDER_THAN(5, 9, 0)
-			// 5.9 checks EditCondition before applying toggles. Do not claim an inactive
-			// rendering value is writable there until the adapter can apply it independently.
-			{ TEXT("OverrideCastShadow"), TEXT("bOverrideCastShadow"), ESettingOwner::System, ESettingKind::Bool, nullptr, nullptr, ESettingAccess::RoundTrip, true },
-			{ TEXT("CastShadow"), TEXT("bCastShadow"), ESettingOwner::System, ESettingKind::Bool, nullptr, nullptr, ESettingAccess::RoundTrip, true },
-#endif
+			{ TEXT("OverrideCastShadow"), TEXT("bOverrideCastShadow"), ESettingOwner::System, ESettingKind::Bool, nullptr, nullptr, ShadowAccess, true },
+			{ TEXT("CastShadow"), TEXT("bCastShadow"), ESettingOwner::System, ESettingKind::Bool, nullptr, nullptr, ShadowAccess, true },
 #endif
 			{ TEXT("UseFixedBounds"), TEXT("bFixedBounds"), ESettingOwner::System, ESettingKind::Bool },
 			{ TEXT("FixedBounds"), TEXT("FixedBounds"), ESettingOwner::System, ESettingKind::Box, nullptr, TEXT("bFixedBounds") },
