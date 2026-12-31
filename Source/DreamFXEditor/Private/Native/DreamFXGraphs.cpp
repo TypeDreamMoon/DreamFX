@@ -236,10 +236,15 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		if (Owner.StartsWith(TEXT("parent:"))) { Context.Gap(TEXT("inherited scripts need the original emitter parent")); }
 		if (!UNiagaraScript::IsStandaloneScript(Script.GetUsage())) { Context.Gap(TEXT("not a standalone script usage")); }
 		if (Script.IsVersioningEnabled()) { Context.Gap(TEXT("only the exposed version was read, keep the version history")); }
+		const auto HasUtility = [&](FName Name)
+		{
+			const auto* Utility = FindFProperty<FClassProperty>(Schema, Name);
+			return Utility && Utility->GetObjectPropertyValue_InContainer(Data) != nullptr;
+		};
 		if (Data->ParameterDefinitionsSubscriptions.Num() || Data->bUsePythonScriptConversion
 			|| !Data->PythonConversionScript.IsEmpty() || !Data->PythonUpdateScript.IsEmpty()
 			|| !Data->ScriptAsset.FilePath.IsEmpty() || !Data->ConversionScriptAsset.FilePath.IsEmpty()
-			|| Data->ConversionUtility || Data->UpdateUtilityClass)
+			|| HasUtility(TEXT("ConversionUtility")) || HasUtility(TEXT("UpdateUtilityClass")))
 		{
 			Context.Gap(TEXT("parameter subscriptions or upgrade scripts require the original script"));
 		}
