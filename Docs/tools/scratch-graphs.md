@@ -135,3 +135,11 @@ and requires the next comparison to reject stale HLSL.
 `DreamFX.Native.Graphs.Reconnect` checks that swapping physical node storage or
 moving a node leaves its revision stable, swapping two real wires changes it, and
 deleting and recreating an equivalent branch restores the original revision.
+
+## Scoped DreamFXLang names
+
+Consumer generation and export can use quoted `private:` names only inside the
+graph action's synchronous declaration scope. Each scope has an isolated schema
+library, and schema probes live in the transient package. A normal build never
+receives a cached private alias. `DreamFX.Native.Graphs.ResolutionScope` checks
+wrong usage, sibling lookup, nested scopes and isolation from the ordinary cache.

@@ -38,6 +38,17 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 	bool Inspect(UNiagaraScript& Script, const FString& Owner, FReadContext& Context,
 		const FObject& Result, FString& Error, bool bOutline, bool bLayout);
 
+	struct FScriptScope
+	{
+		explicit FScriptScope(const TMap<FString, UNiagaraScript*>& InScripts);
+		~FScriptScope();
+
+		FScriptScope(const FScriptScope&) = delete;
+		FScriptScope& operator=(const FScriptScope&) = delete;
+		const TMap<FString, UNiagaraScript*>& Scripts;
+		bool bActive = false;
+	};
+
 	struct FWriteContext
 	{
 		TMap<FString, FGuid> Tokens;

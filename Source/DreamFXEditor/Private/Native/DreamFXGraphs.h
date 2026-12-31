@@ -9,6 +9,12 @@ class UNiagaraSystem;
 
 namespace UE::DreamFX::Editor
 {
+	/** Hooks used only by the scoped consumer import/export. No process-global script aliases. */
+	bool UsesGraphScripts();
+	UNiagaraScript* ResolveGraphScript(const FString& Name, bool bDynamicInput, FString& Error);
+	FString GraphScriptName(const UNiagaraScript* Script);
+	UNiagaraSystem* NewGraphProbeSystem();
+
 	/** Inspect original graph objects. Read success does not imply that an asset can be rebuilt. */
 	bool ReadScriptGraph(UNiagaraScript& Script, const FString& Owner,
 		const TSharedRef<FJsonObject>& Result, FString& Error);

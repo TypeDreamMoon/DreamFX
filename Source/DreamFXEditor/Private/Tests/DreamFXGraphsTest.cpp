@@ -3,6 +3,9 @@
 #if WITH_AUTOMATION_TESTS
 
 #include "Native/DreamFXGraphs.h"
+#include "Native/DreamFXGraphsInternal.h"
+#include "Schema/DreamFXModuleLibraryCache.h"
+#include "Schema/DreamFXModuleLibrary.h"
 #include "DreamFXParser.h"
 #include "Misc/PackageName.h"
 #include "Adapter/DreamFXNiagaraAdapter.h"
@@ -436,6 +439,40 @@ bool FDreamFXScratchColdGenerations::RunTest(const FString& Parameters)
 		Input = Reparsed.ToSharedRef();
 		AddInfo(FString::Printf(TEXT("Generation %d: %s, four private scripts, %d canonical characters"), Round, *Asset, Canonical.Len()));
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXGraphResolution,
+	"DreamFX.Native.Graphs.ResolutionScope",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXGraphResolution::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	auto* Script = NewObject<UNiagaraScript>();
+	FGCObjectScopeGuard Guard(Script);
+	Script->Usage = ENiagaraScriptUsage::Module;
+	const FString Ref = TEXT("private:emitter:Left/Vortex");
+	TMap<FString, UNiagaraScript*> Declarations;
+	Declarations.Add(Ref, Script);
+	FString Error;
+	const auto Shared = FModuleLibraryCache::Get({});
+	TestFalse(TEXT("no graph aliases before scope"), UsesGraphScripts());
+	{
+		const ScratchGraphs::FScriptScope Scope(Declarations);
+		TestTrue(TEXT("graph scope acquired"), Scope.bActive);
+		const ScratchGraphs::FScriptScope Nested(Declarations);
+		TestFalse(TEXT("nested scope refused"), Nested.bActive);
+		const auto Library = FModuleLibraryCache::Get({});
+		TestTrue(TEXT("isolated probe caches"), &Library.Get() != &Shared.Get());
+		TestTrue(TEXT("qualified private module"), Library->FindModule(Ref, Error) == Script);
+		TestNull(TEXT("module cannot be used as a dynamic input"), Library->FindDynamicInput(Ref, Error));
+		TestNull(TEXT("no sibling search"), Library->FindModule(TEXT("private:emitter:Right/Vortex"), Error));
+		TestEqual(TEXT("quote private identity"), Library->FindAddressableName(Script, false), TEXT("`") + Ref + TEXT("`"));
+	}
+	TestFalse(TEXT("scope restored"), UsesGraphScripts());
+	TestNull(TEXT("no global alias"), ResolveGraphScript(Ref, false, Error));
+	TestTrue(TEXT("private fallback disabled"), GraphScriptName(Script).IsEmpty());
 	return true;
 }
 
