@@ -15,7 +15,7 @@ path, a project-relative path or a unique file name. A duplicate file name needs
 The result gives the requested `scope`, its `revision`, the source, package and current dirty flag.
 An outline lists `scopes` with the same revision each declaration would have in a full read. Repeat
 the request with `offset` set to `nextOffset` until that field disappears. The default budget is 16 KiB
-of compact UTF-8 result JSON before transport framing, with a maximum of 1 MiB. A page must fit at
+of compact UTF-8 JSON including the response envelope, with a maximum of 1 MiB. A page must fit at
 least one row. A `summary` stops at 72 characters or earlier. `truncatedAt` marks the omitted tail.
 Read the declaration before editing. Summaries are for display only.
 

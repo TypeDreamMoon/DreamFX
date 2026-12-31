@@ -27,6 +27,10 @@ For a graphics request, add `-RenderNative`. It replaces Null RHI with D3D12 and
 offscreen commandlet rendering. It does not authorize saving files or editing assets. Use
 an active graphics session on a machine with a supported GPU.
 
+Use [the action guide](native-editing.md) for input fields and result checks. The
+[frame comparison](native-observation.md) can save a set of PNG files on a closed host
+when both `saveFrames` and `-Apply` are provided.
+
 ## Write permission
 
 Each invocation defaults to read-only. Only add `-Apply` for an explicitly authorized write.

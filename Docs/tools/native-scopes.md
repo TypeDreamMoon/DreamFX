@@ -17,7 +17,8 @@ the asset, build it or save it.
   `scope` request field restricts the outline to a subtree.
 - While `truncated` is true, send `nextOffset` as `offset` on the next call. Restart
   if the root revision changes. The compact JSON result budget ranges from 1024 to
-  1048576 bytes, excluding transport framing. This limits response size. The reader
+  1048576 bytes. The CLI, file Bridge and DreamMCP include their complete JSON result
+  envelope in that limit. The reader
   still walks the whole system for each page.
 - Use `readScope` with a returned address to read the complete `detail` of that row.
   A unique short name also works for reading. Ambiguity returns `candidates`.

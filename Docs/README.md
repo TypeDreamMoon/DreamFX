@@ -35,6 +35,16 @@ are maintained and reviewed in this plugin repository. Moving a source file does
 - [Export versus Adopt](generation/adopt.md).
 - [Engines and backends](generation/engines.md).
 
+## Native Niagara assets
+
+- [Choose the edit owner and inspect active inputs](tools/native-editing.md).
+- [Review and apply a change in the workbench](tools/workbench-review.md).
+- [Compile a copy and compare frame sequences](tools/native-observation.md).
+- [Offline requests](tools/native-driver.md), [file Bridge and editor library](tools/native-bridge.md), [local DreamMCP](tools/dreammcp.md).
+- [Typed settings](language/settings-registry.md), [private script graphs](tools/scratch-graphs.md) and [Stateless emitters](tools/stateless.md).
+- [Standalone scripts and emitters](tools/standalone-assets.md), [support assets](tools/native-support.md), [Data Channels](tools/data-channels.md).
+- [Engine capability inventory](tools/capabilities.md) and [sample verification](tools/native-baseline.md).
+
 ## Tools
 
 - [Headless command line](tools/headless-compilation.md) and [CI gates](tools/ci.md).

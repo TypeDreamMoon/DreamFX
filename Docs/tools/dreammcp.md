@@ -55,6 +55,10 @@ and revision returned by one editor must stay with that same editor.
   reports `mode`, `render`, `busy`, `writesEnabled` and the available action names.
 - `outline`, `read-scope` and `preview-edit` use the same fields as the
   [native requests](native-bridge.md). Read `data.native` for their results.
+- `schema` reads an exact scope, including typed inputs and current static switches on ordinary stacks.
+- `compile`, `preview` and `visual-diff` accept an existing `asset` and optional `validation`
+  of `cpu` or `strictGpu`. `visual-diff` also takes `reference`. The graphics checks require a
+  rendering host. These calls cannot save frames. See [frame checks](native-observation.md).
 - `apply-edit`, `undo-edit`, `redo-edit`, `save-selected` and `review-mirror`
   each require `nativeApply: true` on a write-enabled editor. Each still checks
   its own target, selection and review requirements. An empty selection is invalid.
