@@ -1,4 +1,5 @@
 #include "Native/DreamFXChannelInternal.h"
+#include "Native/DreamFXChannelPair.h"
 
 #if DREAMFX_CHANNEL_API_AVAILABLE
 
@@ -76,6 +77,49 @@ namespace UE::DreamFX::Editor::Channel
 			return bValid && Value == Triple;
 		}
 	};
+
+	bool FPair::SetPayload(const FJsonObject& Payload, FString& Error)
+	{
+		if (Payload.Values.Num() != Decl.Fields.Num())
+		{
+			Error = TEXT("Consumer payload must exactly match the declared fields.");
+			return false;
+		}
+		for (const FFieldSpec& Field : Decl.Fields)
+		{
+			const FName Name(*Field.Name);
+			if (Name == TEXT("Emit") || Name == TEXT("Index") || Name == TEXT("Success") || Name == TEXT("Add"))
+			{
+				Error = TEXT("Field conflicts with a Niagara data interface pin: ") + Field.Name;
+				return false;
+			}
+			FPayloadValue Value;
+			if (!Value.Parse(Field, Payload))
+			{
+				Error = TEXT("Expected a typed value for payload.") + Field.Name;
+				return false;
+			}
+			// Module pins and CPU particle data use simulation types, unlike the game API.
+			FNiagaraVariable Literal(FNiagaraTypeHelper::GetSWCType(Field.Native), Name);
+			if (Field.Type == TEXT("bool")) { Literal.SetValue(FNiagaraBool(Value.bBool)); }
+			else if (Field.Type == TEXT("int")) { Literal.SetValue(static_cast<int32>(Value.Number)); }
+			else if (Field.Type == TEXT("float") && FMath::Abs(Value.Number) <= MAX_flt)
+			{
+				Literal.SetValue(static_cast<float>(Value.Number));
+			}
+			else if ((Field.Type == TEXT("position") || Field.Type == TEXT("vector")) && Value.Triple.GetAbsMax() <= MAX_flt)
+			{
+				Literal.SetValue(FVector3f(Value.Triple));
+			}
+			if (!Literal.IsDataAllocated())
+			{
+				Error = TEXT("Value exceeds the Niagara simulation range: ") + Field.Name;
+				return false;
+			}
+			Values.Add(MoveTemp(Literal));
+		}
+		return true;
+	}
 
 	bool Probe(const FDeclaration& Decl, UNiagaraDataChannelAsset& Asset, const FJsonObject& Payload,
 		FJsonObject& Result, FString& Error)
