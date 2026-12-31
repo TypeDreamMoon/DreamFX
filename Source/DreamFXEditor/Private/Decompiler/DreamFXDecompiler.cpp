@@ -2021,13 +2021,13 @@ namespace UE::DreamFX::Editor
 					Arguments.Add(FString::Printf(TEXT("DataInterface = \"%s\""),
 						*Stage.DataInterfaceBindingName));
 				}
-				// Saying DataInterface already says the iteration; anything else that differs from
-				// a fresh stage is spelled out. Both can appear at once -- an explicit Iteration
-				// wins over the implication on the way back in, so even that asset round-trips.
-				const bool bImpliedIteration = !Stage.DataInterfaceBindingName.IsEmpty()
-					&& Stage.IterationSourceName == TEXT("DataInterface");
-				if (!bImpliedIteration && !Stage.IterationSourceName.IsEmpty()
-					&& Stage.IterationSourceName != Defaults.IterationSourceName)
+				// Compare against what the header would mean without Iteration. A bound reader
+				// implies data-interface iteration even when the stage actually iterates over particles.
+				const FString ImpliedIteration = Stage.DataInterfaceBindingName.IsEmpty()
+					? Defaults.IterationSourceName
+					: TEXT("DataInterface");
+				if (!Stage.IterationSourceName.IsEmpty()
+					&& Stage.IterationSourceName != ImpliedIteration)
 				{
 					Arguments.Add(FString::Printf(TEXT("Iteration = %s"), *Stage.IterationSourceName));
 				}
