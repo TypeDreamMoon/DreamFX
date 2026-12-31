@@ -71,9 +71,19 @@ class MatrixTests(unittest.TestCase):
             self.check(keys, kind="gpu")
         args = dict(kind="gpu", rhi="D3D12", gpu="test GPU")
         self.assertFalse(self.check(keys, exitCode=1, **args)["accepted"])
-        self.file.write_text("S03: OK\ninterrupted", encoding="utf-8")
-        self.assertFalse(self.check(keys, **args)["accepted"])
-        self.file.write_text("S03: OK\n", encoding="utf-8")
+        cases = ("Good", "Unchanged", "Bad1", "Bad2", "Changed", "WarmOriginal",
+                 "Recovered", "StrictNull", "Cpu", "Disabled", "OrdinaryNull")
+        checks = [f"S03 {name} checked {'A' * 64}/{1 if index < 6 else 2}"
+                  for index, name in enumerate(cases)]
+        transcript = "\n".join([*checks, "S03: OK"]) + "\n"
+        for bad in ("S03: OK\n", transcript + "interrupted", transcript + "S03: OK\n",
+                    transcript.replace(checks[3], ""), transcript.replace(checks[1], checks[2]),
+                    transcript.replace(checks[4], checks[4][:-1] + "9"),
+                    transcript.replace(checks[7], checks[7].replace("A" * 64, "B" * 64))):
+            self.file.write_text(bad, encoding="utf-8")
+            self.assertFalse(self.check(keys, **args)["accepted"])
+        self.file.write_text(transcript, encoding="utf-8")
+        self.assertFalse(self.check(keys, exitCode=1, **args)["accepted"])
         result = self.check(keys, **args)
         self.assertTrue(result["accepted"])
         self.assertEqual(result["totals"]["visual"]["pass"], 0)

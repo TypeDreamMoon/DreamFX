@@ -60,6 +60,31 @@ def validate(run, version):
             raise ValueError("expected packages and sourceRanges lists")
 
 
+def gpu_evidence(lines):
+    cases = ("Good", "Unchanged", "Bad1", "Bad2", "Changed", "WarmOriginal",
+             "Recovered", "StrictNull", "Cpu", "Disabled", "OrdinaryNull")
+    signatures, faults = {}, []
+    for line in lines:
+        if not re.match(r"^S03 \w+ checked\b", line):
+            continue
+        match = re.fullmatch(r"S03 (\w+) checked ([a-fA-F0-9]{64}/[1-9]\d*)", line)
+        if not match or match[1] in signatures:
+            faults.append(f"invalid or duplicate S03 package check: {line}")
+            continue
+        signatures[match[1]] = match[2]
+    if tuple(signatures) != cases:
+        faults.append("expected all eleven ordered S03 checks")
+    if lines[-1:] != ["S03: OK"] or lines.count("S03: OK") != 1:
+        faults.append("missing or repeated final S03 verdict")
+    for anchor, protected in (("Unchanged", cases[2:6]), ("Recovered", cases[7:10])):
+        for case in protected:
+            if signatures.get(case) != signatures.get(anchor):
+                faults.append(f"package signature changed in {case} after {anchor}")
+    ok = not faults
+    test = dict(status="pass" if ok else "fail", reasons=list(faults))
+    return dict(allPassed=ok, tests={"Test-GpuValidation.ps1": test}, faults=faults, packages=signatures)
+
+
 def evidence_for(run, path):
     kind = run.get("kind", "automation")
     if kind == "automation":
@@ -75,9 +100,7 @@ def evidence_for(run, path):
         lines = path.read_text(encoding="utf-8-sig").strip().splitlines()
         if run["rhi"].lower() != "d3d12" or run["gpu"].lower() == "none":
             raise ValueError("S03 script requires a D3D12 run")
-        ok = run["exitCode"] == 0 and lines[-1:] == ["S03: OK"] and lines.count("S03: OK") == 1
-        test = dict(status="pass" if ok else "fail", reasons=[] if ok else ["S03 script failed or incomplete"])
-        evidence = dict(allPassed=ok, faults=[], tests={"Test-GpuValidation.ps1": test})
+        evidence = gpu_evidence(lines)
     else:
         raise ValueError(f"unknown evidence kind {kind!r}")
     for field, value in evidence.get("observed", {}).items():

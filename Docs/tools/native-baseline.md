@@ -80,8 +80,11 @@ that value. Engine version, build and forced RHI are checked against the raw
 log when present. Other metadata is declared by the operator. Keep records
 for each engine, backend, RHI and commit separate. Report the device for a
 rendering RHI. If the optional S03 script is available, use `"kind": "gpu"`
-with its complete D3D12 transcript and exit code. The last line must read
-`S03: OK`. This evidence applies only to the two strict GPU checks.
+with its complete D3D12 transcript and exit code. The audit requires all eleven
+case signatures in order and a single final `S03: OK` line. The package hash and
+write time must stay unchanged during both groups of rejected writes. This run
+covers compilation, translation, the shader map and recovery. Use rendered frame
+comparisons to assess appearance.
 
 Optional arrays preserve local observations. For example, add these fields to
 a descriptor when investigating an incomplete capture. The tool accepts
