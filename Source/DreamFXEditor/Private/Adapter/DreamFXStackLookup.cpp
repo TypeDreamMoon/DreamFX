@@ -84,7 +84,9 @@ namespace UE::DreamFX::Editor::StackLookup
 		CollectDescendants<UNiagaraStackScriptItemGroup>(Root, Groups, /*bStopAtT=*/true);
 		for (UNiagaraStackScriptItemGroup* Group : Groups)
 		{
-			if (Group->GetScriptUsage() == Usage)
+			// A usage alone names several event/stage groups. Only the focused
+			// script can be addressed by this API, including on the Compat path.
+			if (Group->GetScriptUsage() == Usage && !Group->GetScriptUsageId().IsValid())
 			{
 				return Group;
 			}

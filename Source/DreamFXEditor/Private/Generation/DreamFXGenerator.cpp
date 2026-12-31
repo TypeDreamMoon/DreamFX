@@ -2358,13 +2358,15 @@ namespace UE::DreamFX::Editor
 					}
 					if (Stack.Kind == EStackKind::EventHandler)
 					{
-						// One addressable event stack per emitter is what the zero usage id buys; a second
-						// handler would need an id the external API's references cannot carry.
-						if (Planned.EventHandlers.Num() > 0)
+						// Composition and programmatic ASTs must obey the parser's group invariant too.
+						if (Planned.EventHandlers.ContainsByPredicate([&](const FPlannedEventHandler& Other)
+							{
+								return !Stack.Handler.UsageId.IsValid() || !Other.Spec.UsageId.IsValid()
+									|| Other.Spec.UsageId == Stack.Handler.UsageId;
+							}))
 						{
-							Diagnostics.Error(TEXT("DFX5031"), Stack.Location,
-								FString::Printf(TEXT("Emitter '%s' declares more than one OnEvent block. Only one event handler per emitter is representable; split the extra handlers into their own emitters."),
-									*Emitter.Name));
+							Diagnostics.Error(TEXT("DFX5200"), Stack.Location, FString::Printf(
+								TEXT("Emitter '%s' needs distinct nonzero Id values on all OnEvent blocks."), *Emitter.Name));
 							bOk = false;
 							continue;
 						}
@@ -2430,6 +2432,26 @@ namespace UE::DreamFX::Editor
 				}
 
 				OutPlan.Emitters.Add(MoveTemp(Planned));
+			}
+
+			// A receiver may precede the source. Check the final document before mutating
+			// any assets, then resolve handle ids only after all emitters have been created.
+			for (const FPlannedEmitter& Receiver : OutPlan.Emitters)
+			{
+				for (const FPlannedEventHandler& Handler : Receiver.EventHandlers)
+				{
+					const FString& Source = Handler.Spec.Source;
+					FGuid Unresolved;
+					const bool bStale = Source.StartsWith(TEXT("<unresolved ")) && Source.EndsWith(TEXT(">"))
+						&& FGuid::Parse(Source.Mid(12, Source.Len() - 13), Unresolved) && Unresolved.IsValid();
+					if (Source != TEXT("<none>") && !bStale && !EmitterNames.Contains(FName(*Source)))
+					{
+						Diagnostics.Error(TEXT("DFX5201"), Handler.Location, FString::Printf(
+							TEXT("Emitter '%s' cannot receive event '%s' from undeclared emitter '%s'."),
+							*Receiver.Name.ToString(), *Handler.Spec.Event, *Source));
+						bOk = false;
+					}
+				}
 			}
 
 			SourceDependencies.Append(OutPlan.Dependencies.CompileInputs);
@@ -3066,7 +3088,7 @@ namespace UE::DreamFX::Editor
 		FString DescribeEventSpec(const FEventHandlerSpec& Spec)
 		{
 			return FString::Join(TArray<FString>{
-				Spec.Source, Spec.Event, Spec.Mode, LexToString(Spec.SpawnNumber),
+				Spec.UsageId.ToString(), Spec.Source, Spec.Event, Spec.Mode, LexToString(Spec.SpawnNumber),
 				OptionalToString(Spec.UpdateAttributeInitialValues), OptionalToString(Spec.MaxEventsPerFrame),
 				OptionalToString(Spec.RandomSpawnNumber), OptionalToString(Spec.MinSpawnNumber) }, TEXT(";"));
 		}
@@ -3275,11 +3297,12 @@ namespace UE::DreamFX::Editor
 				{
 					const FPlannedEventHandler& Handler = Emitter.EventHandlers[Index];
 					Digest.bHasSelfReferences |= HasSelfReference(Handler.Stack);
-					const FString AuxKey = MakeEventStackKey(Index, Handler.Stack.ScriptName);
+					const FString AuxKey = MakeEventStackKey(Handler.Spec.UsageId, Handler.Stack.ScriptName);
 					const FStackDigest StackDigest = DigestStack(Handler.Stack, Dependencies,
 						NodeNames.Find(EmitterStackKey(Emitter.Name, AuxKey)));
-					Handlers.Add(DescribeEventSpec(Handler.Spec) + TEXT("|") + DescribeStack(StackDigest));
-					Out.AuxNodeNames.Add(AuxKey, StackDigest.NodeNames);
+					const FString BodyHash = HashSourceText(DescribeStack(StackDigest));
+					Handlers.Add(DescribeEventSpec(Handler.Spec) + TEXT("|") + BodyHash);
+					Out.AuxNodeNames.Add(AuxKey + TEXT("|") + BodyHash, StackDigest.NodeNames);
 				}
 				Out.EventHandlers = HashSourceText(FString::Join(Handlers, TEXT("\n")));
 
@@ -4330,87 +4353,6 @@ namespace UE::DreamFX::Editor
 				}
 			}
 
-			// Event handlers land now, when every emitter their specs can name exists -- a receiver
-			// may be declared before its source. The handler is created (or regenerated) with the
-			// zero usage id, the stack it owns is cleared of whatever a previous build wired to the
-			// reused output node, and the modules then go through the ordinary ApplyStack -- self-
-			// referential DI writes inside them defer like everyone else's, which is why this pass
-			// runs before the deferral resolves. An emitter whose source declares no handler gets a
-			// stale zero-id one removed, so a deleted OnEvent block actually deletes.
-			for (const FPlannedEmitter& Emitter : Plan.Emitters)
-			{
-				const FStackAddress EmitterAddress = SystemAddress.WithEmitter(Emitter.Name);
-
-				if (!IsWhole(Emitter.Name) && !(ChangeOf(Emitter.Name) != nullptr && ChangeOf(Emitter.Name)->bEventHandlers))
-				{
-					const FEmitterDigest* OldEmitter = Old->Emitters.Find(Emitter.Name.ToString());
-					for (int32 HandlerIndex = 0; HandlerIndex < Emitter.EventHandlers.Num(); ++HandlerIndex)
-					{
-						const FPlannedStack& Stack = Emitter.EventHandlers[HandlerIndex].Stack;
-						const FString AuxKey = MakeEventStackKey(HandlerIndex, Stack.ScriptName);
-						RecordKeptAuxStack(EmitterAddress, Stack, OldEmitter != nullptr ? OldEmitter->AuxNodeNames.Find(AuxKey) : nullptr,
-							OutModuleLocations, OutDeclared, OutNodeNames.Add(EmitterStackKey(Emitter.Name, AuxKey)));
-					}
-					continue;
-				}
-
-				if (Emitter.EventHandlers.Num() == 0)
-				{
-					if (Emitter.Parent) { continue; }
-					bool bRemoved = false;
-					Errors.Reset();
-					if (!FNiagaraAdapter::RemoveZeroIdEventHandler(EmitterAddress, bRemoved, Errors))
-					{
-						ReportAdapterErrors(Errors, TEXT("DFX5031"), Emitter.Location, Diagnostics);
-						return false;
-					}
-					continue;
-				}
-
-				for (int32 HandlerIndex = 0; HandlerIndex < Emitter.EventHandlers.Num(); ++HandlerIndex)
-				{
-					const FPlannedEventHandler& Handler = Emitter.EventHandlers[HandlerIndex];
-					Errors.Reset();
-					if (!FNiagaraAdapter::AddEventHandler(EmitterAddress, Handler.Spec, Errors))
-					{
-						ReportAdapterErrors(Errors, TEXT("DFX5031"), Handler.Location, Diagnostics);
-						return false;
-					}
-
-					// A source the decompiler could only write as `<unresolved GUID>` is an id no
-					// emitter in this system answers to: a handler carried into a copied system, or one
-					// whose source emitter was deleted. It is written back verbatim so the round trip
-					// stays faithful, but the handler can never fire -- the runtime looks its event set
-					// up by name from that id's string form (NiagaraEmitterInstanceImpl.cpp:1307) --
-					// and nothing about the text can say so.
-					if (Handler.Spec.Source.StartsWith(TEXT("<unresolved ")))
-					{
-						Diagnostics.Warning(TEXT("DFX5036"), Handler.Location,
-							FString::Printf(
-								TEXT("OnEvent source '%s' is an id no emitter in this system answers to, so this handler never fires. Point it at the emitter that raises the event, or delete the handler."),
-								*Handler.Spec.Source));
-					}
-
-					// Regeneration reuses the output node, and the previous build's module nodes still
-					// hang off it; the stack is addressable now, so clear it the same way the main
-					// stacks are cleared before their rebuild.
-					Errors.Reset();
-					if (!FNiagaraAdapter::ClearScriptStack(
-						EmitterAddress.WithScript(Handler.Stack.ScriptName), Errors))
-					{
-						ReportAdapterErrors(Errors, TEXT("DFX5031"), Handler.Location, Diagnostics);
-						return false;
-					}
-
-					if (!ApplyStack(EmitterAddress, Handler.Stack, Diagnostics, OutModuleLocations,
-						&DeferredSelfRefs, &OutDeclared,
-						&OutNodeNames.Add(EmitterStackKey(Emitter.Name, MakeEventStackKey(HandlerIndex, Handler.Stack.ScriptName)))))
-					{
-						return false;
-					}
-				}
-			}
-
 			// Deferred self-references land through here once every emitter and renderer they can
 			// name exists. The write is the ordinary SetInput with the tokens swapped for the
 			// mirror's own subobject paths -- which is the entire trick: emitter handles and renderer
@@ -4441,14 +4383,80 @@ namespace UE::DreamFX::Editor
 				return true;
 			};
 
-			// Simulation stages land after the events, one at a time through the zero-usage-id
-			// slice: Begin parks the stage's script on the zero id, the ordinary rails write its
-			// stack, End moves it to its durable id. Two departures from the event pass follow from
-			// the slice. Self-references inside a stage resolve before End -- the input's address
-			// only means this stage while it holds the slice -- which is sound here because every
-			// emitter and renderer already exists. And removal always runs, so a deleted Stage
-			// block actually deletes; declaration order is stage order, so the loop index is the
-			// stage's home index.
+			// One event pass after all handles and renderers exist. Handler ids, not list
+			// positions or event names, own each script and its module-name history.
+			for (const FPlannedEmitter& Emitter : Plan.Emitters)
+			{
+				if (Emitter.Parent && Emitter.EventHandlers.IsEmpty()) { continue; }
+				const FStackAddress EmitterAddress = SystemAddress.WithEmitter(Emitter.Name);
+				const FEmitterDigest* Previous = IsWhole(Emitter.Name) ? nullptr : Old->Emitters.Find(Emitter.Name.ToString());
+				const FEmitterChange* Change = ChangeOf(Emitter.Name);
+				const bool bWrite = !Previous || (Change && Change->bEventHandlers);
+				bool bKeepStacks = Previous != nullptr;
+				TArray<FEventHandlerSpec> Specs;
+				TArray<const TArray<FString>*> SavedNames;
+				for (const FPlannedEventHandler& Handler : Emitter.EventHandlers)
+				{
+					Specs.Add(Handler.Spec);
+					if (Previous)
+					{
+						const FString Key = MakeEventStackKey(Handler.Spec.UsageId, Handler.Stack.ScriptName)
+							+ TEXT("|") + HashSourceText(DescribeStack(DigestStack(Handler.Stack, Plan.Dependencies, nullptr)));
+						const TArray<FString>* Names = Previous->AuxNodeNames.Find(Key);
+						SavedNames.Add(Names);
+						bKeepStacks &= Names && Names->Num() == Handler.Stack.Modules.Num();
+					}
+				}
+				if (!bWrite && !bKeepStacks)
+				{
+					Diagnostics.Error(TEXT("DFX5031"), Emitter.Location, TEXT("Missing previous event stack identity or module names."));
+					return false;
+				}
+				Errors.Reset();
+				if (bWrite && !FNiagaraAdapter::ReconcileEventHandlers(EmitterAddress, Specs, bKeepStacks, Errors))
+				{
+					ReportAdapterErrors(Errors, TEXT("DFX5031"), Emitter.Location, Diagnostics);
+					return false;
+				}
+
+				for (int32 Index = 0; Index < Emitter.EventHandlers.Num(); ++Index)
+				{
+					const FPlannedEventHandler& Handler = Emitter.EventHandlers[Index];
+					const FGuid Id = Handler.Spec.UsageId;
+					const FString Key = MakeEventStackKey(Id, Handler.Stack.ScriptName);
+					TArray<FName>& Names = OutNodeNames.Add(EmitterStackKey(Emitter.Name, Key));
+					if (Handler.Spec.Source.StartsWith(TEXT("<unresolved ")))
+					{
+						Diagnostics.Warning(TEXT("DFX5036"), Handler.Location, FString::Printf(
+							TEXT("OnEvent source '%s' is an id no emitter in this system answers to, so this handler never fires. Point it at the emitter that raises the event, or delete the handler."),
+							*Handler.Spec.Source));
+					}
+					if (bKeepStacks)
+					{
+						RecordKeptAuxStack(EmitterAddress, Handler.Stack, SavedNames[Index], OutModuleLocations, OutDeclared, Names);
+						continue;
+					}
+					Errors.Reset();
+					if (!FNiagaraAdapter::RekeyEventHandler(EmitterAddress, Id, FGuid(), Errors))
+					{
+						ReportAdapterErrors(Errors, TEXT("DFX5031"), Handler.Location, Diagnostics);
+						return false;
+					}
+					// Resolve deferred inputs before the zero slot can name another handler.
+					// Restore the durable id even on a failed write so a retry is addressable.
+					TArray<FDeferredSelfReference> References;
+					const bool bWritten = ApplyStack(EmitterAddress, Handler.Stack, Diagnostics, OutModuleLocations,
+						&References, &OutDeclared, &Names) && ResolveSelfReferences(References);
+					if (!FNiagaraAdapter::RekeyEventHandler(EmitterAddress, FGuid(), Id, Errors))
+					{
+						ReportAdapterErrors(Errors, TEXT("DFX5031"), Handler.Location, Diagnostics);
+						return false;
+					}
+					if (!bWritten) { return false; }
+				}
+			}
+
+			// Stages use their own zero slot, with the same scoped self-reference rule.
 			for (const FPlannedEmitter& Emitter : Plan.Emitters)
 			{
 				const FStackAddress EmitterAddress = SystemAddress.WithEmitter(Emitter.Name);

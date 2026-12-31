@@ -165,6 +165,18 @@ bool FDreamFXNativeEventGroupOverrideRegression::RunTest(const FString& Paramete
 	TestEqual(TEXT("only one event output remains"), EventOutputs, 1);
 	TestEqual(TEXT("parent's own handlers were not modified"), Parent->GetLatestEmitterData()->EventHandlerScriptProps.Num(), 2);
 
+	const FString Pair = TEXT("OnEvent(Id=Left,Source=Source,Event=LocationEvent)={float Particles.Left=1.0;} ")
+		TEXT("OnEvent(Id=Right,Source=Source,Event=LocationEvent)={float Particles.Right=2.0;}");
+	if (!TestTrue(TEXT("explicit pair replaces the inherited group once"), Build(*this, Document(Pair)).bSucceeded)) { return false; }
+	Data = ChildHandle(System)->GetEmitterData();
+	if (!TestEqual(TEXT("two child handlers"), Data->EventHandlerScriptProps.Num(), 2)) { return false; }
+	TestTrue(TEXT("first stack retained after second"), HasAssignment(Data, TEXT("Particles.Left")));
+	TestTrue(TEXT("second stack present"), HasAssignment(Data, TEXT("Particles.Right")));
+	TestFalse(TEXT("no parent-only assignment"), HasAssignment(Data, TEXT("Particles.ParentEventOne")));
+	TestTrue(TEXT("distinct child scripts"), Data->EventHandlerScriptProps[0].Script->GetUsageId()
+		!= Data->EventHandlerScriptProps[1].Script->GetUsageId());
+	TestEqual(TEXT("parent still has both handlers"), Parent->GetLatestEmitterData()->EventHandlerScriptProps.Num(), 2);
+
 	const FGenerateResult Restored = Build(*this, Document(FString()));
 	if (!TestTrue(TEXT("removing OnEvent override compiles"), Restored.bSucceeded)) { return false; }
 	Data = ChildHandle(System)->GetEmitterData();

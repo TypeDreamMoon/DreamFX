@@ -46,7 +46,7 @@ namespace UE::DreamFX::Editor
 		/** The four main stacks the source declares, keyed by script name. */
 		TMap<FString, FStackDigest> Stacks;
 
-		/** Node names of event-handler and simulation-stage stacks, which are only ever rebuilt whole. */
+		/** Node names of event and stage stacks. Event keys include the script id and complete stack digest. */
 		TMap<FString, TArray<FString>> AuxNodeNames;
 	};
 
@@ -59,7 +59,7 @@ namespace UE::DreamFX::Editor
 	 */
 	struct FPlanDigest
 	{
-		static constexpr int32 CurrentVersion = 1;
+		static constexpr int32 CurrentVersion = 2;
 
 		int32 Version = CurrentVersion;
 		FString GeneratorVersion;
@@ -160,6 +160,6 @@ namespace UE::DreamFX::Editor
 		FString& OutWhyNot, bool bCanRebuildSingleStacks = true);
 
 	/** Stack keys of the auxiliary node-name table: one per event handler or simulation stage stack. */
-	FString MakeEventStackKey(int32 HandlerIndex, FName ScriptName);
+	FString MakeEventStackKey(const FGuid& UsageId, FName ScriptName);
 	FString MakeStageStackKey(int32 StageIndex, FName ScriptName);
 }

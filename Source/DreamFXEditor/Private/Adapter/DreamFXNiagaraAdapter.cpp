@@ -4904,6 +4904,9 @@ namespace UE::DreamFX::Editor
 			for (const FNiagaraEventScriptProperties& Event : Data->EventHandlerScriptProps)
 			{
 				FEventHandlerSummary& Summary = OutHandlers.AddDefaulted_GetRef();
+				Summary.bScriptMissing = Event.Script == nullptr
+					|| Event.Script->GetUsage() != ENiagaraScriptUsage::ParticleEventScript;
+				Summary.UsageId = Event.Script ? Event.Script->GetUsageId() : FGuid();
 				Summary.SourceEventName = Event.SourceEventName;
 				Summary.SpawnNumber = static_cast<int32>(Event.SpawnNumber);
 				Summary.MaxEventsPerFrame = static_cast<int32>(Event.MaxEventsPerFrame);
@@ -5347,24 +5350,43 @@ namespace UE::DreamFX::Editor
 			return OutputNode;
 		}
 
-		/** A declared OnEvent replaces the inherited group, including its graph-only dependencies. */
-		bool RemoveInheritedEventGroup(UNiagaraSystem& System, const FVersionedNiagaraEmitter& Instance,
-			UNiagaraGraph& Graph, TArray<FString>& OutErrors)
+		/** Never borrow a slot if either half of another handler could already occupy it. */
+		bool ValidateEventGraph(const FVersionedNiagaraEmitterData& Data, const UNiagaraGraph& Graph,
+			TArray<FString>& OutErrors)
 		{
-			FVersionedNiagaraEmitterData* Data = Instance.GetEmitterData();
-			TSet<FGuid> UsageIds;
-			for (const FNiagaraEventScriptProperties& Event : Data->EventHandlerScriptProps)
+			TSet<FGuid> Remaining;
+			for (const FNiagaraEventScriptProperties& Event : Data.EventHandlerScriptProps)
 			{
-				// The engine removal dereferences every Script. Reject malformed groups before
-				// touching either their properties or graph instead of partially replacing them.
-				if (Event.Script == nullptr || UsageIds.Contains(Event.Script->GetUsageId()))
+				if (!Event.Script || Event.Script->GetUsage() != ENiagaraScriptUsage::ParticleEventScript
+					|| Remaining.Contains(Event.Script->GetUsageId()))
 				{
-					OutErrors.Add(TEXT("Cannot replace inherited events: the parent group has a missing script or duplicate usage id."));
+					OutErrors.Add(TEXT("Missing, invalid or duplicate event script identity."));
 					return false;
 				}
-				UsageIds.Add(Event.Script->GetUsageId());
+				Remaining.Add(Event.Script->GetUsageId());
 			}
+			for (const UEdGraphNode* Node : Graph.Nodes)
+			{
+				const UNiagaraNodeOutput* Output = Cast<UNiagaraNodeOutput>(Node);
+				if (Output && Output->GetUsage() == ENiagaraScriptUsage::ParticleEventScript
+					&& !Remaining.Remove(Output->GetUsageId()))
+				{
+					OutErrors.Add(TEXT("Event output has no unique script: ") + Output->GetUsageId().ToString());
+					return false;
+				}
+			}
+			if (!Remaining.IsEmpty())
+			{
+				OutErrors.Add(TEXT("An event script has no matching graph output."));
+				return false;
+			}
+			return true;
+		}
 
+		/** Remove only the discarded scripts and nodes that feed no retained output. */
+		void RemoveEventScripts(UNiagaraSystem& System, const FVersionedNiagaraEmitter& Instance,
+			UNiagaraGraph& Graph, const TSet<FGuid>& UsageIds)
+		{
 			auto GatherUpstream = [&Graph](UEdGraphNode* Start, TSet<UEdGraphNode*>& Visited)
 			{
 				TArray<UEdGraphNode*> Pending = { Start };
@@ -5387,7 +5409,8 @@ namespace UE::DreamFX::Editor
 			for (UEdGraphNode* Node : Graph.Nodes)
 			{
 				if (const UNiagaraNodeOutput* Output = Cast<UNiagaraNodeOutput>(Node);
-					Output != nullptr && Output->GetUsage() == ENiagaraScriptUsage::ParticleEventScript)
+					Output && Output->GetUsage() == ENiagaraScriptUsage::ParticleEventScript
+					&& UsageIds.Contains(Output->GetUsageId()))
 				{
 					GatherUpstream(Node, EventNodes);
 				}
@@ -5410,210 +5433,222 @@ namespace UE::DreamFX::Editor
 			{
 				if (!RetainedNodes.Contains(Node)) { Graph.RemoveNode(Node); }
 			}
+		}
+
+		bool ResolveEventProperties(UNiagaraSystem* System, const FEventHandlerSpec& Spec,
+			FNiagaraEventScriptProperties& Properties, TArray<FString>& OutErrors)
+		{
+			// The source is a HANDLE GUID in the asset, and only sometimes a name the document can still
+			// answer with. A handler whose source emitter was deleted -- or one carried into a duplicated
+			// system without its id being remapped, which is how several systems here came to share one
+			// stale id -- has no emitter left to name. The decompiler says so in the two tokens below, and
+			// the writer has to take them back: refusing them means the reader produced a token the writer
+			// rejects, and the text can never be rebuilt (see Docs/tools/write-back-coverage.md 3.3).
+			// Both are round-tripped verbatim, so the asset keeps exactly the id it had:
+			//   `<none>`            the invalid id, which Niagara reads as "the same emitter"
+			//                       (NiagaraEmitterInstanceImpl.cpp:419, NiagaraSystem.cpp:2239)
+			//   `<unresolved GUID>` the id the asset already holds, kept as-is even though nothing matches
+			//                       it -- a warning is where that belongs, not a refused build.
+			FGuid SourceEmitterID;
+			bool bSourceFromToken = false;
+			if (Spec.Source == TEXT("<none>"))
+			{
+				SourceEmitterID = FGuid();
+				bSourceFromToken = true;
+			}
+			else if (Spec.Source.StartsWith(TEXT("<unresolved ")) && Spec.Source.EndsWith(TEXT(">")))
+			{
+				static const TCHAR* const UnresolvedPrefix = TEXT("<unresolved ");
+				const int32 PrefixLength = FCString::Strlen(UnresolvedPrefix);
+				bSourceFromToken = FGuid::Parse(
+					Spec.Source.Mid(PrefixLength, Spec.Source.Len() - PrefixLength - 1), SourceEmitterID);
+			}
+
+			if (!bSourceFromToken)
+			{
+				const FName SourceName(*Spec.Source);
+				const FNiagaraEmitterHandle* Source = System->GetEmitterHandles().FindByPredicate(
+					[SourceName](const FNiagaraEmitterHandle& Candidate) { return Candidate.GetName() == SourceName; });
+				if (Source == nullptr)
+				{
+					OutErrors.Add(FString::Printf(
+						TEXT("Event source emitter '%s' does not exist (yet). Handlers must be added after every emitter."),
+						*Spec.Source));
+					return false;
+				}
+
+				SourceEmitterID = Source->GetId();
+			}
+
+			const UEnum* ModeEnum = StaticEnum<EScriptExecutionMode>();
+			const int64 ModeValue = Spec.Mode.IsEmpty()
+				? static_cast<int64>(EScriptExecutionMode::EveryParticle)
+				: (ModeEnum != nullptr ? ModeEnum->GetValueByNameString(Spec.Mode) : INDEX_NONE);
+			if (ModeValue == INDEX_NONE)
+			{
+				OutErrors.Add(FString::Printf(TEXT("'%s' is not an event execution mode. Valid: EveryParticle, SpawnedParticles."),
+					*Spec.Mode));
+				return false;
+			}
+
+			Properties.ExecutionMode = static_cast<EScriptExecutionMode>(ModeValue);
+			Properties.SpawnNumber = static_cast<uint32>(FMath::Max(0, Spec.SpawnNumber));
+			Properties.SourceEmitterID = SourceEmitterID;
+			Properties.SourceEventName = FName(*Spec.Event);
+			if (Spec.MaxEventsPerFrame.IsSet())
+			{
+				Properties.MaxEventsPerFrame = static_cast<uint32>(FMath::Max(0, Spec.MaxEventsPerFrame.GetValue()));
+			}
+			if (Spec.UpdateAttributeInitialValues.IsSet())
+			{
+				Properties.UpdateAttributeInitialValues = Spec.UpdateAttributeInitialValues.GetValue();
+			}
+			if (Spec.RandomSpawnNumber.IsSet())
+			{
+				Properties.bRandomSpawnNumber = Spec.RandomSpawnNumber.GetValue();
+			}
+			if (Spec.MinSpawnNumber.IsSet())
+			{
+				Properties.MinSpawnNumber = static_cast<uint32>(FMath::Max(0, Spec.MinSpawnNumber.GetValue()));
+			}
+
 			return true;
 		}
 	}
 
 	bool FNiagaraAdapter::AddEventHandler(const FStackAddress& EmitterAddress,
-		const UE::DreamFX::FEventHandlerSpec& Spec, TArray<FString>& OutErrors)
+		const FEventHandlerSpec& Spec, TArray<FString>& OutErrors)
 	{
-		FOpTimer OpTimer(TEXT("AddEventHandler"));
-		UNiagaraSystem* System = EmitterAddress.System;
-		if (System == nullptr || EmitterAddress.EmitterName.IsNone())
-		{
-			OutErrors.Add(TEXT("Cannot add an event handler to an unaddressed emitter."));
-			return false;
-		}
-
-		const FNiagaraEmitterHandle* Receiver = HandleForName(System, EmitterAddress.EmitterName.ToString());
-		if (Receiver == nullptr || Receiver->GetInstance().Emitter == nullptr)
-		{
-			OutErrors.Add(FString::Printf(TEXT("'%s' has no emitter named '%s' to receive events."),
-				*System->GetName(), *EmitterAddress.EmitterName.ToString()));
-			return false;
-		}
-
-		// The source is a HANDLE GUID in the asset, and only sometimes a name the document can still
-		// answer with. A handler whose source emitter was deleted -- or one carried into a duplicated
-		// system without its id being remapped, which is how several systems here came to share one
-		// stale id -- has no emitter left to name. The decompiler says so in the two tokens below, and
-		// the writer has to take them back: refusing them means the reader produced a token the writer
-		// rejects, and the text can never be rebuilt (see Docs/tools/write-back-coverage.md 3.3).
-		// Both are round-tripped verbatim, so the asset keeps exactly the id it had:
-		//   `<none>`            the invalid id, which Niagara reads as "the same emitter"
-		//                       (NiagaraEmitterInstanceImpl.cpp:419, NiagaraSystem.cpp:2239)
-		//   `<unresolved GUID>` the id the asset already holds, kept as-is even though nothing matches
-		//                       it -- a warning is where that belongs, not a refused build.
-		FGuid SourceEmitterID;
-		bool bSourceFromToken = false;
-		if (Spec.Source == TEXT("<none>"))
-		{
-			SourceEmitterID = FGuid();
-			bSourceFromToken = true;
-		}
-		else if (Spec.Source.StartsWith(TEXT("<unresolved ")) && Spec.Source.EndsWith(TEXT(">")))
-		{
-			static const TCHAR* const UnresolvedPrefix = TEXT("<unresolved ");
-			const int32 PrefixLength = FCString::Strlen(UnresolvedPrefix);
-			bSourceFromToken = FGuid::Parse(
-				Spec.Source.Mid(PrefixLength, Spec.Source.Len() - PrefixLength - 1), SourceEmitterID);
-		}
-
-		if (!bSourceFromToken)
-		{
-			const FNiagaraEmitterHandle* Source = HandleForName(System, Spec.Source);
-			if (Source == nullptr)
-			{
-				OutErrors.Add(FString::Printf(
-					TEXT("Event source emitter '%s' does not exist (yet). Handlers must be added after every emitter."),
-					*Spec.Source));
-				return false;
-			}
-
-			SourceEmitterID = Source->GetId();
-		}
-
-		const UEnum* ModeEnum = StaticEnum<EScriptExecutionMode>();
-		const int64 ModeValue = Spec.Mode.IsEmpty()
-			? static_cast<int64>(EScriptExecutionMode::EveryParticle)
-			: (ModeEnum != nullptr ? ModeEnum->GetValueByNameString(Spec.Mode) : INDEX_NONE);
-		if (ModeValue == INDEX_NONE)
-		{
-			OutErrors.Add(FString::Printf(TEXT("'%s' is not an event execution mode. Valid: EveryParticle, SpawnedParticles."),
-				*Spec.Mode));
-			return false;
-		}
-
-		const FVersionedNiagaraEmitter Instance = Receiver->GetInstance();
-		UNiagaraEmitter* Emitter = Instance.Emitter;
-		FVersionedNiagaraEmitterData* Data = Emitter->GetEmitterData(Instance.Version);
-		UNiagaraGraph* Graph = GraphForAddress(EmitterAddress);
-		if (Data == nullptr || Graph == nullptr)
-		{
-			OutErrors.Add(FString::Printf(TEXT("Emitter '%s' has no reachable graph to host an event stack."),
-				*EmitterAddress.EmitterName.ToString()));
-			return false;
-		}
-
-		// A new stack group appears (or an old one changes identity), so every cached view is stale.
-		FEpochGuard Epoch(System);
-		System->Modify();
-		Emitter->Modify();
-
-		if (Data->GetParent().Emitter != nullptr)
-		{
-			// Native handlers normally have nonzero ids, and there can be several. Keeping them
-			// while adding the DSL's zero-id handler would execute both parent and child groups.
-			if (!RemoveInheritedEventGroup(*System, Instance, *Graph, OutErrors)) { return false; }
-		}
-		else
-		{
-			// Ordinary regeneration keeps the zero-id output addressable for the caller's stack
-			// clear. The engine removal dereferences Script unchecked, so guard the match.
-			for (const FNiagaraEventScriptProperties& Existing : Data->EventHandlerScriptProps)
-			{
-				if (Existing.Script != nullptr && Existing.Script->GetUsageId() == FGuid())
-				{
-					Emitter->RemoveEventHandlerByUsageId(FGuid(), Instance.Version);
-					break;
-				}
-			}
-		}
-
-		FNiagaraEventScriptProperties Properties;
-		Properties.ExecutionMode = static_cast<EScriptExecutionMode>(ModeValue);
-		Properties.SpawnNumber = static_cast<uint32>(FMath::Max(0, Spec.SpawnNumber));
-		Properties.SourceEmitterID = SourceEmitterID;
-		Properties.SourceEventName = FName(*Spec.Event);
-		if (Spec.MaxEventsPerFrame.IsSet())
-		{
-			Properties.MaxEventsPerFrame = static_cast<uint32>(FMath::Max(0, Spec.MaxEventsPerFrame.GetValue()));
-		}
-		if (Spec.UpdateAttributeInitialValues.IsSet())
-		{
-			Properties.UpdateAttributeInitialValues = Spec.UpdateAttributeInitialValues.GetValue();
-		}
-		if (Spec.RandomSpawnNumber.IsSet())
-		{
-			Properties.bRandomSpawnNumber = Spec.RandomSpawnNumber.GetValue();
-		}
-		if (Spec.MinSpawnNumber.IsSet())
-		{
-			Properties.MinSpawnNumber = static_cast<uint32>(FMath::Max(0, Spec.MinSpawnNumber.GetValue()));
-		}
-
-		// The view model's one-call path exists but hard-codes FGuid::NewGuid() for the usage id,
-		// which is the one thing this cannot accept -- the zero id IS the addressability. Same
-		// recipe, id under our control (NiagaraEmitterViewModel.cpp, AddEventHandler).
-		Properties.Script = NewObject<UNiagaraScript>(Emitter,
-			MakeUniqueObjectName(Emitter, UNiagaraScript::StaticClass(), TEXT("EventScript")),
-			RF_Transactional);
-		Properties.Script->SetUsage(ENiagaraScriptUsage::ParticleEventScript);
-		Properties.Script->SetUsageId(FGuid());
-		Properties.Script->SetLatestSource(Data->GraphSource);
-
-		Emitter->AddEventHandler(Properties, Instance.Version);
-
-		// The graph half of the recipe, shared with the simulation stages (EnsureUsageOutputNode):
-		// an output node for the zero-id event usage, fed a parameter map by an input node.
-		UNiagaraNode* OutputNode = EnsureUsageOutputNode(*Graph,
-			ENiagaraScriptUsage::ParticleEventScript, FGuid(), OutErrors);
-		if (OutputNode == nullptr)
-		{
-			return false;
-		}
-
-		OutputNode->MarkNodeRequiresSynchronization(TEXT("DreamFX event handler"),
-			/*bRaiseGraphNeedsRecompile=*/true);
-		return true;
+		return ReconcileEventHandlers(EmitterAddress, { Spec }, false, OutErrors);
 	}
 
-	bool FNiagaraAdapter::RemoveZeroIdEventHandler(const FStackAddress& EmitterAddress, bool& bOutRemoved,
-		TArray<FString>& OutErrors)
+	bool FNiagaraAdapter::ReconcileEventHandlers(const FStackAddress& EmitterAddress,
+		const TArray<FEventHandlerSpec>& Specs, bool bKeepStacks, TArray<FString>& OutErrors)
 	{
-		bOutRemoved = false;
+		FOpTimer OpTimer(TEXT("ReconcileEventHandlers"));
 		UNiagaraSystem* System = EmitterAddress.System;
-		const FNiagaraEmitterHandle* Handle = System != nullptr
+		const FNiagaraEmitterHandle* Receiver = System
 			? HandleForName(System, EmitterAddress.EmitterName.ToString()) : nullptr;
-		if (Handle == nullptr || Handle->GetInstance().Emitter == nullptr)
+		if (!Receiver || !Receiver->GetEmitterData())
 		{
-			OutErrors.Add(TEXT("Cannot remove an event handler from an unresolvable emitter."));
+			OutErrors.Add(TEXT("Cannot resolve the receiving emitter."));
 			return false;
 		}
-
-		const FVersionedNiagaraEmitter Instance = Handle->GetInstance();
-		FVersionedNiagaraEmitterData* Data = Instance.Emitter->GetEmitterData(Instance.Version);
-		const bool bHasZeroId = Data != nullptr && Data->EventHandlerScriptProps.ContainsByPredicate(
-			[](const FNiagaraEventScriptProperties& Event)
-			{
-				return Event.Script != nullptr && Event.Script->GetUsageId() == FGuid();
-			});
-		if (!bHasZeroId)
+		const FVersionedNiagaraEmitter Instance = Receiver->GetInstance();
+		FVersionedNiagaraEmitterData* Data = Instance.GetEmitterData();
+		if (Specs.IsEmpty() && Data->EventHandlerScriptProps.IsEmpty()) { return true; }
+		UNiagaraGraph* Graph = GraphForAddress(EmitterAddress);
+		if (!Graph)
 		{
-			return true;
+			OutErrors.Add(TEXT("The event receiver has no editable graph."));
+			return false;
 		}
+		if (!ValidateEventGraph(*Data, *Graph, OutErrors)) { return false; }
 
-		FEpochGuard Epoch(System);
-		System->Modify();
-		Instance.Emitter->Modify();
-
-		// The stack first, while the handler still makes it addressable: the module nodes hang off
-		// the output node and would otherwise stay behind as orphans.
-		TArray<FString> ClearErrors;
-		ClearScriptStack(EmitterAddress.WithScript(TEXT("ParticleEventScript")), ClearErrors);
-
-		Instance.Emitter->RemoveEventHandlerByUsageId(FGuid(), Instance.Version);
-
-		if (UNiagaraGraph* Graph = GraphForAddress(EmitterAddress))
+		TArray<FNiagaraEventScriptProperties> Next;
+		TSet<FGuid> Remove;
+		for (const FNiagaraEventScriptProperties& Existing : Data->EventHandlerScriptProps)
 		{
-			if (UNiagaraNode* OutputNode = FindEventOutputNode(*Graph, FGuid()))
+			Remove.Add(Existing.Script->GetUsageId());
+		}
+		TSet<FGuid> Seen;
+		for (const FEventHandlerSpec& Spec : Specs)
+		{
+			const FGuid Id = Spec.UsageId;
+			if (Seen.Contains(Id) || (Specs.Num() > 1 && !Id.IsValid()))
 			{
-				Graph->Modify();
-				Graph->RemoveNode(OutputNode);
+				OutErrors.Add(TEXT("Multiple handlers require distinct nonzero script ids."));
+				return false;
+			}
+			Seen.Add(Id);
+			FNiagaraEventScriptProperties& Properties = Next.AddDefaulted_GetRef();
+			if (!ResolveEventProperties(System, Spec, Properties, OutErrors)) { return false; }
+			if (bKeepStacks)
+			{
+				const FNiagaraEventScriptProperties* Existing = Data->EventHandlerScriptProps.FindByPredicate(
+					[Id](const FNiagaraEventScriptProperties& Candidate) { return Candidate.Script->GetUsageId() == Id; });
+				if (!Existing)
+				{
+					OutErrors.Add(TEXT("Cannot reuse missing event script ") + Id.ToString());
+					return false;
+				}
+				// Keep the actual script, its rapid iteration store and compiled data set access.
+				static_cast<FNiagaraEmitterScriptProperties&>(Properties) = *Existing;
+				Remove.Remove(Id);
 			}
 		}
 
-		bOutRemoved = true;
+		FEpochGuard Epoch(System);
+		DropSharedContext(System);
+		System->Modify();
+		Instance.Emitter->Modify();
+		if (!Remove.IsEmpty()) { RemoveEventScripts(*System, Instance, *Graph, Remove); }
+		if (bKeepStacks)
+		{
+			Data->EventHandlerScriptProps = MoveTemp(Next);
+		}
+		for (int32 Index = 0; Index < Specs.Num(); ++Index)
+		{
+			const FGuid Id = Specs[Index].UsageId;
+			if (!bKeepStacks)
+			{
+				FNiagaraEventScriptProperties& Properties = Next[Index];
+				Properties.Script = NewObject<UNiagaraScript>(Instance.Emitter,
+					MakeUniqueObjectName(Instance.Emitter, UNiagaraScript::StaticClass(), TEXT("EventScript")),
+					RF_Transactional);
+				Properties.Script->SetUsage(ENiagaraScriptUsage::ParticleEventScript);
+				Properties.Script->SetUsageId(Id);
+				Properties.Script->SetLatestSource(Data->GraphSource);
+				Instance.Emitter->AddEventHandler(Properties, Instance.Version);
+			}
+			UNiagaraNode* Output = EnsureUsageOutputNode(*Graph, ENiagaraScriptUsage::ParticleEventScript, Id, OutErrors);
+			if (!Output) { return false; }
+			Output->MarkNodeRequiresSynchronization(TEXT("DreamFX event group"), true);
+		}
+		return ValidateEventGraph(*Data, *Graph, OutErrors);
+	}
+
+	bool FNiagaraAdapter::RekeyEventHandler(const FStackAddress& EmitterAddress, FGuid From, FGuid To,
+		TArray<FString>& OutErrors)
+	{
+		UNiagaraSystem* System = EmitterAddress.System;
+		const FNiagaraEmitterHandle* Handle = System
+			? HandleForName(System, EmitterAddress.EmitterName.ToString()) : nullptr;
+		UNiagaraGraph* Graph = Handle ? GraphForAddress(EmitterAddress) : nullptr;
+		const FVersionedNiagaraEmitterData* Data = Handle ? Handle->GetEmitterData() : nullptr;
+		if (!Graph || !Data)
+		{
+			OutErrors.Add(TEXT("No event graph to focus."));
+			return false;
+		}
+		if (!ValidateEventGraph(*Data, *Graph, OutErrors)) { return false; }
+		UNiagaraScript* Script = nullptr;
+		for (const FNiagaraEventScriptProperties& Event : Data->EventHandlerScriptProps)
+		{
+			if (Event.Script->GetUsageId() == From) { Script = Event.Script; }
+			else if (Event.Script->GetUsageId() == To)
+			{
+				OutErrors.Add(TEXT("Event script id already in use: ") + To.ToString());
+				return false;
+			}
+		}
+		UNiagaraNode* Output = FindEventOutputNode(*Graph, From);
+		if (!Script || !Output)
+		{
+			OutErrors.Add(TEXT("Cannot resolve event script and output ") + From.ToString());
+			return false;
+		}
+		if (From == To) { return true; }
+		FEpochGuard Epoch(System);
+		DropSharedContext(System);
+		if (!SetOutputNodeUsageId(*Output, To))
+		{
+			OutErrors.Add(TEXT("Cannot change the event output id."));
+			return false;
+		}
+		Script->Modify();
+		Script->SetUsageId(To);
+		Output->MarkNodeRequiresSynchronization(TEXT("DreamFX event script id"), true);
 		return true;
 	}
 

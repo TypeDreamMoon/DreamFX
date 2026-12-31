@@ -294,9 +294,9 @@ namespace UE::DreamFX::Editor
 		}
 	}
 
-	FString MakeEventStackKey(int32 HandlerIndex, FName ScriptName)
+	FString MakeEventStackKey(const FGuid& UsageId, FName ScriptName)
 	{
-		return FString::Printf(TEXT("event%d|%s"), HandlerIndex, *ScriptName.ToString());
+		return FString::Printf(TEXT("event:%s|%s"), *UsageId.ToString(EGuidFormats::Digits), *ScriptName.ToString());
 	}
 
 	FString MakeStageStackKey(int32 StageIndex, FName ScriptName)
@@ -486,7 +486,9 @@ namespace UE::DreamFX::Editor
 			// rewritten, and that baseline is what an undeclared stack falls back to. The incremental
 			// path has no way to restore one stack of it, so any structural change there is whole-emitter.
 			bool bWhole = bParentChanged || bSimTargetChanged
-				|| (bHasParent && OldEmitter->RendererCount > 0 && NewEmitter.RendererCount == 0);
+				|| (bHasParent && OldEmitter->RendererCount > 0 && NewEmitter.RendererCount == 0)
+				|| (bHasParent && (OldEmitter->EventHandlers != NewEmitter.EventHandlers
+					|| OldEmitter->SimulationStages != NewEmitter.SimulationStages));
 
 			if (!bWhole)
 			{

@@ -1051,6 +1051,8 @@ namespace UE::DreamFX::Editor
 		 */
 		struct FEventHandlerSummary
 		{
+			FGuid UsageId;
+			bool bScriptMissing = false;
 			FString SourceEmitterName;
 			FName SourceEventName;
 			FString ExecutionMode;
@@ -1069,38 +1071,20 @@ namespace UE::DreamFX::Editor
 		static bool GetEmitterEventHandlers(const FStackAddress& EmitterAddress,
 			TArray<FEventHandlerSummary>& OutHandlers, TArray<FString>& OutErrors);
 
-		/**
-		 * Adds -- or regenerates -- THE event handler on an emitter. Singular by design: the event
-		 * script's usage id is set to the ZERO guid, because the external edit API's stack references
-		 * hard-code exactly that id, so a zero-id event stack is addressable as
-		 * `ScriptName = "ParticleEventScript"` through every existing rail (AddModule, SetInput,
-		 * GetScriptStackInfo) with no engine change at all. The price is one addressable event stack
-		 * per emitter, which covers every handler in this project's corpus; a second one is a
-		 * declared gap until the reference struct grows a usage id.
-		 *
-		 * The source emitter is named, not identified: the stored SourceEmitterID is the source's
-		 * HANDLE guid, which a rebuild cannot reproduce, so the caller speaks the one name that
-		 * survives the original/mirror boundary and this resolves it against the live system. The
-		 * source must therefore already exist -- callers add handlers after every AddEmitter.
-		 *
-		 * A native child replaces its entire inherited event group, including graph nodes used only
-		 * by that group. Its parent association and graph dependencies shared with other stacks stay.
-		 * Otherwise calling it again replaces the existing zero-id handler (engine RemoveEventHandlerByUsageId
-		 * plus reuse of the graph output node), which is what a rebuild-in-place wants.
-		 *
-		 * Takes the language-level spec: an unset optional keeps the engine default, an empty Mode
-		 * means EveryParticle (the engine's own default).
-		 */
+		/** Single-handler convenience for the schema probe. */
 		static bool AddEventHandler(const FStackAddress& EmitterAddress,
 			const UE::DreamFX::FEventHandlerSpec& Spec, TArray<FString>& OutErrors);
 
 		/**
-		 * Removes the zero-id handler when the source no longer declares one, so a rebuild does not
-		 * carry a handler forward forever. Clears its stack first (the module nodes hang off the
-		 * reused output node and would otherwise survive as orphans), then removes the handler and
-		 * its output node. bOutRemoved distinguishes "removed" from "there was nothing to remove".
+		 * Resolve every source against the final handle set before changing this group.
+		 * KeepStacks is allowed only after validating the previous build and each surviving
+		 * stack digest. Otherwise replace all scripts and their exclusive graph dependencies.
 		 */
-		static bool RemoveZeroIdEventHandler(const FStackAddress& EmitterAddress, bool& bOutRemoved,
+		static bool ReconcileEventHandlers(const FStackAddress& EmitterAddress,
+			const TArray<FEventHandlerSpec>& Specs, bool bKeepStacks, TArray<FString>& OutErrors);
+
+		/** Move exactly one script and its matching output onto or off the zero-id edit slot. */
+		static bool RekeyEventHandler(const FStackAddress& EmitterAddress, FGuid From, FGuid To,
 			TArray<FString>& OutErrors);
 
 		/**
