@@ -20,6 +20,7 @@ namespace UE::DreamFX::Editor::NativeScopes
 		// Resolved anew on each call, never kept in a review or returned to clients.
 		UNiagaraScript* Script = nullptr;
 		FName Parameter;
+		FName Module;
 	};
 
 	struct FSnapshot

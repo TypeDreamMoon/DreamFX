@@ -40,3 +40,28 @@ Changes outside the selected row can invalidate it. Re-read after a conflict,
 an editor restart, a reload or a graph rebuild.
 
 Run `DreamFX.Native.Scopes.Read` after building the plugin's CheatSheet sample.
+
+## Review one Gravity literal on a draft
+
+For an unmanaged system, read the **full** address of the existing GravityForce
+`Gravity` input. Only the stock CPU particle-update module, enabled and without
+an inherited emitter or an override pin, is eligible. `editable` identifies a
+candidate. The preview resolves the live schema and checks the current literal
+on a separate transient system before changing it. It checks any dependent
+interpolated spawn store, forces VM compilation and reads the value back. It
+does not verify GPU shaders or the rendered appearance.
+
+1. Send `previewEdit` with `asset`, full `scope`, `revision` and a `value` string
+   such as `"(0, 0, -450)"`. The default `target` is `"transient"`.
+2. Review `oldValue`, `newValue`, `target` and `draftCompile`. A successful review
+   is valid for five minutes in the same session. A new preview of this asset
+   supersedes the previous review.
+3. Send `applyEdit` with the same request fields, the returned `reviewId` and
+   `selected` containing exactly the full scope string. Validation is repeated.
+   The identifier is consumed before applying.
+4. The latest applied draft is available at `draftAsset` until another draft
+   is applied or the editor exits. Use `readScope` against it to inspect the
+   result. The original keeps its value and dirty state.
+
+`DreamFX.Native.Scopes.Draft` exercises an isolated, already dirty copy, invalid
+values, a stale request, altered selection, duplicate delivery and draft readback.

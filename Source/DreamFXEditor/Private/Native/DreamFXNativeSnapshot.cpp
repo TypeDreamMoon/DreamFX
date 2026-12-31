@@ -257,6 +257,7 @@ namespace UE::DreamFX::Editor::NativeScopes
 				{
 					Literal.Script = &Script;
 					Literal.Parameter = Var.GetName();
+					Literal.Module = FName(*Name);
 				}
 			}
 		}

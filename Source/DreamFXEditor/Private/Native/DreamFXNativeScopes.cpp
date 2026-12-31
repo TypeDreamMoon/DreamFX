@@ -1,7 +1,7 @@
 #include "Native/DreamFXNativeScopes.h"
 
 #include "Misc/PackageName.h"
-#include "Native/DreamFXNativeSnapshot.h"
+#include "Native/DreamFXNativeEdit.h"
 #include "NiagaraSystem.h"
 #include "UObject/Package.h"
 
@@ -114,6 +114,11 @@ namespace UE::DreamFX::Editor
 			Error = TEXT("Provide action and a complete Niagara system object path in asset.");
 			return false;
 		}
+		if (Request->HasField(TEXT("source")) || Request->HasField(TEXT("buffer")) || Request->HasField(TEXT("bufferRevision")))
+		{
+			Error = TEXT("Do not mix a source or editor buffer with a native asset request.");
+			return false;
+		}
 		const bool bOutline = Action == TEXT("outline");
 		const bool bRead = Action == TEXT("readScope");
 		if (bOutline && !Request->HasField(TEXT("scope"))) { Path = TEXT("system"); }
@@ -145,8 +150,12 @@ namespace UE::DreamFX::Editor
 		{
 			Result->SetObjectField(TEXT("detail"), Entry->Detail);
 			Result->SetArrayField(TEXT("dependencies"), Snapshot.Dependencies);
-			Result->SetBoolField(TEXT("editable"), false);
+			Result->SetBoolField(TEXT("editable"), Entry->Script && !Snapshot.bManaged && Snapshot.Blocker.IsEmpty());
 			return true;
+		}
+		if (Action == TEXT("previewEdit") || Action == TEXT("applyEdit"))
+		{
+			return Edit(Request, Result, Snapshot, *Entry, Error);
 		}
 		Error = TEXT("Unsupported native scope action: ") + Action;
 		return false;

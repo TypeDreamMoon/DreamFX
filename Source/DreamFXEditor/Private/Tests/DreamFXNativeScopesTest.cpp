@@ -2,10 +2,13 @@
 
 #if WITH_AUTOMATION_TESTS
 
+#include "Generation/DreamFXProvenance.h"
+#include "Misc/ScopeExit.h"
 #include "Native/DreamFXNativeScopes.h"
 #include "Native/DreamFXNativeSnapshot.h"
 #include "NiagaraSystem.h"
 #include "UObject/Package.h"
+#include "UObject/StrongObjectPtr.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXNativeScopeReadTest,
 	"DreamFX.Native.Scopes.Read",
@@ -66,6 +69,74 @@ bool FDreamFXNativeScopeReadTest::RunTest(const FString& Parameters)
 		Input->GetObjectField(TEXT("detail"))->GetStringField(TEXT("value")), FString(TEXT("(0, 0, -680)")));
 	TestFalse(TEXT("generated asset read-only"), Input->GetBoolField(TEXT("editable")));
 	TestEqual(TEXT("original dirtiness preserved"), System->GetOutermost()->IsDirty(), bDirty);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXNativeScopeDraftTest,
+	"DreamFX.Native.Scopes.Draft",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXNativeScopeDraftTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	using namespace UE::DreamFX::Editor::NativeScopes;
+	UNiagaraSystem* Sample = LoadObject<UNiagaraSystem>(nullptr,
+		TEXT("/DreamFX/CheatSheet/NS_CheatSheetSparks.NS_CheatSheetSparks"));
+	if (!TestNotNull(TEXT("build the sample first"), Sample)) { return false; }
+	UPackage* Package = CreatePackage(*(TEXT("/Temp/DreamFXScope_") + FGuid::NewGuid().ToString()));
+	TStrongObjectPtr<UNiagaraSystem> Original(DuplicateObject<UNiagaraSystem>(Sample, Package, TEXT("NS_Review")));
+	if (!TestNotNull(TEXT("isolated fixture"), Original.Get())) { return false; }
+	Original->ClearFlags(RF_Public | RF_Standalone);
+	FProvenance::Clear(Original.Get());
+	ON_SCOPE_EXIT { Package->SetDirtyFlag(false); };
+	Package->SetDirtyFlag(true);
+	const FObject Request = MakeShared<FJsonObject>();
+	Request->SetStringField(TEXT("action"), TEXT("readScope"));
+	Request->SetStringField(TEXT("asset"), Original->GetPathName());
+	Request->SetStringField(TEXT("scope"), TEXT("Gravity"));
+	FString Error;
+	const FObject Read = MakeShared<FJsonObject>();
+	if (!RunNativeScope(Request, Read, Error)) { AddError(Error); return false; }
+	const FString Scope = Read->GetStringField(TEXT("scope"));
+	const FString Revision = Read->GetStringField(TEXT("revision"));
+	Request->SetStringField(TEXT("scope"), Scope);
+	Request->SetStringField(TEXT("action"), TEXT("previewEdit"));
+	Request->SetStringField(TEXT("value"), TEXT("(0, 0, -450)"));
+	Request->SetStringField(TEXT("revision"), Revision + TEXT("stale"));
+	TestFalse(TEXT("stale revision"), RunNativeScope(Request, MakeShared<FJsonObject>(), Error));
+	TestTrue(TEXT("reports conflict"), Error.Contains(TEXT("conflict")));
+	Request->SetStringField(TEXT("revision"), Revision);
+	for (const TCHAR* Bad : { TEXT("(0,0,1e)"), TEXT("User.Speed"), TEXT("(NaN,0,0)"), TEXT("(0,0,1,2)"), TEXT("(0,0,-680)") })
+	{
+		Request->SetStringField(TEXT("value"), Bad);
+		TestFalse(TEXT("invalid or unchanged value"), RunNativeScope(Request, MakeShared<FJsonObject>(), Error));
+	}
+	Request->SetStringField(TEXT("value"), TEXT("(0, 0, -450)"));
+	const FObject Preview = MakeShared<FJsonObject>();
+	if (!RunNativeScope(Request, Preview, Error)) { AddError(Error); return false; }
+	TestEqual(TEXT("default target"), Preview->GetStringField(TEXT("target")), FString(TEXT("transient")));
+	Request->SetStringField(TEXT("action"), TEXT("applyEdit"));
+	Request->SetStringField(TEXT("reviewId"), Preview->GetStringField(TEXT("reviewId")));
+	TestFalse(TEXT("no implicit selection"), RunNativeScope(Request, MakeShared<FJsonObject>(), Error));
+	TArray<TSharedPtr<FJsonValue>> Selection{ MakeShared<FJsonValueString>(Scope) };
+	Request->SetArrayField(TEXT("selected"), Selection);
+	Request->SetStringField(TEXT("value"), TEXT("(0, 0, -451)"));
+	TestFalse(TEXT("different value"), RunNativeScope(Request, MakeShared<FJsonObject>(), Error));
+	Request->SetStringField(TEXT("value"), TEXT("(0, 0, -450)"));
+	const FObject Applied = MakeShared<FJsonObject>();
+	if (!RunNativeScope(Request, Applied, Error)) { AddError(Error); return false; }
+	TestFalse(TEXT("one use"), RunNativeScope(Request, MakeShared<FJsonObject>(), Error));
+	TestFalse(TEXT("no pending original save"), Applied->GetBoolField(TEXT("pendingSave")));
+	Request->SetStringField(TEXT("action"), TEXT("readScope"));
+	const FObject Current = MakeShared<FJsonObject>();
+	if (!RunNativeScope(Request, Current, Error)) { AddError(Error); return false; }
+	TestEqual(TEXT("original unchanged"), Current->GetStringField(TEXT("revision")), Revision);
+	TestTrue(TEXT("unsaved edits preserved"), Package->IsDirty());
+	Request->SetStringField(TEXT("asset"), Applied->GetStringField(TEXT("draftAsset")));
+	const FObject Draft = MakeShared<FJsonObject>();
+	if (!RunNativeScope(Request, Draft, Error)) { AddError(Error); return false; }
+	TestEqual(TEXT("draft has edited value"), Draft->GetObjectField(TEXT("detail"))->GetStringField(TEXT("value")),
+		FString(TEXT("(0, 0, -450)")));
 	return true;
 }
 
