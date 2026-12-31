@@ -7,6 +7,9 @@ temporary file before renaming it into `Requests/<requestId>.json`. Inspect the 
 response before doing anything else. A timeout leaves the outcome unknown. Re-read the
 target before attempting a write again.
 
+For the optional [DreamMCP endpoint](dreammcp.md), use lowercase action names and
+read the same response under `data`.
+
 ## Read a system
 
 For a system already in the editor, substitute its object path.
