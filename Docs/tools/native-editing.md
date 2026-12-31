@@ -5,6 +5,9 @@ description: Choose the owner of a change, inspect the active stack, review one 
 
 # Native Niagara inspection and editing
 
+The [three practical exercises](../getting-started/native-walkthrough.md) cover
+shared source, an artist-owned effect and an intentional GPU failure.
+
 Start with **Review** in the [workbench](workbench-review.md) or use the
 [editor Bridge](native-bridge.md). A live editor is the only place to inspect
 unsaved asset edits, reuse a draft revision or operate on the current undo history.

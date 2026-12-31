@@ -37,6 +37,7 @@ are maintained and reviewed in this plugin repository. Moving a source file does
 
 ## Native Niagara assets
 
+- [Build Astral Iris, preview one change and recover a GPU failure](getting-started/native-walkthrough.md).
 - [Choose the edit owner and inspect active inputs](tools/native-editing.md).
 - [Review and apply a change in the workbench](tools/workbench-review.md).
 - [Compile a copy and compare frame sequences](tools/native-observation.md).
