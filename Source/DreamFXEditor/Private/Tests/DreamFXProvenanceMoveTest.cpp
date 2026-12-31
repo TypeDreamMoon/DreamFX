@@ -4,6 +4,7 @@
 
 #include "Misc/FileHelper.h"
 #include "DreamFXParser.h"
+#include "DreamFXSupportTestPackages.h"
 #include "Generation/DreamFXGenerator.h"
 #include "Generation/DreamFXModuleGenerator.h"
 #include "Generation/DreamFXProvenance.h"
@@ -29,18 +30,22 @@ bool FDreamFXSourceMoveRegression::RunTest(const FString& Parameters)
 	using namespace UE::DreamFX::Editor;
 	const TArray<FSourceRoot>& Roots = FDreamFXPaths::GetSourceRoots();
 	if (!TestTrue(TEXT("test host has source roots"), !Roots.IsEmpty())) { return false; }
-	const FString Folder = Roots[0].Directory / TEXT("DreamFXAutomation");
 	const FString ExpectedRoot = Roots[0].RootToken.IsEmpty() ? FString(TEXT("Game")) : Roots[0].RootToken;
 	const TCHAR* const LegacyKey = TEXT("DreamFX.SourceFullPath");
 	for (bool bModule : { false, true })
 	{
 		const FString Extension = bModule ? TEXT("dfm") : TEXT("dfs");
+		const FString FixtureName = TEXT("DreamFXSourceMove_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+		const FString Folder = Roots[0].Directory / FixtureName;
+		if (!TestFalse(TEXT("private source directory"), IFileManager::Get().DirectoryExists(*Folder))) { return false; }
 		const FString OriginalPath = Folder / (TEXT("Original.") + Extension);
 		const FString MovedPath = Folder / TEXT("Moved") / (TEXT("Renamed.") + Extension);
 		const FString AssetName = TEXT("DreamFXAutomation/Move_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
-		const FString AssetFile = FPackageName::LongPackageNameToFilename(TEXT("/Game/") + AssetName, FPackageName::GetAssetPackageExtension());
-		if (!TestFalse(TEXT("unique fixture must not overwrite an asset"), IFileManager::Get().FileExists(*AssetFile))) { return false; }
-		ON_SCOPE_EXIT { IFileManager::Get().Delete(*AssetFile, false, true); };
+		const FString PackageName = TEXT("/Game/") + AssetName;
+		const FString AssetFile = FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetAssetPackageExtension());
+		if (!TestTrue(TEXT("unique fixture must not overwrite an asset"),
+			!IFileManager::Get().FileExists(*AssetFile) && !FindPackage(nullptr, *PackageName))) { return false; }
+		SupportTests::FCreatedPackages Owned(*this, TEXT("/Game/DreamFXAutomation/"));
 		const FString Text = bModule
 			? FString::Printf(TEXT("Module(Name=\"%s\",Root=\"Game\") { Settings={Usage=ParticleUpdate;} Body={Particles.SpriteRotation=1.0;} }"), *AssetName)
 			: FString::Printf(TEXT("System(Name=\"%s\",Root=\"Game\") { Emitter E {} }"), *AssetName);
@@ -56,17 +61,21 @@ bool FDreamFXSourceMoveRegression::RunTest(const FString& Parameters)
 		Options.bSave = true;
 		auto Generate = [&](bool& bSkipped) -> UObject*
 		{
+			const bool bExisting = Owned.Saved.Contains(PackageName);
+			if (bExisting && !Owned.Unchanged(PackageName)) { return nullptr; }
 			Diagnostics.Reset();
 			if (bModule)
 			{
 				const FModuleGenerateResult Result = FModuleGenerator::Generate(Document, Options, Diagnostics);
 				bSkipped = Result.bSkipped;
 				if (!Result.bSucceeded) { AddError(Diagnostics.FormatAll()); return nullptr; }
+				if (!bSkipped && !Options.bVerifyOnly && !Owned.Record(PackageName, bExisting)) { return nullptr; }
 				return Result.Script;
 			}
 			const FGenerateResult Result = FGenerator::Generate(Document, Options, Diagnostics);
 			bSkipped = Result.bSkipped;
 			if (!Result.bSucceeded) { AddError(Diagnostics.FormatAll()); return nullptr; }
+			if (!bSkipped && !Options.bVerifyOnly && !Owned.Record(PackageName, bExisting)) { return nullptr; }
 			return Result.System;
 		};
 		bool bSkipped = false;
@@ -77,7 +86,7 @@ bool FDreamFXSourceMoveRegression::RunTest(const FString& Parameters)
 		TestTrue(TEXT("original provenance recorded"), FProvenance::Read(Asset, OriginalStamp));
 		TestEqual(TEXT("original root recorded"), OriginalStamp.SourceRoot, ExpectedRoot);
 		TestEqual(TEXT("original root-relative path recorded"), OriginalStamp.SourceRelativePath,
-			TEXT("DreamFXAutomation/Original.") + Extension);
+			FixtureName / TEXT("Original.") + Extension);
 		TestTrue(TEXT("no absolute path recorded"), OriginalStamp.LegacySourceFullPath.IsEmpty()
 			&& !Asset->GetOutermost()->GetMetaData().HasValue(Asset, LegacyKey));
 		TestTrue(TEXT("same location is current"), FProvenance::IsSourceLocationCurrent(Asset, OriginalPath));
@@ -98,15 +107,25 @@ bool FDreamFXSourceMoveRegression::RunTest(const FString& Parameters)
 		FProvenanceStamp MovedStamp;
 		TestTrue(TEXT("moved provenance recorded"), FProvenance::Read(Asset, MovedStamp));
 		TestTrue(TEXT("ordinary build persists the new source path"), FMD5Hash::HashFile(*AssetFile) != BeforeVerify);
-		TestEqual(TEXT("relative path refreshed"), MovedStamp.SourceRelativePath, TEXT("DreamFXAutomation/Moved/Renamed.") + Extension);
+		TestEqual(TEXT("relative path refreshed"), MovedStamp.SourceRelativePath, FixtureName / TEXT("Moved/Renamed.") + Extension);
 		TestEqual(TEXT("root unchanged by the move"), MovedStamp.SourceRoot, ExpectedRoot);
 		TestEqual(TEXT("source contents remain identical"), MovedStamp.SourceHash, OriginalStamp.SourceHash);
 		TestTrue(TEXT("following unchanged build keeps asset"), Generate(bSkipped) == Asset);
 		TestTrue(TEXT("following unchanged build skips"), bSkipped);
 
 		if (!TestTrue(TEXT("moved source written for resolution"), FFileHelper::SaveStringToFile(Text, *MovedPath,
-			FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))) { return false; }
-		ON_SCOPE_EXIT { IFileManager::Get().Delete(*MovedPath, false, true); IFileManager::Get().DeleteDirectory(*FPaths::GetPath(MovedPath)); IFileManager::Get().DeleteDirectory(*Folder); };
+			FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_NoReplaceExisting))) { return false; }
+		const FMD5Hash SourceHash = FMD5Hash::HashFile(*MovedPath);
+		ON_SCOPE_EXIT
+		{
+			if (TestTrue(TEXT("remove only the original fixture text"),
+				SourceHash.IsValid() && SourceHash == FMD5Hash::HashFile(*MovedPath)))
+			{
+				TestTrue(TEXT("moved source removed"), IFileManager::Get().Delete(*MovedPath));
+				IFileManager::Get().DeleteDirectory(*FPaths::GetPath(MovedPath), false, false);
+				IFileManager::Get().DeleteDirectory(*Folder, false, false);
+			}
+		};
 		FString Resolved;
 		TestTrue(TEXT("the stored root and relative path resolve to the source on this machine"),
 			FProvenance::ResolveSourceFile(MovedStamp, Resolved) && FPaths::IsSamePath(Resolved, MovedPath));
