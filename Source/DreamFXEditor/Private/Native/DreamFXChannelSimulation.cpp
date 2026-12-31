@@ -34,12 +34,26 @@ namespace UE::DreamFX::Editor::Channel
 		const auto Update = Emitter.WithScript(TEXT("EmitterUpdateScript"));
 		FName Added;
 		TArray<FString> Errors;
+		// Stack paths require the native name ("Spawn Count" in UE 5.8).
+		FModuleSchema Schema;
+		if (!FNiagaraAdapter::GetModuleSchema(Burst, Schema, Errors))
+		{
+			Error = TEXT("Cannot inspect SpawnBurst_Instantaneous. ") + FString::Join(Errors, TEXT(" | "));
+			return false;
+		}
+		TArray<const FInputSchema*> Candidates;
+		Schema.FindInputsByIdentifier(TEXT("SpawnCount"), Candidates);
+		if (Candidates.Num() != 1 || Candidates[0]->bIsStaticSwitch || Candidates[0]->Type != FNiagaraTypeDefinition::GetIntDef())
+		{
+			Error = TEXT("SpawnBurst_Instantaneous requires exactly one non-static int input matching SpawnCount.");
+			return false;
+		}
 		const int32 Count = 1;
-		const auto One = FInputValue::MakeLiteral(FNiagaraTypeDefinition::GetIntDef().GetScriptStruct(), &Count);
+		const auto One = FInputValue::MakeLiteral(Candidates[0]->Type.GetScriptStruct(), &Count);
 		if (!FNiagaraAdapter::AddEmitter(&System, EmitterName, Errors)
 			|| !FNiagaraAdapter::AddModule(Update, State, Added, Errors)
 			|| !FNiagaraAdapter::AddModule(Update, Burst, Added, Errors)
-			|| !FNiagaraAdapter::SetInput(Update.WithModule(Added).WithInput(TEXT("SpawnCount")), One, Errors)
+			|| !FNiagaraAdapter::SetInput(Update.WithModule(Added).WithInput(Candidates[0]->Name), One, Errors)
 			|| !FNiagaraAdapter::AddModule(Emitter.WithScript(TEXT("ParticleSpawnScript")), &Consumer, Added, Errors))
 		{
 			Error = TEXT("Cannot assemble isolated CPU system for ") + Consumer.GetName() + TEXT(". ") + FString::Join(Errors, TEXT(" | "));
