@@ -358,7 +358,7 @@ namespace UE::DreamFX::Editor
 					}
 				}
 				OutFacts.Add(FString::Printf(
-					TEXT("emitter %s event handler %d: '%s' from '%s' mode=%d spawn=%u max=%u initial=%d random=%d min=%u script=%d"),
+					TEXT("emitter %s event handler: [%d] '%s' from '%s' mode=%d spawn=%u max=%u initial=%d random=%d min=%u script=%d"),
 					*EmitterName, Index, *Event.SourceEventName.ToString(), *Source, static_cast<int32>(Event.ExecutionMode),
 					Event.SpawnNumber, Event.MaxEventsPerFrame, Event.UpdateAttributeInitialValues ? 1 : 0,
 					Event.bRandomSpawnNumber ? 1 : 0, Event.MinSpawnNumber,

@@ -143,4 +143,7 @@ Both belong to the "declared, never dropped" contract — see
 The [multi-handler fixture](../../Tests/Corpus/RoundTrip/EventHandlerPair.dfs) declares the
 receiver first. Both stacks consume LocationEvent with different spawn counts and velocity
 scales. Asset facts include the native configuration and separate rapid iteration and compiled
-facts by script order. The runtime check must also examine particles in the receiver.
+facts by script order. Run `DreamFX.Events.Pair` for the CPU simulation. It expects the first
+batch of three events to spawn nine particles, then twelve after changing and reordering the
+second handler, then three after removing it. `DreamFX.Incremental.Equivalence.Relay` adds
+saved-package reloads and compares incremental writes to full builds.
