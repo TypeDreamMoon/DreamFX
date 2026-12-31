@@ -24,6 +24,8 @@
 #include "NiagaraGpuComputeDispatchInterface.h"
 #include "NiagaraSystem.h"
 #include "NiagaraEmitterInstance.h"
+#include "NiagaraSceneProxy.h"
+#include "NiagaraSystemRenderData.h"
 #include "NiagaraSystemInstanceController.h"
 #include "PreviewScene.h"
 #include "RendererInterface.h"
@@ -303,8 +305,10 @@ namespace UE::DreamFX::Capture
 		Component->SetRandomSeedOffset(Settings.Seed.Get(0));
 		Preview.AddComponent(Component, FTransform::Identity);
 		Component->Activate(true);
-		if (bCommandlet) { FAssetCompilingManager::Get().FinishAllCompilation(); }
-		if (bCommandlet && GShaderCompilingManager)
+		// Loading a renderer from a private copy can trigger material work on the
+		// first preview even after the system VM is ready.
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		if (GShaderCompilingManager)
 		{
 			GShaderCompilingManager->FinishAllCompilation();
 		}
@@ -353,11 +357,12 @@ namespace UE::DreamFX::Capture
 				}
 				if (!Component->GetSceneProxy() && Component->IsActive()) { Component->RecreateRenderState_Concurrent(); }
 				Component->MarkRenderDynamicDataDirty();
+				Component->MarkRenderTransformDirty();
 			}
 			World->SendAllEndOfFrameUpdates();
 			// A mesh renderer may request its material usage permutation only when
 			// the first particles spawn. Do not record the temporary fallback.
-			if (bCommandlet && GShaderCompilingManager && (Tick == 1 || GShaderCompilingManager->IsCompiling()))
+			if (GShaderCompilingManager && (Tick == 1 || GShaderCompilingManager->IsCompiling()))
 			{
 				GShaderCompilingManager->FinishAllCompilation();
 			}
@@ -412,9 +417,14 @@ namespace UE::DreamFX::Capture
 							for (const auto& Emitter : Instance->GetEmitters()) { Alive += Emitter->GetNumParticles(); }
 							Frame->SetNumberField(TEXT("age"), Instance->GetAge());
 							Frame->SetNumberField(TEXT("particles"), Alive);
-							UE_LOG(LogDreamFXCapture, Display, TEXT("Sample %d age %.3f particles %d visible %d proxy=%d shown=%d FX=%d"),
-								Frames.Num(), Instance->GetAge(), Alive, Count, Component->GetSceneProxy() != nullptr,
-								Component->ShouldRender(), World->Scene->GetFXSystem() != nullptr);
+							auto* Proxy = static_cast<FNiagaraSceneProxy*>(Component->GetSceneProxy());
+							const FNiagaraSystemRenderData* Data = Proxy ? Proxy->GetSystemRenderData() : nullptr;
+							if (!Count && Alive > 0 && !Frames.Num())
+							{
+								UE_LOG(LogDreamFXCapture, Display, TEXT("No visible pixels at age %.3f. Particles %d, proxy %d, renderers %d, enabled %d, bounds %s"),
+									Instance->GetAge(), Alive, Proxy != nullptr, System->GetRendererDrawOrder().Num(),
+									Data && Data->IsRenderingEnabled_GT(), *Component->Bounds.ToString());
+							}
 						}
 					}
 				}
