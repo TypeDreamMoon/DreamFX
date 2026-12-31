@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS && !UE_BUILD_SHIPPING
 #include "DreamFXParser.h"
 #include "Adapter/DreamFXNiagaraAdapter.h"
+#include "EditorViewportClient.h"
 #include "Generation/DreamFXGenerator.h"
 #include "Generation/DreamFXProvenance.h"
 #include "Interfaces/IPluginManager.h"
@@ -80,7 +81,7 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 		return {};
 	}
 
-	enum class EPhase { SelectDraft, Solo, Filter, DraftCapture, Create, Inspect, AssetCapture };
+	enum class EPhase { SelectDraft, Solo, Filter, DraftCapture, Create, Inspect, BackgroundPause, BackgroundSeek, AssetCapture };
 
 	/** Explicit test-host opt-in. Each run gets new names and keeps its generated assets and screenshots. */
 	class FInteraction final : public IAutomationLatentCommand
@@ -290,7 +291,52 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 					Test.TestTrue(TEXT("compile kept paused preview"), !Stage->Playing() && Stage->Component()->GetAsset() == Snapshot);
 					Test.TestEqual(TEXT("compile kept tuning"), Stage->Component()->GetOverrideParameters().GetParameterValue<float>(Size), float(NewSize));
 					Test.TestTrue(TEXT("compile left original intact"), Original->GetOutermost()->IsDirty() == bDirty && Session.Source.IsCurrent());
+					// Only the test viewport loses realtime. No editor settings or window focus changes.
+					Stage->GetViewportClient()->AddRealtimeOverride(false, FText::FromString(RunId));
+					return Next(EPhase::BackgroundPause, 24);
 				}
+				return Next(EPhase::AssetCapture, 24);
+			}
+			if (Phase == EPhase::BackgroundPause)
+			{
+				const auto Client = Stage->GetViewportClient();
+				Test.TestTrue(TEXT("temporary realtime override is active"), !Client->IsRealtime() && !Stage->Playing());
+				if (!FSlateApplication::Get().TakeScreenshot(Stage.ToSharedRef(), PausedPixels, PausedSize) || PausedPixels.IsEmpty())
+				{
+					return Fail(TEXT("missing baseline frame while realtime is disabled"));
+				}
+				Stage->Seek(.22f);
+				Test.TestTrue(TEXT("paused backward seek requests a redraw"), !Stage->Playing() && Client->IsRealtime());
+				return Next(EPhase::BackgroundSeek, 24);
+			}
+			if (Phase == EPhase::BackgroundSeek)
+			{
+				const auto Controller = Stage->Component()->GetSystemInstanceController();
+				const float Age = Controller && Controller->IsValid() && Controller->IsSolo() ? Controller->GetAge() : -1.f;
+				Test.TestTrue(TEXT("paused Niagara reached new time"), !Stage->Playing() && FMath::Abs(Age - .22f) <= 1.f/60.f + .0001f);
+				TArray<FColor> Pixels;
+				FIntVector SizeAfter;
+				if (!FSlateApplication::Get().TakeScreenshot(Stage.ToSharedRef(), Pixels, SizeAfter)
+					|| SizeAfter != PausedSize || Pixels.Num() != PausedPixels.Num())
+				{
+					return Fail(TEXT("viewport unavailable or resized during paused seek"));
+				}
+				int32 Changed = 0;
+				for (int32 I = 0; I < Pixels.Num(); ++I)
+				{
+					const FColor& A = PausedPixels[I];
+					const FColor& B = Pixels[I];
+					// Count bright warm particles, excluding the text, grid and blue wireframe.
+					if ((A.R > 120 && A.R > A.B + 32) || (B.R > 120 && B.R > B.B + 32))
+					{
+						Changed += FMath::Abs(int32(A.R) - int32(B.R)) > 32;
+					}
+				}
+				PausedPixels.Reset();
+				Test.AddInfo(FString::Printf(TEXT("Paused seek age %.3f s, %d warm pixels changed"), Age, Changed));
+				Test.TestTrue(TEXT("paused seek presents new particle pixels"), Changed >= FMath::Max(12, Pixels.Num() / 5000));
+				Test.TestTrue(TEXT("removed only test override"), Stage->GetViewportClient()->RemoveRealtimeOverride(FText::FromString(RunId)));
+				Stage->Seek(.43f);
 				return Next(EPhase::AssetCapture, 24);
 			}
 
@@ -594,6 +640,8 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 		FWorkbenchTuning Session;
 		int32 Wait = 12;
 		EPhase Phase = EPhase::SelectDraft;
+		TArray<FColor> PausedPixels;
+		FIntVector PausedSize = FIntVector::ZeroValue;
 		FString SuggestedName;
 		float DraftSpeed = 0.f;
 		int32 Index = 0;

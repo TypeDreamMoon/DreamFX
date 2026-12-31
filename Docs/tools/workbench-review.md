@@ -75,4 +75,7 @@ Reload to see the saved defaults.
 The opt-in [Workbench interaction test](workbench.md#verify-in-a-test-host) exercises these controls
 in a real Slate window. It also generates a unique `/Game/Effects/NS_Review_<id>` test asset from
 the bundled sparks sample, checks the live Niagara parameter store and package bytes, and retains
-the fixture and recovery evidence in the isolated host.
+the fixture and recovery evidence in the isolated host. During the paused Cinder test it temporarily
+disables realtime for the test viewport, seeks backward and checks both Niagara age and the change in
+bright particle pixels. This simulates reduced viewport rendering without changing editor preferences
+or moving focus to another application.
