@@ -7,6 +7,9 @@
 #include "Schema/DreamFXModuleLibraryCache.h"
 #include "Schema/DreamFXModuleLibrary.h"
 #include "DreamFXParser.h"
+#include "DreamFXSupportTestPackages.h"
+#include "Editor.h"
+#include "ScopedTransaction.h"
 #include "FXSystem.h"
 #include "NiagaraComponent.h"
 #include "NiagaraEmitterInstance.h"
@@ -333,20 +336,33 @@ bool FDreamFXScratchRecovery::RunTest(const FString& Parameters)
 
 namespace UE::DreamFX::Editor::ScratchTests
 {
+	static bool RestoreFixture(SupportTests::FCreatedPackages& Files, const TSharedRef<FJsonObject>& Request,
+		const TSharedRef<FJsonObject>& Result, FString& Error)
+	{
+		if (!GEditor || GEditor->IsTransactionActive() || GUndo)
+		{
+			Error = TEXT("Cannot run a fixture inside another transaction.");
+			return false;
+		}
+		FScopedTransaction Record(FText::FromString(TEXT("DreamFX isolated graph fixture")));
+		if (!Record.IsOutstanding()) { Error = TEXT("Could not isolate the graph undo record."); return false; }
+		const bool bOk = RunGraphAction(Request, Result, Error);
+		Record.Cancel();
+		if (!bOk || !Result->GetBoolField(TEXT("saved"))) { return false; }
+		return Files.Record(Request->GetStringField(TEXT("target")));
+	}
+
 	static bool Unload(FAutomationTestBase& Test, const FString& Asset)
 	{
 		UNiagaraSystem* Loaded = FindObject<UNiagaraSystem>(nullptr, *Asset);
 		if (!Loaded) { Test.AddError(TEXT("No loaded target: ") + Asset); return false; }
 		TWeakObjectPtr<UNiagaraSystem> Original(Loaded);
-		FText Error;
 		for (int32 Attempt = 0; Attempt < 2 && Original.IsValid(); ++Attempt)
 		{
 			TArray<UPackage*> Packages = { Original->GetOutermost() };
-			if (!UPackageTools::UnloadPackages(Packages, Error))
-			{
-				Test.AddError(TEXT("Could not unload ") + Asset + TEXT(" ") + Error.ToString());
-				return false;
-			}
+			UPackageTools::FUnloadPackageParams Params(Packages);
+			Params.bResetTransBuffer = false;
+			UPackageTools::UnloadPackages(Params);
 			CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
 		}
 		if (Original.IsValid())
@@ -448,6 +464,7 @@ bool FDreamFXScratchColdGenerations::RunTest(const FString& Parameters)
 	Props->SetStringField(TEXT("CustomHlsl"), Props->GetStringField(TEXT("CustomHlsl")) + TEXT("\n// only Right"));
 	auto Input = ScratchTests::Catalog({ MakeShared<FJsonValueObject>(Module), MakeShared<FJsonValueObject>(Gain),
 		MakeShared<FJsonValueObject>(A), MakeShared<FJsonValueObject>(B) });
+	SupportTests::FCreatedPackages Files(*this, TEXT("/Game/DreamFXAutomation/"));
 	const FString Prefix = TEXT("/Game/DreamFXAutomation/NS_ScratchCold_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
 	FString Error, Baseline;
 	for (int32 Round = 1; Round <= 4; ++Round)
@@ -459,7 +476,7 @@ bool FDreamFXScratchColdGenerations::RunTest(const FString& Parameters)
 		Request->SetStringField(TEXT("target"), Target);
 		Request->SetBoolField(TEXT("save"), true);
 		const auto Result = MakeShared<FJsonObject>();
-		if (!RunGraphAction(Request, Result, Error)) { AddError(Error); return false; }
+		if (!ScratchTests::RestoreFixture(Files, Request, Result, Error)) { AddError(Error); return false; }
 		if (!TestTrue(TEXT("new file saved"), Result->GetBoolField(TEXT("saved")) && FPackageName::DoesPackageExist(Target))) { return false; }
 		TestFalse(TEXT("same path cannot be overwritten"), RunGraphAction(Request, MakeShared<FJsonObject>(), Error));
 		const FString Asset = Result->GetStringField(TEXT("asset"));
@@ -583,7 +600,8 @@ bool FDreamFXGraphConsumer::RunTest(const FString& Parameters)
 	TestNull(TEXT("no package from invalid source"), FindPackage(nullptr, *Target));
 	Input->SetStringField(TEXT("source"), Source);
 	const auto Result = MakeShared<FJsonObject>();
-	if (!RunGraphAction(Request, Result, Error)) { AddError(Error); return false; }
+	SupportTests::FCreatedPackages Files(*this, TEXT("/Game/DreamFXAutomation/"));
+	if (!ScratchTests::RestoreFixture(Files, Request, Result, Error)) { AddError(Error); return false; }
 	if (!TestTrue(TEXT("consumer saved"), Result->GetBoolField(TEXT("saved"))) ||
 		!TestEqual(TEXT("full consumer"), Result->GetStringField(TEXT("scope")), FString(TEXT("consumerSystem")))) { return false; }
 	const FString Asset = Result->GetStringField(TEXT("asset"));
@@ -765,6 +783,8 @@ bool FDreamFXGraphDependencies::RunTest(const FString& Parameters)
 		AddError(TEXT("Could not persist the private test dependency."));
 		return false;
 	}
+	SupportTests::FCreatedPackages Files(*this, TEXT("/Game/DreamFXAutomation/"));
+	if (!Files.Record(Package->GetName())) { return false; }
 	ScratchGraphs::FDependencies Captured;
 	if (!Captured.Capture(*Dependency, Error) || !Captured.Verify(Error)) { AddError(Error); return false; }
 	Package->SetDirtyFlag(true);
@@ -850,7 +870,8 @@ bool FDreamFXGraphConsumerRuntime::RunTest(const FString& Parameters)
 	Request->SetObjectField(TEXT("catalog"), Catalog);
 	FString Error;
 	const auto Result = MakeShared<FJsonObject>();
-	if (!RunGraphAction(Request, Result, Error)) { AddError(Error); return false; }
+	SupportTests::FCreatedPackages Files(*this, TEXT("/Game/DreamFXAutomation/"));
+	if (!ScratchTests::RestoreFixture(Files, Request, Result, Error)) { AddError(Error); return false; }
 	const FString Path = Result->GetStringField(TEXT("asset"));
 	if (!Result->GetBoolField(TEXT("saved")) || !ScratchTests::Unload(*this, Path)) { return false; }
 	auto* System = LoadObject<UNiagaraSystem>(nullptr, *Path);
