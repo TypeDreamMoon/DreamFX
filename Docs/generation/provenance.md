@@ -115,7 +115,8 @@ Lint reads source only and touches no asset, which is why it is the fastest step
 
 ## What happens if you hand-edit a generated asset
 
-The next rebuild wipes it, without asking. That is not a defect — it is the definition of the model:
+The next explicit full rebuild wipes it, without asking. An ordinary save may skip the package when its
+source and plan are already current. That is not a defect — it is the definition of the model:
 **the text is the only truth.**
 
 A generated asset shows a warning banner in the editor with a link to its source file. Edit it there.

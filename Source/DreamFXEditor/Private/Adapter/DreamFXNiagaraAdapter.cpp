@@ -2365,11 +2365,25 @@ namespace UE::DreamFX::Editor
 			return false;
 		}
 
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
 		UNiagaraExternalEditUtilities::AddUserVariable(System, Variable, Context);
 		if (!Drain(Context, OutErrors))
 		{
 			return false;
 		}
+#else
+		// UE 5.9's AddUserVariable returns an error instead of silently skipping when no default
+		// value is supplied (e.g., bare DI<DynamicMesh> parameters). Let those fall through to
+		// Exposed.AddParameter below, which initializes data interfaces directly.
+		if (DefaultValue.IsSet())
+		{
+			UNiagaraExternalEditUtilities::AddUserVariable(System, Variable, Context);
+			if (!Drain(Context, OutErrors))
+			{
+				return false;
+			}
+		}
+#endif
 
 		// Stock 5.8.1's AddUserVariable returns without adding anything when the declaration
 		// carries no default value: the parameter, its type and its description silently dropped
@@ -4102,8 +4116,107 @@ namespace UE::DreamFX::Editor
 		FNiagaraExternalEditContext& Context = ContextHolder.Get();
 		FNiagaraExt_SystemData Data;
 		Data.PropertyValues = NormalizeObjectReferences(PropertiesJson);
+#if !UE_VERSION_OLDER_THAN(5, 9, 0)
+		// UE 5.9's SetSystemData validates EditCondition against the object's pre-call state:
+		//   1) FixedTickDeltaTime fails while bFixedTickDelta is false;
+		//   2) FixedBounds fails on the same call that flips bFixedBounds from false to true.
+		// Apply the toggle flags first, then the remaining JSON, and write an inactive
+		// FixedTickDeltaTime directly via reflection so authored values round-trip losslessly.
+		bool bHasDeferredFixedTickDeltaTime = false;
+		float DeferredFixedTickDeltaTime = 0.0f;
+		bool bHasDeferredFixedBounds = false;
+		FBox DeferredFixedBounds(ForceInit);
+		{
+			TSharedPtr<FJsonObject> Parsed;
+			const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Data.PropertyValues);
+			if (FJsonSerializer::Deserialize(Reader, Parsed) && Parsed.IsValid())
+			{
+				TSharedRef<FJsonObject> Toggles = MakeShared<FJsonObject>();
+				bool bVal = false;
+				bool bEffectiveFixedBounds = System->bFixedBounds != 0;
+				if (Parsed->TryGetBoolField(TEXT("bFixedBounds"), bVal))
+				{
+					bEffectiveFixedBounds = bVal;
+					Toggles->SetBoolField(TEXT("bFixedBounds"), bVal);
+					Parsed->RemoveField(TEXT("bFixedBounds"));
+				}
+				const TSharedPtr<FJsonObject>* BoundsObj = nullptr;
+				if (!bEffectiveFixedBounds && Parsed->TryGetObjectField(TEXT("FixedBounds"), BoundsObj) && BoundsObj && BoundsObj->IsValid())
+				{
+					const TSharedPtr<FJsonObject>* MinObj = nullptr;
+					const TSharedPtr<FJsonObject>* MaxObj = nullptr;
+					if ((*BoundsObj)->TryGetObjectField(TEXT("Min"), MinObj) && (*BoundsObj)->TryGetObjectField(TEXT("Max"), MaxObj))
+					{
+						bHasDeferredFixedBounds = true;
+						DeferredFixedBounds.Min = FVector((*MinObj)->GetNumberField(TEXT("X")), (*MinObj)->GetNumberField(TEXT("Y")), (*MinObj)->GetNumberField(TEXT("Z")));
+						DeferredFixedBounds.Max = FVector((*MaxObj)->GetNumberField(TEXT("X")), (*MaxObj)->GetNumberField(TEXT("Y")), (*MaxObj)->GetNumberField(TEXT("Z")));
+						double IsValidNum = 1.0;
+						(*BoundsObj)->TryGetNumberField(TEXT("IsValid"), IsValidNum);
+						DeferredFixedBounds.IsValid = IsValidNum != 0.0 ? 1 : 0;
+						Parsed->RemoveField(TEXT("FixedBounds"));
+					}
+				}
+				bool bEffectiveFixedTickDelta = System->HasFixedTickDelta();
+				if (Parsed->TryGetBoolField(TEXT("bFixedTickDelta"), bVal))
+				{
+					bEffectiveFixedTickDelta = bVal;
+					Toggles->SetBoolField(TEXT("bFixedTickDelta"), bVal);
+					Parsed->RemoveField(TEXT("bFixedTickDelta"));
+				}
+				double TickDeltaValue = 0.0;
+				if (!bEffectiveFixedTickDelta && Parsed->TryGetNumberField(TEXT("FixedTickDeltaTime"), TickDeltaValue))
+				{
+					bHasDeferredFixedTickDeltaTime = true;
+					DeferredFixedTickDeltaTime = static_cast<float>(TickDeltaValue);
+					Parsed->RemoveField(TEXT("FixedTickDeltaTime"));
+				}
+
+				if (Toggles->Values.Num() > 0)
+				{
+					FNiagaraExt_SystemData ToggleData;
+					const TSharedRef<TJsonWriter<>> ToggleWriter = TJsonWriterFactory<>::Create(&ToggleData.PropertyValues);
+					FJsonSerializer::Serialize(Toggles, ToggleWriter);
+					UNiagaraExternalEditUtilities::SetSystemData(System, ToggleData, Context);
+					if (!Drain(Context, OutErrors))
+					{
+						return false;
+					}
+				}
+
+				Data.PropertyValues.Reset();
+				if (Parsed->Values.Num() > 0)
+				{
+					const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&Data.PropertyValues);
+					FJsonSerializer::Serialize(Parsed.ToSharedRef(), Writer);
+				}
+			}
+		}
+		if (!Data.PropertyValues.IsEmpty())
+		{
+			UNiagaraExternalEditUtilities::SetSystemData(System, Data, Context);
+			if (!Drain(Context, OutErrors))
+			{
+				return false;
+			}
+		}
+		if (bHasDeferredFixedBounds)
+		{
+			System->Modify();
+			System->SetFixedBounds(DeferredFixedBounds);
+		}
+		if (bHasDeferredFixedTickDeltaTime)
+		{
+			if (FFloatProperty* Prop = FindFProperty<FFloatProperty>(UNiagaraSystem::StaticClass(), TEXT("FixedTickDeltaTime")))
+			{
+				System->Modify();
+				Prop->SetPropertyValue_InContainer(System, DeferredFixedTickDeltaTime);
+			}
+		}
+		return true;
+#else
 		UNiagaraExternalEditUtilities::SetSystemData(System, Data, Context);
 		return Drain(Context, OutErrors);
+#endif
 	}
 
 	// -------------------------------------------------------------------------------------------

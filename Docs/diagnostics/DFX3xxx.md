@@ -14,7 +14,7 @@
 (built at runtime)
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1996`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2007`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2001`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2012`
 <!-- generated:end DFX3000 -->
 
 **Cause.** The `Root="..."` does not name a mounted content root, or `Name="..."` has no asset name after its last slash.
@@ -32,7 +32,7 @@
 (built at runtime)
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1527`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1532`
 <!-- generated:end DFX3001 -->
 
 **Cause.** The module name resolved to nothing on the search paths. Distinct from DFX3003, which means the module exists but has no such input -- a typo in a path and a typo in an argument would otherwise read the same.
@@ -50,7 +50,7 @@
 Could not read the input schema of module '%s': %s
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1568`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1621`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1573`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1626`
 <!-- generated:end DFX3002 -->
 
 **Cause.** The module was found but its input signature could not be read. The schema is probed by adding the module to a transient system, so this usually means the module cannot live in the stack it was written in.
@@ -68,7 +68,7 @@ Could not read the input schema of module '%s': %s
 Module '%s' has no input named '%s'.%s Available inputs: %s
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1685`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1690`
 <!-- generated:end DFX3003 -->
 
 **Cause.** The module has no input by that name. Niagara input names contain spaces (`Loop Duration`); DreamFX normalises both sides, so `LoopDuration` matches, but a misspelling does not.
@@ -86,7 +86,7 @@ Module '%s' has no input named '%s'.%s Available inputs: %s
 Unknown renderer type '%s'. Expected one of SpriteRenderer, MeshRenderer, RibbonRenderer, LightRenderer, DecalRenderer, ComponentRenderer, VolumeRenderer, or any UNiagaraRendererProperties subclass.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1748`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1753`
 <!-- generated:end DFX3004 -->
 
 **Cause.** Renderer types are a closed set.
@@ -104,7 +104,7 @@ Unknown renderer type '%s'. Expected one of SpriteRenderer, MeshRenderer, Ribbon
 Emitter '%s' is declared more than once. Emitter names are stable keys and must be unique.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2183`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2188`
 <!-- generated:end DFX3005 -->
 
 **Cause.** Two emitters share a name. The name is the stable key the regeneration contract matches handles by (plan 4.5), so a duplicate is data loss, not a naming nit.
@@ -122,7 +122,7 @@ Emitter '%s' is declared more than once. Emitter names are stable keys and must 
 '%s' is neither an allowed inline function (%s) nor a dynamic input: %s
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1191`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1196`
 <!-- generated:end DFX3006 -->
 
 **Cause.** A call in a value position matched neither the L6 builtin whitelist nor any dynamic input asset.
@@ -140,7 +140,7 @@ Emitter '%s' is declared more than once. Emitter names are stable keys and must 
 Could not read the input schema of dynamic input '%s': %s
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1233`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1238`
 <!-- generated:end DFX3007 -->
 
 **Cause.** The dynamic input asset was found but its signature could not be read.
@@ -158,7 +158,7 @@ Could not read the input schema of dynamic input '%s': %s
 Dynamic input '%s' has no input named '%s'. Available inputs: %s
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1285`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1290`
 <!-- generated:end DFX3008 -->
 
 **Cause.** The dynamic input has no input by that name -- DFX3003 one level down a chain.
@@ -176,7 +176,7 @@ Dynamic input '%s' has no input named '%s'. Available inputs: %s
 Dynamic input '%s' is pinned to version %s, which its asset does not offer. Available version(s): %s.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1215`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1550`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1220`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1555`
 <!-- generated:end DFX3009 -->
 
 **Cause.** An R7 `@version` pin disagrees with the module asset's exposed version, or pins an asset that never opted into versioning. The pin records which version the source was written against; DreamFX cannot build against any other one, because the external edit API has no way to select a version.
@@ -194,7 +194,7 @@ Dynamic input '%s' is pinned to version %s, which its asset does not offer. Avai
 Property '%s': %s
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1153`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2117`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:340`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1158`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2122`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:345`
 <!-- generated:end DFX3010 -->
 
 **Cause.** A `Properties` entry is malformed -- see the inner message.
@@ -212,7 +212,7 @@ Property '%s': %s
 Cannot read the default for %s setting '%s'.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2031`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:745`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:774`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2036`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:750`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:779`
 <!-- generated:end DFX3020 -->
 
 **Cause.** A settings key is not supported, or the generator cannot read a mapped setting's fresh-asset default from the current engine. The latter prevents rebuilding with stale values for settings removed from the source.
@@ -230,7 +230,7 @@ Cannot read the default for %s setting '%s'.
 User parameter '%s' is declared more than once.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2064`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2069`
 <!-- generated:end DFX3021 -->
 
 **Cause.** Two user parameters share a name; a blueprint `SetNiagaraVariable` would reach whichever won.
@@ -428,7 +428,7 @@ A DynamicInput cannot return a data interface; its Output must be a value type.
 (built at runtime)
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2202`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2207`
 <!-- generated:end DFX3040 -->
 
 **Cause.** The `from` path did not resolve to a `.dfe` on disk.
@@ -446,7 +446,7 @@ A DynamicInput cannot return a data interface; its Output must be a value type.
 '%s' could not be parsed; see the errors above.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2215`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2220`
 <!-- generated:end DFX3041 -->
 
 **Cause.** The referenced `.dfe` has its own errors; they are reported above this one against the `.dfe`'s own path.
@@ -464,7 +464,7 @@ A DynamicInput cannot return a data interface; its Output must be a value type.
 '%s' declares a %s, but 'from' needs an Emitter document.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2225`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2230`
 <!-- generated:end DFX3042 -->
 
 **Cause.** `from` pulls in an emitter, and the referenced file declares something else.
@@ -482,7 +482,7 @@ A DynamicInput cannot return a data interface; its Output must be a value type.
 '%s' reads user parameters this system does not declare: %s. Add them to the Properties block.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1982`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1987`
 <!-- generated:end DFX3043 -->
 
 **Cause.** A `.dfe` is merged by copy (R3), including whatever `User.*` it reads. The host has to declare those or the copied emitter reads a parameter that does not exist. The diagnostic points at the `from` line, because that is where the decision was made.
@@ -572,7 +572,7 @@ Default override '%s' changes its type from %s to %s. Overrides must keep the ba
 MeshRenderer has no Material property. Set OverrideMaterials = [\"/path/to/material\"]; and bOverrideMaterials = true; to override its mesh materials.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1799`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1804`
 <!-- generated:end DFX3049 -->
 
 **Cause.** A `MeshRenderer` declares `Material`, but mesh materials are controlled by its override array and enable switch.
@@ -680,7 +680,7 @@ Parameter '%s' is declared twice in one inheritance layer. An override must be d
 (built at runtime)
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2263`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2269`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2268`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2274`
 <!-- generated:end DFX3055 -->
 
 **Cause.** An emitter's `inherits` path cannot be resolved to a standalone Niagara emitter asset with inheritance enabled.
@@ -698,7 +698,7 @@ Parameter '%s' is declared twice in one inheritance layer. An override must be d
 Native parent has an unavailable version or a cyclic parent chain: %s.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2282`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2289`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2287`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2294`
 <!-- generated:end DFX3056 -->
 
 **Cause.** A native emitter parent chain contains an unavailable version, a cycle, or unmerged ancestor changes.

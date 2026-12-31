@@ -23,6 +23,7 @@
 
 #include "Dom/JsonObject.h"
 #include "JsonObjectConverter.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
@@ -70,7 +71,11 @@ namespace UE::DreamFX::Editor
 				Paths.AddUnique(Path);
 				Versions.Add(Path, FNiagaraAdapter::GetScriptVersion(Asset).ToStampString());
 				FNiagaraVMExecutableDataId CompileId;
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
 				Asset->ComputeVMCompilationId(CompileId, SelectedVersion);
+#else
+				Asset->ComputeVMCompilationId(CompileId, SelectedVersion, /*TargetPlatform=*/nullptr);
+#endif
 				FString CompileKey;
 				CompileId.AppendKeyString(CompileKey);
 				CompileInputs.Add(TEXT("module:") + Path + TEXT("@") + SelectedVersion.ToString(), HashSourceText(CompileKey));
@@ -2301,7 +2306,11 @@ namespace UE::DreamFX::Editor
 						{
 							if (!Script) { continue; }
 							FNiagaraVMExecutableDataId CompileId;
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
 							Script->ComputeVMCompilationId(CompileId, Current.Version);
+#else
+							Script->ComputeVMCompilationId(CompileId, Current.Version, /*TargetPlatform=*/nullptr);
+#endif
 							FString CompileKey;
 							CompileId.AppendKeyString(CompileKey);
 							SourceDependencies.Add(TEXT("parent-script:") + Script->GetPathName() + TEXT("@")

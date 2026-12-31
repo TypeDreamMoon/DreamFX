@@ -4,6 +4,7 @@
 
 #include "DreamFXParser.h"
 #include "EdGraph/EdGraphPin.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Generation/DreamFXExpressions.h"
 #include "Generation/DreamFXGenerator.h"
 #include "Generation/DreamFXGraphSurgeon.h"
@@ -373,13 +374,21 @@ bool FDreamFXGeneratedMapPinDefaults::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("one map get node"), MapGetCount, 1);
 	FNiagaraVMExecutableDataId Before;
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
 	Generated.Script->ComputeVMCompilationId(Before, FGuid());
+#else
+	Generated.Script->ComputeVMCompilationId(Before, FGuid(), /*TargetPlatform=*/nullptr);
+#endif
 	FString Error;
 	TUniquePtr<FGraphSurgeon> Surgeon = FGraphSurgeon::Create(Error);
 	if (!TestTrue(TEXT("graph backend available"), Surgeon.IsValid())) { return false; }
 	TestTrue(TEXT("finalizing existing complete pins succeeds"), Surgeon->FinalizeParameterMapPins(*Graph, Error));
 	FNiagaraVMExecutableDataId After;
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
 	Generated.Script->ComputeVMCompilationId(After, FGuid());
+#else
+	Generated.Script->ComputeVMCompilationId(After, FGuid(), /*TargetPlatform=*/nullptr);
+#endif
 	FString BeforeKey, AfterKey;
 	Before.AppendKeyString(BeforeKey);
 	After.AppendKeyString(AfterKey);

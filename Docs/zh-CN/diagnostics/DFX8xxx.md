@@ -223,7 +223,7 @@ Cannot adopt '%s': source destination or another source already exists at '%s'. 
 This file sits in the decompiled output directory but Name=\"%s\" builds '%s', outside the '%s/' namespace. That would overwrite the asset it was exported from. Re-export it, or move the file out of the decompiled tree to keep this name.
 ```
 
-**触发位置** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4843`
+**触发位置** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4852`
 <!-- generated:end DFX8013 -->
 
 **原因。** 该文件位于 *Decompiled Output Directory* 下（`Decompiled/` 位于源目录内，默认为 `DreamSource/FX/Decompiled`），但它的 `Name=` 解析出的资产位于 `Decompiled/` 内容命名空间之外。构建它会覆写它当初被导出的那个资产 —— 而那通常是作者只想读取的第三方内容。
@@ -330,7 +330,7 @@ emitter '%s' uses unsupported Lightweight/Stateless mode. Keep this emitter in N
 '%s' was not saved: rebuilding it would drop %d fact(s) this source cannot express, and a save would destroy them. They are listed above, and the asset still holds every one of them. -Force writes anyway; full lists in %s
 ```
 
-**触发位置** `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:569`、`Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:575`、`Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5049`
+**触发位置** `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:569`、`Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:575`、`Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5058`
 <!-- generated:end DFX8018 -->
 
 **原因。** 重建会让资产持有的内容少于现在，因此保存被拒绝。每一条会丢失的事实会报一行，然后这一条作为汇总；事实列表本身写入 `Saved/DreamFX/BuildSafety/<asset>.{before,after,lost}.facts`，因为控制台会截断长事实，而且在一次 `-Force` 保存之后，资产根本不再持有 `before` 状态。
