@@ -2,6 +2,7 @@
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 
 #include "DreamFXModule.h"
+#include "Native/DreamFXGraphs.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "HAL/FileManager.h"
 #include "Misc/PackageName.h"
@@ -428,6 +429,7 @@ namespace UE::DreamFX::Editor
 		// idempotent, which is the whole basis of the mirror-diff contract.
 		if (UNiagaraScript* Existing = LoadObject<UNiagaraScript>(nullptr, *ObjectPath))
 		{
+			if (!CompareMaterializedScript(*Script, *Existing, OutError)) { return nullptr; }
 			return Existing;
 		}
 
