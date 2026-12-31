@@ -13,6 +13,9 @@ namespace UE::DreamFX::Editor
 	bool ReadScriptGraph(UNiagaraScript& Script, const FString& Owner,
 		const TSharedRef<FJsonObject>& Result, FString& Error);
 
+	/** Only complete, semantically equal graphs may reuse a previous standalone extraction. */
+	bool CompareMaterializedScript(UNiagaraScript& Original, UNiagaraScript& Existing, FString& Error);
+
 	/** Bare system and emitter graphs are for inspection only. */
 	bool SerializeGraph(const UNiagaraGraph& Graph, const TSharedRef<FJsonObject>& Result, FString& Error);
 

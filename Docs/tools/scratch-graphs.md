@@ -123,3 +123,11 @@ against its ordered variables. Niagara must accept the struct without repairing 
 `DreamFX.Native.Graphs.EventPayload` covers a mismatched event field and a one-float
 event read/write pair. Standalone module translation cannot establish GPU loop
 behavior or runtime event delivery. Test the consumer system for those claims.
+
+## Existing extractions
+
+`CompareMaterializedScript` compares the private original with an existing standalone
+extraction. It reports the first changed semantic path (including node and pin indices)
+and refuses comparison if either graph has a gap. It never updates either script.
+The Vortex regression compares an independent copy, edits the original in memory,
+and requires the next comparison to reject stale HLSL.

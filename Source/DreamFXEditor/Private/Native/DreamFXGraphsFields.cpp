@@ -9,6 +9,34 @@
 
 namespace UE::DreamFX::Editor::ScratchGraphs
 {
+	FString Difference(const FValue& Expected, const FValue& Actual, const FString& Path)
+	{
+		if (!Expected || !Actual || Expected->Type != Actual->Type) { return Path; }
+		if (Expected->Type == EJson::Object)
+		{
+			for (const auto& Pair : Expected->AsObject()->Values)
+			{
+				const FString Mismatch = Difference(Pair.Value, Actual->AsObject()->TryGetField(Pair.Key), Path + TEXT(".") + Pair.Key);
+				if (!Mismatch.IsEmpty()) { return Mismatch; }
+			}
+			if (Expected->AsObject()->Values.Num() != Actual->AsObject()->Values.Num()) { return Path + TEXT(".fieldCount"); }
+			return FString();
+		}
+		if (Expected->Type == EJson::Array)
+		{
+			const auto& A = Expected->AsArray();
+			const auto& B = Actual->AsArray();
+			if (A.Num() != B.Num()) { return Path + TEXT(".length"); }
+			for (int32 I = 0; I < A.Num(); ++I)
+			{
+				const FString Mismatch = Difference(A[I], B[I], Path + FString::Printf(TEXT("[%d]"), I));
+				if (!Mismatch.IsEmpty()) { return Mismatch; }
+			}
+			return FString();
+		}
+		return FJsonValue::CompareEqual(*Expected, *Actual) ? FString() : Path;
+	}
+
 	FString Compact(const FObject& Object)
 	{
 		FString Text;

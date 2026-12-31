@@ -336,6 +336,31 @@ namespace UE::DreamFX::Editor
 		return ScratchGraphs::Inspect(Script, Owner, Context, Result, Error, false, false);
 	}
 
+	bool CompareMaterializedScript(UNiagaraScript& Original, UNiagaraScript& Existing, FString& Error)
+	{
+		const auto A = MakeShared<FJsonObject>();
+		const auto B = MakeShared<FJsonObject>();
+		if (!ReadScriptGraph(Original, TEXT("original"), A, Error)
+			|| !ReadScriptGraph(Existing, TEXT("extracted"), B, Error)) { return false; }
+		for (const auto& Document : { A, B })
+		{
+			const auto& Gaps = Document->GetArrayField(TEXT("gaps"));
+			if (!Gaps.IsEmpty())
+			{
+				Error = TEXT("Cannot verify existing extraction ") + Existing.GetPathName() + TEXT(": ") + Gaps[0]->AsString();
+				return false;
+			}
+		}
+		const FString Mismatch = ScratchGraphs::Difference(A->TryGetField(TEXT("graph")), B->TryGetField(TEXT("graph")));
+		if (!Mismatch.IsEmpty())
+		{
+			Error = Existing.GetPathName() + TEXT(" differs from ") + Original.GetPathName() + TEXT(" at ") + Mismatch
+				+ TEXT(". Preserve both graphs and review the extraction before reusing it.");
+			return false;
+		}
+		return true;
+	}
+
 	bool ReadScratchGraphs(UNiagaraSystem& System, const TSharedRef<FJsonObject>& Result,
 		FString& Error, bool bOutline, bool bLayout)
 	{

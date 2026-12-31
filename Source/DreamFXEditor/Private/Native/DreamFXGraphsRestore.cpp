@@ -603,17 +603,8 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		Document->TryGetStringField(TEXT("owner"), Owner);
 		if (!Inspect(Script, Owner, Reader, RoundTrip, Error, false, false)) { return false; }
 		if (!Reader.Gaps.IsEmpty()) { return Fail(Reader.Gaps[0]->AsString()); }
-		const auto Expected = Document->GetObjectField(TEXT("graph"));
-		const auto Actual = RoundTrip->GetObjectField(TEXT("graph"));
-		for (const auto& FieldPair : Expected->Values)
-		{
-			const FValue Value = Actual->TryGetField(FieldPair.Key);
-			if (!Value || !FJsonValue::CompareEqual(*Value, *FieldPair.Value))
-			{
-				return Fail(Script.GetName() + TEXT(" changed after compile: ") + FieldPair.Key);
-			}
-		}
-		return true;
+		const FString Mismatch = Difference(Document->TryGetField(TEXT("graph")), RoundTrip->TryGetField(TEXT("graph")));
+		return Mismatch.IsEmpty() || Fail(Script.GetName() + TEXT(" changed after compile: ") + Mismatch);
 	}
 }
 

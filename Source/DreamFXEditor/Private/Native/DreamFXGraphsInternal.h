@@ -12,6 +12,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 	inline FValue Json(const FObject& Object) { return MakeShared<FJsonValueObject>(Object); }
 	inline FValue Json(const FString& Text) { return MakeShared<FJsonValueString>(Text); }
 
+	FString Difference(const FValue& Expected, const FValue& Actual, const FString& Path = TEXT("graph"));
 	FString Compact(const FObject& Object);
 	bool Supported(const FString& ClassPath);
 	bool SupportsInterface(const FString& ClassPath);

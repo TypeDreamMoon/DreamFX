@@ -182,6 +182,22 @@ bool FDreamFXRestoreScratchVortex::RunTest(const FString& Parameters)
 		}
 	}
 	TestEqual(TEXT("native wires agree"), Inputs, Original->GetIntegerField(TEXT("edgeCount")));
+	auto* Existing = DuplicateObject<UNiagaraScript>(Candidate, System, TEXT("PreviousExtraction"));
+	if (!Existing || !CompareMaterializedScript(*Candidate, *Existing, Error)) { AddError(Error); return false; }
+	auto Surgeon = FGraphSurgeon::Create(Error);
+	if (!Surgeon) { AddError(Error); return false; }
+	bool bEdited = false;
+	for (UEdGraphNode* Node : Graph.Nodes)
+	{
+		if (auto* Custom = Cast<UNiagaraNodeCustomHlsl>(Node))
+		{
+			Surgeon->SetCustomHlsl(*Custom, TEXT("// unsaved change in original"));
+			bEdited = true;
+		}
+	}
+	TestTrue(TEXT("edited native HLSL"), bEdited);
+	TestFalse(TEXT("stale extraction refused"), CompareMaterializedScript(*Candidate, *Existing, Error));
+	TestTrue(TEXT("drift diagnosed at original field"), Error.Contains(TEXT("CustomHlsl")));
 	return true;
 }
 
