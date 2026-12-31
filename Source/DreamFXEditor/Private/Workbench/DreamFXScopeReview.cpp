@@ -3,15 +3,16 @@
 #include "Dom/JsonObject.h"
 #include "Generation/DreamFXProvenance.h"
 #include "Native/DreamFXNativeService.h"
+#include "Native/DreamFXScopesInternal.h"
 #include "NiagaraSystem.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #include "UObject/Package.h"
+#include "UObject/UObjectGlobals.h"
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Input/SMultiLineEditableTextBox.h"
 #include "Workbench/DreamFXTuning.h"
-#include "Workspace/DreamFXSourceWatcher.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Workbench/DreamFXWorkbenchTheme.h"
 
@@ -386,7 +387,7 @@ namespace UE::DreamFX::Editor
 	void SDreamFXReview::RestoreSource(bool bUndo)
 	{
 		const auto& Receipt = Selection.Receipt;
-		if (!CanPublish() || !Selection.bSource || !Receipt || Selection.bBuildQueued || !Selection.Problem.IsEmpty()) { return; }
+		if (!CanPublish() || !Selection.bSource || !Receipt || Selection.bBuilt || !Selection.Problem.IsEmpty()) { return; }
 		const FString Action = bUndo ? TEXT("undoEdit") : TEXT("redoEdit");
 		if (Receipt->GetStringField(TEXT("nextAction")) != Action) { return; }
 		const auto Request = MakeShared<FJsonObject>();
@@ -402,23 +403,40 @@ namespace UE::DreamFX::Editor
 	void SDreamFXReview::BuildSource()
 	{
 		const auto& Receipt = Selection.Receipt;
-		if (!CanPublish() || !Selection.bSource || !Receipt || !Receipt->GetBoolField(TEXT("needsBuild"))
-			|| Selection.bBuildQueued || !Selection.Problem.IsEmpty()) { return; }
+		if (!CanPublish() || !Selection.bSource || !Selection.Detail || !Receipt || !Receipt->GetBoolField(TEXT("needsBuild"))
+			|| Selection.bBuilt || !Selection.Problem.IsEmpty()) { return; }
 		TGuardValue<bool> Guard(bBusy, true);
+		const FString Scope = Receipt->GetStringField(TEXT("scope"));
+		const FString Revision = Receipt->GetStringField(TEXT("revision"));
+		const FString Package = Receipt->GetStringField(TEXT("package"));
 		const auto Request = MakeShared<FJsonObject>();
-		Request->SetStringField(TEXT("action"), TEXT("readScope"));
-		Request->SetStringField(TEXT("scope"), Receipt->GetStringField(TEXT("scope")));
-		const auto Result = MakeShared<FJsonObject>();
-		if (SendScope(Request, Result))
+		Request->SetStringField(TEXT("source"), Selection.Location);
+		// Use the exact source bytes that contributed to the revision. Reopening the path
+		// after validation could compile a replacement file with a different destination.
+		SourceScopes::FSnapshot State;
+		if (!IsInGameThread() || IsGarbageCollecting() || UE::IsSavingPackage()
+			|| Scope.IsEmpty() || Revision.IsEmpty() || Package.IsEmpty() || !Receipt->GetBoolField(TEXT("sourceWritten"))
+			|| !FPaths::IsSamePath(Receipt->GetStringField(TEXT("source")), Selection.Location)
+			|| Scope != Selection.Detail->GetStringField(TEXT("scope")) || Package != Selection.Detail->GetStringField(TEXT("package"))
+			|| !State.Read(Request, Selection.Problem) || !State.Find(Scope, MakeShared<FJsonObject>(), Selection.Problem)
+			|| !State.ReadOnly.IsEmpty() || State.bBuffer || State.bDirty || State.System != Target
+			|| !FPaths::IsSamePath(State.Source.Path, Selection.Location) || State.Package != Package || State.Revision(Scope) != Revision)
 		{
-			if (Result->HasField(TEXT("diskBlocked")) || Result->GetStringField(TEXT("revision")) != Receipt->GetStringField(TEXT("revision")))
+			if (Selection.Problem.IsEmpty())
 			{
-				Selection.Problem = WB("构建前目标有变，请重新审查。", "Target changed before the build. Review again.").ToString();
+				Selection.Problem = WB("构建前目标有变，请重新审查。", "Target changed before the build. Review again.").ToString()
+					+ TEXT(" ") + State.ReadOnly;
 			}
-			else
+		}
+		else
+		{
+			Selection.bBuilt = FWorkbenchTuning::BuildReviewed(Target.Get(), State.Source, Package, Selection.Problem);
+			Receipt->SetBoolField(TEXT("assetBuilt"), Selection.bBuilt);
+			if (Selection.bBuilt)
 			{
-				FSourceWatcher::QueueFile(Selection.Location, true);
-				Selection.bBuildQueued = true;
+				Receipt->SetBoolField(TEXT("assetSaved"), true);
+				Receipt->SetBoolField(TEXT("needsBuild"), false);
+				Receipt->RemoveField(TEXT("nextAction"));
 			}
 		}
 		Layout();
@@ -470,9 +488,10 @@ namespace UE::DreamFX::Editor
 		auto& T = Skin();
 		if (!Selection.Problem.IsEmpty()) { return Label(WB("操作失败，请查看详情。", "Action failed. Check details."), T.Warning, 9); }
 		if (!Selection.bSource) { return NativeResult(); }
-		if (Selection.bBuildQueued)
+		if (Selection.bBuilt)
 		{
-			return Label(WB("构建已排队，完成后请重新加载。", "Build queued. Reload after it finishes."), T.Muted, 9);
+			return SNew(STextBlock).Tag("BuildComplete").ColorAndOpacity(T.Text).Font(FTheme::Font(10))
+				.Text(WB("资产已构建并保存，请重新加载。", "Asset built and saved. Reload to refresh."));
 		}
 		const bool bUndo = Selection.Receipt->GetStringField(TEXT("nextAction")) == TEXT("undoEdit");
 		auto Actions = SNew(SHorizontalBox);

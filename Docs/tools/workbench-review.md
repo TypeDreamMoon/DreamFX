@@ -55,8 +55,10 @@ the matching file notification to leave time for review.
 a changed backup invalidates the request. Review the failure details and the current file before
 continuing. Changing the system or refreshing its outline ends this local history.
 
-**Build source** rechecks the revision and queues the usual [protected build](build-safety.md).
-Wait for the separate completion result before reloading.
+**Build source** rechecks the exact file, scope, revision, package and loaded system. A changed
+destination, stale dependency or unsaved package blocks the build. The workbench runs a single
+[protected build](build-safety.md) from the reviewed text and waits for the result. Unrelated
+files remain subject to the watcher's normal batching rules. Reload after a successful save.
 
 ## Review an unmanaged system
 
@@ -78,4 +80,6 @@ the bundled sparks sample, checks the live Niagara parameter store and package b
 the fixture and recovery evidence in the isolated host. During the paused Cinder test it temporarily
 disables realtime for the test viewport, seeks backward and checks both Niagara age and the change in
 bright particle pixels. This simulates reduced viewport rendering without changing editor preferences
-or moving focus to another application.
+or moving focus to another application. The source build test also changes the destination after
+review, introduces an unsaved edit and verifies that a pending bulk batch stays deferred when the
+author builds a different system.

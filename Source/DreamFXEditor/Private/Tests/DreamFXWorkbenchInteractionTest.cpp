@@ -9,6 +9,11 @@
 #include "Interfaces/IPluginManager.h"
 #include "Misc/PackageName.h"
 #include "Misc/SecureHash.h"
+#include "Misc/ScopeExit.h"
+#include "Settings/DreamFXEditorSettings.h"
+#include "UObject/ObjectSaveContext.h"
+#include "Workspace/DreamFXOwnWriteLedger.h"
+#include "Workspace/DreamFXSourceWatcher.h"
 #include "Native/DreamFXNativeService.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraEmitterHandle.h"
@@ -365,6 +370,7 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 				Test.TestTrue(TEXT("backup exists"), FPaths::FileExists(Backup));
 				Test.TestFalse(TEXT("same preview cannot overwrite newer source"), Session.Apply(Original.Get(), Backup, Error));
 			}
+			if (Index == 1 && !CheckReviewedBuild()) { return Fail(TEXT("single-file review build failed")); }
 			if (Index == Catalog.Num() - 1 && !CheckNativeReview(Stage.ToSharedRef()))
 			{
 				const auto Details = StaticCastSharedPtr<SMultiLineEditableTextBox>(Find(Window, TEXT("ScopeDetails"), true));
@@ -441,6 +447,89 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 			return Click(TEXT("Reload")) && !Shown(TEXT("RedoSource"))
 				&& CheckScope(TEXT("SourceOutline"), TEXT("/user/Size"), TEXT("float Size = 7.0"))
 				&& Click(TEXT("CloseReview"));
+		}
+
+		// The opt-in host owns both systems. Queue a real second source plus already-removed
+		// paths to exercise the watcher's bulk threshold without creating more systems.
+		bool CheckBuildIsolation(const FString& OtherFile, TFunctionRef<bool()> Build)
+		{
+			const int32 Limit = GetDefault<UDreamFXEditorSettings>()->BulkRebuildThreshold;
+			if (Limit < 1 || Limit > 1024 || !FPaths::FileExists(OtherFile)) { return false; }
+			int32 SelectedSaves = 0, OtherSaves = 0;
+			const FDelegateHandle Observer = UPackage::PackageSavedWithContextEvent.AddLambda(
+				[&](const FString&, UPackage* Package, FObjectPostSaveContext)
+				{
+					if (Package == Original->GetOutermost()) { ++SelectedSaves; }
+					else if (Package && Package->GetName().EndsWith(RunId)) { ++OtherSaves; }
+				});
+			ON_SCOPE_EXIT { UPackage::PackageSavedWithContextEvent.Remove(Observer); };
+			FSourceWatcher::QueueFile(OtherFile, false);
+			for (int32 I = 0; I < Limit; ++I)
+			{
+				FSourceWatcher::QueueFile(OtherFile + FString::Printf(TEXT(".%d.removed.dfe"), I), false);
+			}
+			Test.AddExpectedMessagePlain(TEXT("source file(s) changed at once. Not building automatically"), ELogVerbosity::Display,
+				EAutomationExpectedMessageFlags::Contains, 0);
+			const bool bBuilt = Build();
+			Test.TestTrue(TEXT("explicit build saved only the selected package immediately"), SelectedSaves == 1 && OtherSaves == 0);
+			// A first pass can observe new directory events and restart the debounce interval.
+			FSourceWatcher::FlushPending();
+			FSourceWatcher::FlushPending();
+			return bBuilt && SelectedSaves == 1 && OtherSaves == 0;
+		}
+
+		bool CheckReviewedBuild()
+		{
+			if (!Click(TEXT("Review"))) { return false; }
+			UPackage* Package = Original->GetOutermost();
+			const FString File = FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension());
+			const FMD5Hash Before = FMD5Hash::HashFile(*File);
+			if (!Before.IsValid() || Package->IsDirty()) { return false; }
+			auto Publish = [&]
+			{
+				return Click(TEXT("Reload")) && CheckScope(TEXT("SourceOutline"), TEXT("/user/Size"), TEXT("float Size = 8.0"))
+					&& EnterValue(TEXT("9.25")) && Click(TEXT("PublishValue")) && Shown(TEXT("BuildSource"));
+			};
+			auto ReplaceFixture = [&](FReviewedSource& Reviewed, const FString& Text)
+			{
+				const FString Backup = FPaths::ProjectSavedDir() / TEXT("DreamFX/Workbench") /
+					(FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT(".dfs.bak"));
+				FString Error;
+				if (!Reviewed.Save(Text, Backup, Error) || !Reviewed.Load(Session.Source.Path, Error) ||
+					!Reviewed.Text.Equals(Text, ESearchCase::CaseSensitive)) { Test.AddError(Error); return false; }
+				FSourceWatcher::IgnoreOwnWrite(Reviewed.Path, FOwnWriteLedger::HashBytes(Reviewed.Bytes));
+				return true;
+			};
+			FReviewedSource Edited;
+			FString Error;
+			const FString OtherName = TEXT("NS_Redirected_") + RunId;
+			const FString Redirect = TEXT("/Game/Effects/") + OtherName;
+			if (FindPackage(nullptr, *Redirect) || FPackageName::DoesPackageExist(Redirect)
+				|| !Publish() || !Edited.Load(Session.Source.Path, Error)) { return false; }
+			const FString Changed = Edited.Text.Replace(*Original->GetName(), *OtherName, ESearchCase::CaseSensitive);
+			if (Changed == Edited.Text || !ReplaceFixture(Edited, Changed) || !Click(TEXT("BuildSource"))) { return false; }
+			Test.TestTrue(TEXT("changed destination rejected"), !Shown(TEXT("BuildComplete")) && !Shown(TEXT("BuildSource"))
+				&& !FindPackage(nullptr, *Redirect) && !FPackageName::DoesPackageExist(Redirect)
+				&& Edited.IsCurrent() && !Package->IsDirty() && FMD5Hash::HashFile(*File) == Before);
+			if (!ReplaceFixture(Edited, Session.Source.Text) || !Publish() || !Edited.Load(Session.Source.Path, Error)
+				|| Package->IsDirty()) { return false; }
+			Package->SetDirtyFlag(true);
+			const bool bClicked = Click(TEXT("BuildSource"));
+			Test.TestTrue(TEXT("unsaved target blocks build and stays dirty"), bClicked && Package->IsDirty()
+				&& !Shown(TEXT("BuildComplete")) && !Shown(TEXT("BuildSource")) && FMD5Hash::HashFile(*File) == Before);
+			Package->SetDirtyFlag(false);
+			if (!ReplaceFixture(Edited, Session.Source.Text) || !Publish()) { return false; }
+			const FString Other = FDreamFXPaths::GetProjectSourceDirectory() / TEXT("Effects") /
+				(FWorkbenchTemplates::All()[0].Name + TEXT("_") + RunId + TEXT(".dfs"));
+			if (!CheckBuildIsolation(Other, [&]{ return Click(TEXT("BuildSource")) && Shown(TEXT("BuildComplete")); }))
+			{
+				const auto Details = StaticCastSharedPtr<SMultiLineEditableTextBox>(Find(Window, TEXT("ScopeDetails"), true));
+				if (Details) { Test.AddError(Details->GetText().ToString()); }
+				return false;
+			}
+			const auto Size = FNiagaraVariable(FNiagaraTypeDefinition::GetFloatDef(), TEXT("User.Size"));
+			return !Package->IsDirty() && Original->GetExposedParameters().GetParameterValue<float>(Size) == 9.25f
+				&& Click(TEXT("Reload")) && Click(TEXT("CloseReview"));
 		}
 
 		// Check the Niagara parameter store directly, independent of the displayed review.

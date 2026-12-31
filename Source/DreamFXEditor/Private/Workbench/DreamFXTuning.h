@@ -31,6 +31,9 @@ namespace UE::DreamFX::Editor
 		bool Rewrite(FString& Text, FString& Error) const;
 		bool Apply(UNiagaraSystem* System, FString& Backup, FString& Error) const;
 
+		/** One synchronous protected build. Never authorize or drain the file watcher's pending batch. */
+		static bool BuildReviewed(UNiagaraSystem* System, const FReviewedSource& Reviewed, const FString& Package, FString& Error);
+
 	private:
 		FString DigestAtOpen;
 		TWeakObjectPtr<UNiagaraSystem> Original;

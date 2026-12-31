@@ -165,6 +165,47 @@ namespace UE::DreamFX::Editor
 		return true;
 	}
 
+	bool FWorkbenchTuning::BuildReviewed(UNiagaraSystem* System, const FReviewedSource& Reviewed, const FString& Package, FString& Error)
+	{
+		Error.Reset();
+		FDocument Document;
+		FDiagnosticSink Diagnostics;
+		if (!FParser::ParseText(Reviewed.Text, Reviewed.Path, Document, Diagnostics))
+		{
+			Error = Diagnostics.FormatAll();
+			return false;
+		}
+
+		FString Mount, Why;
+		FString RelativeName = Document.Name;
+		RelativeName.RemoveFromStart(TEXT("/"));
+		if (!IsValid(System) || Document.Kind != EDocumentKind::System || Package.IsEmpty()
+			|| !FDreamFXPaths::ResolveRootMountPoint(Document.Root, Mount, Why) || (Mount / RelativeName) != Package
+			|| Package != System->GetOutermost()->GetName() || FDreamFXPaths::ToObjectPath(Package) != System->GetPathName()
+			|| !FProvenance::IsSourceLocationCurrent(System, Reviewed.Path) || !Reviewed.IsCurrent()
+			|| System->GetOutermost()->IsDirty())
+		{
+			Error = TEXT("Source or destination changed, or the system has unsaved edits. Review again. ") + Why;
+			return false;
+		}
+		FGenerateOptions Options;
+		Options.bSave = true;
+		Options.bForce = true;
+		Options.bStrictVersions = true;
+		const FGenerateResult Built = FGenerator::Generate(Document, Options, Diagnostics);
+		if (!Built.bSucceeded || Built.bSkipped || Diagnostics.HasErrors() || Built.System != System || Built.AssetPath != Package)
+		{
+			Error = TEXT("The reviewed system build failed. ") + Diagnostics.FormatAll();
+			return false;
+		}
+		if (!Reviewed.IsCurrent() || !IsValid(System) || System->GetOutermost()->IsDirty())
+		{
+			Error = TEXT("The reviewed build finished but the source or asset changed during compilation. Inspect both before continuing.");
+			return false;
+		}
+		return true;
+	}
+
 	bool FWorkbenchTuning::Apply(UNiagaraSystem* System, FString& Backup, FString& Error) const
 	{
 		Backup.Reset();

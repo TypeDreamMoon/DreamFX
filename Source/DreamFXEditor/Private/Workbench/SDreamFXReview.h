@@ -66,7 +66,7 @@ namespace UE::DreamFX::Editor
 			bool bNativeTransaction = false;
 			TSharedPtr<FJsonObject> Proposal;
 			TSharedPtr<FJsonObject> Receipt;
-			bool bBuildQueued = false;
+			bool bBuilt = false;
 		};
 		TWeakPtr<FWorkbenchTuning> Tuning;
 		bool bBusy = false;
