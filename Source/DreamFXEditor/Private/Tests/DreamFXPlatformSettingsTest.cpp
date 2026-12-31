@@ -6,11 +6,13 @@
 #include "Decompiler/DreamFXDecompiler.h"
 #include "DreamFXParser.h"
 #include "Generation/DreamFXGenerator.h"
+#include "NiagaraEffectType.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraSystem.h"
 #include "Schema/DreamFXSettings.h"
 #include "UObject/GCObjectScopeGuard.h"
+#include "UObject/UnrealType.h"
 
 namespace UE::DreamFX::Editor::RoundTripRegression
 {
@@ -136,6 +138,104 @@ System(Name="Unused", Root="Game") {
 }
 
 #if UE_VERSION_OLDER_THAN(5, 9, 0)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXScalabilitySettings,
+	"DreamFX.Native.Settings.Scalability",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXScalabilitySettings::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	using namespace UE::DreamFX::Editor::RoundTripRegression;
+	for (const TCHAR* Invalid : {
+		TEXT("ScalabilityOverrides=\"[]\";"),
+		TEXT("ScalabilityOverrides=[emitterOverride()];"),
+		TEXT("ScalabilityOverrides=[systemOverride(MaxInstances=1.25)];"),
+		TEXT("ScalabilityOverrides=[systemOverride(MaxDistance=true)];"),
+		TEXT("ScalabilityOverrides=[systemOverride(VisibilityCulling=visibility(Unknown=true))];"),
+		TEXT("ScalabilityOverrides=[systemOverride(CullProxyMode=Missing)];"),
+		TEXT("ScalabilityOverrides=[systemOverride(BudgetScaling=budget(MaxDistanceScaleByGlobalBudgetUse=ramp(StartX=bad)))];") })
+	{
+		if (!PlatformSettings::Reject(*this, Invalid)) { return false; }
+	}
+
+	UNiagaraSystem* Original = Build(*this, TEXT(R"(
+System(Name="Unused", Root="Game") {
+    Settings = {
+        OverrideScalabilitySettings=false;
+        OverrideAllowCullingForLocalPlayers=false;
+        AllowCullingForLocalPlayersOverride=true;
+        ScalabilityOverrides=[
+            systemOverride(
+                Platforms=platform(QualityLevelMask=3), OverrideDistanceSettings=true,
+                CullByDistance=false, MaxDistance=654.25, MaxInstances=123, MaxSystemInstances=44,
+                VisibilityCulling=visibility(CullWhenNotRendered=false, MaxTimeWithoutRender=5.25),
+                BudgetScaling=budget(MaxDistanceScaleByGlobalBudgetUse=ramp(EndY=0.125),MaxGlobalBudgetUsage=0.75),
+                CullProxyMode=Instanced_Rendered, MaxSystemProxies=19),
+            systemOverride(Platforms=platform(QualityLevelMask=28), MaxDistance=77.0)
+        ];
+    }
+    Emitter E {
+        Settings = {
+            ScalabilityOverrides=[
+                emitterOverride(Platforms=platform(QualityLevelMask=15), OverrideSpawnCountScale=true,
+                    ScaleSpawnCount=false, SpawnCountScale=0.375),
+                emitterOverride(Platforms=platform(QualityLevelMask=16), ScaleSpawnCount=true, SpawnCountScale=0.625)
+            ];
+        }
+    }
+})"));
+	if (!TestNotNull(TEXT("valid override records recover"), Original)) { return false; }
+	FGCObjectScopeGuard OriginalGuard(Original);
+	const auto First = Export(*this, Original);
+	UNiagaraSystem* Mirror = Build(*this, First.Source);
+	if (!TestNotNull(TEXT("fresh override target"), Mirror)) { return false; }
+	FGCObjectScopeGuard MirrorGuard(Mirror);
+	TestFalse(TEXT("system override stays disabled"), Mirror->GetOverrideScalabilitySettings());
+	const auto* Culling = FindFProperty<FBoolProperty>(Mirror->GetClass(), TEXT("bAllowCullingForLocalPlayersOverride"));
+	if (!TestNotNull(TEXT("culling switch"), Culling)) { return false; }
+	TestTrue(TEXT("disabled local player value retained"), Culling->GetPropertyValue_InContainer(Mirror));
+	const auto& System = Mirror->GetSystemScalabilityOverrides().Overrides;
+	if (!TestEqual(TEXT("system list length"), System.Num(), 2)) { return false; }
+	TestEqual(TEXT("first mask"), System[0].Platforms.QualityLevelMask, 3);
+	TestEqual(TEXT("second mask"), System[1].Platforms.QualityLevelMask, 28);
+	TestTrue(TEXT("first distance override enabled"), System[0].bOverrideDistanceSettings != 0);
+	TestFalse(TEXT("distance culling disabled"), System[0].bCullByDistance != 0);
+	TestEqual(TEXT("distance survives"), System[0].MaxDistance, 654.25f);
+	TestEqual(TEXT("inactive instance limit"), System[0].MaxInstances, 123);
+	TestEqual(TEXT("inactive system limit"), System[0].MaxSystemInstances, 44);
+	TestEqual(TEXT("visibility threshold"), System[0].VisibilityCulling.MaxTimeWithoutRender, 5.25f);
+	TestTrue(TEXT("unapplied proxy mode"), System[0].CullProxyMode == ENiagaraCullProxyMode::Instanced_Rendered);
+	TestEqual(TEXT("proxy limit"), System[0].MaxSystemProxies, 19);
+	const auto& Ramp = System[0].BudgetScaling.MaxDistanceScaleByGlobalBudgetUse;
+	TestEqual(TEXT("owning budget constructor provides start point"), Ramp.StartX, 0.5f);
+	TestEqual(TEXT("inactive ramp end survives"), Ramp.EndY, 0.125f);
+	TestEqual(TEXT("second entry retains its own distance"), System[1].MaxDistance, 77.0f);
+	if (!TestEqual(TEXT("single emitter"), Mirror->GetEmitterHandles().Num(), 1)) { return false; }
+	const auto* Data = Mirror->GetEmitterHandles()[0].GetEmitterData();
+	if (!TestNotNull(TEXT("mirror emitter data"), Data)) { return false; }
+	const auto& Emitter = Data->ScalabilityOverrides.Overrides;
+	if (!TestEqual(TEXT("emitter list length"), Emitter.Num(), 2)) { return false; }
+	TestEqual(TEXT("emitter mask"), Emitter[0].Platforms.QualityLevelMask, 15);
+	TestTrue(TEXT("emitter override on"), Emitter[0].bOverrideSpawnCountScale != 0);
+	TestFalse(TEXT("spawn scaling off"), Emitter[0].bScaleSpawnCount != 0);
+	TestEqual(TEXT("inactive scale retained"), Emitter[0].SpawnCountScale, 0.375f);
+	TestEqual(TEXT("second scale retained"), Emitter[1].SpawnCountScale, 0.625f);
+	const auto Second = Export(*this, Mirror);
+	TArray<FString> Lines;
+	First.Source.ParseIntoArrayLines(Lines);
+	int32 Count = 0;
+	for (const auto& Line : Lines)
+	{
+		if (Line.Contains(TEXT("ScalabilityOverrides = ")))
+		{
+			++Count;
+			TestTrue(TEXT("stable override spelling"), Second.Source.Contains(Line));
+		}
+	}
+	TestEqual(TEXT("separate system and emitter records"), Count, 2);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXInheritedPlatformSettings,
 	"DreamFX.Native.Settings.InheritedPlatform",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)

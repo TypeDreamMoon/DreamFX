@@ -28,6 +28,8 @@ namespace UE::DreamFX::Editor
 			switch (Kind)
 			{
 			case ESettingKind::Bool: return TEXT("bool");
+			case ESettingKind::SystemOverrides: return TEXT("systemOverride[]");
+			case ESettingKind::EmitterOverrides: return TEXT("emitterOverride[]");
 			case ESettingKind::PlatformSet: return TEXT("platform");
 			case ESettingKind::Mask:
 			case ESettingKind::Integer: return TEXT("int32");
@@ -51,6 +53,8 @@ namespace UE::DreamFX::Editor
 			switch (Kind)
 			{
 			case ESettingKind::Bool: return Property->IsA<FBoolProperty>();
+			case ESettingKind::SystemOverrides:
+			case ESettingKind::EmitterOverrides:
 			case ESettingKind::PlatformSet: return SettingsRecords::Matches(Property, Kind);
 			case ESettingKind::Mask:
 			case ESettingKind::Integer: return Property->IsA<FIntProperty>();

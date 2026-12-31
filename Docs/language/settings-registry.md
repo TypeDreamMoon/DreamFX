@@ -101,3 +101,42 @@ Only named, typed arguments listed in the schema's `record` are accepted.
 An unknown member, quoted JSON blob or out-of-range mask cannot enter the
 native importer. These additions are read-only on UE 5.9 and later. The existing
 emitter mask retains its independent write path.
+
+## Scalability overrides
+
+The system and each emitter have separate ordered arrays. Niagara uses the first
+applicable system override, so export preserves source order and masks. On 5.8,
+an array owns the complete list. `[]` explicitly clears it on a native child.
+
+```cpp
+Settings = {
+    OverrideScalabilitySettings = true;
+    OverrideAllowCullingForLocalPlayers = false;
+    AllowCullingForLocalPlayersOverride = true;
+    ScalabilityOverrides = [
+        systemOverride(Platforms = platform(QualityLevelMask = 3),
+            OverrideDistanceSettings = true, CullByDistance = false, MaxDistance = 750.0,
+            VisibilityCulling = visibility(MaxTimeWithoutRender = 4.0),
+            BudgetScaling = budget(MaxDistanceScaleByGlobalBudgetUse = ramp(EndY = 0.25)))
+    ];
+}
+Emitter Motes {
+    Settings = {
+        ScalabilityOverrides = [
+            emitterOverride(Platforms = platform(QualityLevelMask = 3),
+                OverrideSpawnCountScale = true, ScaleSpawnCount = true, SpawnCountScale = 0.5)
+        ];
+    }
+}
+```
+
+Switches and values are independent. The distance value above remains stored
+even though distance culling is off. System records cover distance, effect and
+system instance limits, visibility, budget scaling and cull proxies. Emitter
+records cover spawn count scaling. Omitted arguments use the enclosing native
+record's defaults, including the budget-specific ramp defaults. No active
+machine profile or current quality is baked into the source.
+
+An incompatible record layout prevents a write. UE 5.9 and later expose the
+additional fields for inspection only. Non-default values produce export gaps.
+Use `settingsSchema` to inspect nested argument names before editing a record.

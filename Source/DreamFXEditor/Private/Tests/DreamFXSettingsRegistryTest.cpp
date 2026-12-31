@@ -55,6 +55,11 @@ bool FDreamFXSettingsFieldRegistry::RunTest(const FString& Parameters)
 		{ false, TEXT("PlatformSet"), TEXT("Platforms"), TEXT("platform(QualityLevelMask = 19)") },
 		{ true, TEXT("SupportLargeWorldCoordinates"), TEXT("bSupportLargeWorldCoordinates"), TEXT("false") },
 		{ false, TEXT("Importance"), TEXT("Importance"), TEXT("Critical") },
+		{ true, TEXT("OverrideScalabilitySettings"), TEXT("bOverrideScalabilitySettings"), TEXT("true") },
+		{ true, TEXT("OverrideAllowCullingForLocalPlayers"), TEXT("bOverrideAllowCullingForLocalPlayers"), TEXT("true") },
+		{ true, TEXT("AllowCullingForLocalPlayersOverride"), TEXT("bAllowCullingForLocalPlayersOverride"), TEXT("true") },
+		{ true, TEXT("ScalabilityOverrides"), TEXT("SystemScalabilityOverrides"), TEXT("[systemOverride(MaxInstances = 53)]") },
+		{ false, TEXT("ScalabilityOverrides"), TEXT("ScalabilityOverrides"), TEXT("[emitterOverride(SpawnCountScale = 0.25)]") },
 		{ true, TEXT("OverrideCastShadow"), TEXT("bOverrideCastShadow"), TEXT("true") },
 		{ true, TEXT("CastShadow"), TEXT("bCastShadow"), TEXT("true") },
 #endif
@@ -81,8 +86,9 @@ bool FDreamFXSettingsFieldRegistry::RunTest(const FString& Parameters)
 		if (!TestNotNull(Case.Name, Field)) { continue; }
 		TestTrue(Case.Name, Field->CanExport());
 #if !UE_VERSION_OLDER_THAN(5, 9, 0)
-		if (FString(Case.Name).EndsWith(TEXT("CastShadow")) || Field->Kind == ESettingKind::PlatformSet
-			|| (Case.bSystem && Field->Kind == ESettingKind::Mask))
+		if (FString(Case.Name).EndsWith(TEXT("CastShadow")) || Field->IsRecord()
+			|| (Case.bSystem && (Field->Kind == ESettingKind::Mask || FString(Case.Name).Contains(TEXT("CullingForLocalPlayers"))
+				|| FString(Case.Name) == TEXT("OverrideScalabilitySettings"))))
 		{
 			TestFalse(TEXT("conditional fields remain read-only on newer backends"), Field->CanGenerate());
 			FString Spelling, Why;
@@ -242,7 +248,7 @@ bool FDreamFXSettingsSchema::RunTest(const FString& Parameters)
 	TestTrue(TEXT("old error cleared"), Error.IsEmpty());
 	TestEqual(TEXT("no mapped fields drifted"), Result->GetIntegerField(TEXT("incompatibleMappings")), 0);
 	const auto Counts = Result->GetObjectField(TEXT("counts"));
-	const int32 ReadOnly = UE_VERSION_OLDER_THAN(5, 9, 0) ? 0 : 5;
+	const int32 ReadOnly = UE_VERSION_OLDER_THAN(5, 9, 0) ? 0 : 10;
 	TestEqual(TEXT("read-only fields"), Counts->GetIntegerField(TEXT("readOnly")), ReadOnly);
 	TestEqual(TEXT("both directions"), Counts->GetIntegerField(TEXT("roundTrip")),
 		GetSettingMappings(true).Num() + GetSettingMappings(false).Num() - ReadOnly);
@@ -266,7 +272,7 @@ bool FDreamFXSettingsSchema::RunTest(const FString& Parameters)
 		{
 			TestFalse(*Key, Row->GetBoolField(TEXT("canGenerate")) || Row->GetBoolField(TEXT("canExport")));
 			TestTrue(*Key, Row->HasField(TEXT("reason")));
-			bUnsupported |= Path == TEXT("SystemScalabilityOverrides");
+			bUnsupported |= Path == TEXT("ParameterCollectionOverrides");
 			continue;
 		}
 		const FString Name = Row->GetStringField(TEXT("name"));
@@ -285,7 +291,7 @@ bool FDreamFXSettingsSchema::RunTest(const FString& Parameters)
 	TestTrue(TEXT("handle ownership"), bHandle);
 	TestTrue(TEXT("nested mask"), bMask);
 	TestTrue(TEXT("enum alias"), bAlias);
-	TestTrue(TEXT("complex override stays outside Settings"), bUnsupported);
+	TestTrue(TEXT("reference collection stays outside Settings"), bUnsupported);
 	const FSettingMapping Drifted{TEXT("Bad"), TEXT("WarmupTime"), ESettingOwner::System, ESettingKind::Bool};
 	TestNull(TEXT("wrong reflected type rejected"), Drifted.ResolveProperty(Error));
 	TestFalse(TEXT("type drift has a reason"), Error.IsEmpty());
@@ -373,7 +379,11 @@ bool FDreamFXSettingsImplicitReset::RunTest(const FString& Parameters)
 	const FString File = FPackageName::LongPackageNameToFilename(TEXT("/Game/") + Name, FPackageName::GetAssetPackageExtension());
 	if (!TestFalse(TEXT("unique test target"), IFileManager::Get().FileExists(*File))) { return false; }
 	ON_SCOPE_EXIT { IFileManager::Get().Delete(*File, false, true, true); };
-	const FString Source = FString::Printf(TEXT("System(Name=\"%s\",Root=\"Game\"){ Settings={SupportLargeWorldCoordinates=false;} Emitter E {} }"), *Name);
+	FString Declarations = TEXT("SupportLargeWorldCoordinates=false;");
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
+	Declarations += TEXT("PlatformSet=platform(QualityLevelMask=19);ScalabilityOverrides=[systemOverride(MaxDistance=117.0)];");
+#endif
+	const FString Source = FString::Printf(TEXT("System(Name=\"%s\",Root=\"Game\"){ Settings={%s} Emitter E {} }"), *Name, *Declarations);
 	FGenerateOptions Options;
 	Options.bForce = true;
 	Options.bSave = true;
@@ -384,7 +394,11 @@ bool FDreamFXSettingsImplicitReset::RunTest(const FString& Parameters)
 	const FMD5Hash Before = FMD5Hash::HashFile(*File);
 	AddExpectedError(TEXT("build safety: '.*NS_SettingReset_"), EAutomationExpectedErrorFlags::Contains, 0);
 	AddExpectedError(TEXT("lost \\| system bSupportLargeWorldCoordinates"), EAutomationExpectedErrorFlags::Contains, 0);
-	const FString Removed = Source.Replace(TEXT("SupportLargeWorldCoordinates=false;"), TEXT(""));
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
+	AddExpectedError(TEXT("lost \\| system Platforms"), EAutomationExpectedErrorFlags::Contains, 1);
+	AddExpectedError(TEXT("lost \\| system SystemScalabilityOverrides"), EAutomationExpectedErrorFlags::Contains, 1);
+#endif
+	const FString Removed = Source.Replace(*Declarations, TEXT(""));
 	Diagnostics.Reset();
 	if (!WriteBackIntegration::Build(*this, Removed, Options, Result, Diagnostics, false)) { return false; }
 	TestTrue(TEXT("implicit change requires review"), Diagnostics.FormatAll().Contains(TEXT("DFX8018")));

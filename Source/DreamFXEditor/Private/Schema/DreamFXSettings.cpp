@@ -34,6 +34,10 @@ namespace UE::DreamFX::Editor
 			{ TEXT("SupportLargeWorldCoordinates"), TEXT("bSupportLargeWorldCoordinates"), ESettingOwner::System, ESettingKind::Bool, nullptr, nullptr, ESettingAccess::RoundTrip, true },
 			{ TEXT("QualityLevelMask"), TEXT("Platforms.QualityLevelMask"), ESettingOwner::System, ESettingKind::Mask, nullptr, nullptr, ConditionalAccess, true },
 			{ TEXT("PlatformSet"), TEXT("Platforms"), ESettingOwner::System, ESettingKind::PlatformSet, nullptr, nullptr, ConditionalAccess, true },
+			{ TEXT("OverrideScalabilitySettings"), TEXT("bOverrideScalabilitySettings"), ESettingOwner::System, ESettingKind::Bool, nullptr, nullptr, ConditionalAccess, true },
+			{ TEXT("OverrideAllowCullingForLocalPlayers"), TEXT("bOverrideAllowCullingForLocalPlayers"), ESettingOwner::System, ESettingKind::Bool, nullptr, nullptr, ConditionalAccess, true },
+			{ TEXT("AllowCullingForLocalPlayersOverride"), TEXT("bAllowCullingForLocalPlayersOverride"), ESettingOwner::System, ESettingKind::Bool, nullptr, nullptr, ConditionalAccess, true },
+			{ TEXT("ScalabilityOverrides"), TEXT("SystemScalabilityOverrides"), ESettingOwner::System, ESettingKind::SystemOverrides, nullptr, nullptr, ConditionalAccess, true },
 			{ TEXT("OverrideCastShadow"), TEXT("bOverrideCastShadow"), ESettingOwner::System, ESettingKind::Bool, nullptr, nullptr, ConditionalAccess, true },
 			{ TEXT("CastShadow"), TEXT("bCastShadow"), ESettingOwner::System, ESettingKind::Bool, nullptr, nullptr, ConditionalAccess, true },
 #endif
@@ -59,6 +63,7 @@ namespace UE::DreamFX::Editor
 			{ TEXT("Enabled"), TEXT("bIsEnabled"), ESettingOwner::Handle, ESettingKind::Bool },
 			{ TEXT("QualityLevelMask"), TEXT("Platforms.QualityLevelMask"), ESettingOwner::Emitter, ESettingKind::Mask },
 #if !UE_VERSION_OLDER_THAN(5, 8, 0)
+			{ TEXT("ScalabilityOverrides"), TEXT("ScalabilityOverrides"), ESettingOwner::Emitter, ESettingKind::EmitterOverrides, nullptr, nullptr, ConditionalAccess, true },
 			{ TEXT("PlatformSet"), TEXT("Platforms"), ESettingOwner::Emitter, ESettingKind::PlatformSet, nullptr, nullptr, ConditionalAccess, true },
 #endif
 		};

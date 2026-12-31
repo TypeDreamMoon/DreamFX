@@ -671,6 +671,13 @@ namespace UE::DreamFX::Editor
 					bOk = false;
 					continue;
 				}
+				if (Mapping->IsOverrides() && DeclaredProperties.Contains(Mapping->PropertyName))
+				{
+					Diagnostics.Error(TEXT("DFX3020"), Setting.Location,
+						TEXT("Declare one ScalabilityOverrides array per Settings block."));
+					bOk = false;
+					continue;
+				}
 				if (Mapping->IsPlatform())
 				{
 					if (DeclaredProperties.Contains(TEXT("Platforms")) || DeclaredProperties.Contains(TEXT("Platforms.QualityLevelMask")))

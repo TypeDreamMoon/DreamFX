@@ -59,9 +59,71 @@ namespace UE::DreamFX::Editor::SettingsRecords
 		};
 		const FRecord Platform{ TEXT("NiagaraPlatformSet"), TEXT("platform"), PlatformFields };
 
+		const FMember RampFields[] = {
+			{ TEXT("StartX"), EMember::Float }, { TEXT("StartY"), EMember::Float },
+			{ TEXT("EndX"), EMember::Float }, { TEXT("EndY"), EMember::Float },
+		};
+		const FRecord Ramp{ TEXT("NiagaraLinearRamp"), TEXT("ramp"), RampFields };
+		const FMember BudgetFields[] = {
+			{ TEXT("bCullByGlobalBudget"), EMember::Bool },
+			{ TEXT("bScaleMaxDistanceByGlobalBudgetUse"), EMember::Bool },
+			{ TEXT("bScaleMaxInstanceCountByGlobalBudgetUse"), EMember::Bool },
+			{ TEXT("bScaleSystemInstanceCountByGlobalBudgetUse"), EMember::Bool },
+			{ TEXT("MaxGlobalBudgetUsage"), EMember::Float },
+			{ TEXT("MaxDistanceScaleByGlobalBudgetUse"), EMember::Record, &Ramp },
+			{ TEXT("MaxInstanceCountScaleByGlobalBudgetUse"), EMember::Record, &Ramp },
+			{ TEXT("MaxSystemInstanceCountScaleByGlobalBudgetUse"), EMember::Record, &Ramp },
+		};
+		const FRecord Budget{ TEXT("NiagaraGlobalBudgetScaling"), TEXT("budget"), BudgetFields };
+		const FMember VisibilityFields[] = {
+			{ TEXT("bCullWhenNotRendered"), EMember::Bool },
+			{ TEXT("bCullByViewFrustum"), EMember::Bool },
+			{ TEXT("bAllowPreCullingByViewFrustum"), EMember::Bool },
+			{ TEXT("MaxTimeOutsideViewFrustum"), EMember::Float },
+			{ TEXT("MaxTimeWithoutRender"), EMember::Float },
+		};
+		const FRecord Visibility{ TEXT("NiagaraSystemVisibilityCullingSettings"), TEXT("visibility"), VisibilityFields };
+		const FMember SystemOverrideFields[] = {
+			{ TEXT("Platforms"), EMember::Record, &Platform },
+			{ TEXT("bOverrideDistanceSettings"), EMember::Bool },
+			{ TEXT("bCullByDistance"), EMember::Bool }, { TEXT("MaxDistance"), EMember::Float },
+			{ TEXT("bOverrideInstanceCountSettings"), EMember::Bool },
+			{ TEXT("bCullMaxInstanceCount"), EMember::Bool }, { TEXT("MaxInstances"), EMember::Int },
+			{ TEXT("bOverridePerSystemInstanceCountSettings"), EMember::Bool },
+			{ TEXT("bCullPerSystemMaxInstanceCount"), EMember::Bool }, { TEXT("MaxSystemInstances"), EMember::Int },
+			{ TEXT("bOverrideVisibilitySettings"), EMember::Bool },
+			{ TEXT("VisibilityCulling"), EMember::Record, &Visibility },
+			{ TEXT("bOverrideGlobalBudgetScalingSettings"), EMember::Bool },
+			{ TEXT("BudgetScaling"), EMember::Record, &Budget },
+			{ TEXT("bOverrideCullProxySettings"), EMember::Bool },
+			{ TEXT("CullProxyMode"), EMember::Enum, nullptr, TEXT("ENiagaraCullProxyMode") },
+			{ TEXT("MaxSystemProxies"), EMember::Int },
+		};
+		const FRecord SystemOverride{ TEXT("NiagaraSystemScalabilityOverride"), TEXT("systemOverride"), SystemOverrideFields };
+		const FMember EmitterOverrideFields[] = {
+			{ TEXT("Platforms"), EMember::Record, &Platform },
+			{ TEXT("bOverrideSpawnCountScale"), EMember::Bool },
+			{ TEXT("bScaleSpawnCount"), EMember::Bool },
+			{ TEXT("SpawnCountScale"), EMember::Float },
+		};
+		const FRecord EmitterOverride{ TEXT("NiagaraEmitterScalabilityOverride"), TEXT("emitterOverride"), EmitterOverrideFields };
+
+		// Niagara wraps each ordered array in a one-field structure. Validate its shape
+		// as well as the element, but present the language with the array directly.
+		const FMember SystemListFields[] = { { TEXT("Overrides"), EMember::Array, &SystemOverride } };
+		const FRecord SystemList{ TEXT("NiagaraSystemScalabilityOverrides"), TEXT(""), SystemListFields };
+		const FMember EmitterListFields[] = { { TEXT("Overrides"), EMember::Array, &EmitterOverride } };
+		const FRecord EmitterList{ TEXT("NiagaraEmitterScalabilityOverrides"), TEXT(""), EmitterListFields };
+
 		const FRecord* Spec(ESettingKind Kind)
 		{
-			return Kind == ESettingKind::PlatformSet ? &Platform : nullptr;
+			switch (Kind)
+			{
+			case ESettingKind::PlatformSet: return &Platform;
+			case ESettingKind::SystemOverrides: return &SystemList;
+			case ESettingKind::EmitterOverrides: return &EmitterList;
+			default: return nullptr;
+			}
 		}
 
 		const UScriptStruct* ChildType(const FProperty* Property, EMember Kind)
@@ -372,7 +434,8 @@ namespace UE::DreamFX::Editor::SettingsRecords
 	{
 		if (const FRecord* Record = Spec(Field.Kind))
 		{
-			Row->SetObjectField(TEXT("record"), DescribeRecord(*Record));
+			Row->SetObjectField(TEXT("record"), DescribeRecord(Field.IsOverrides() ? *Record->Members[0].Child : *Record));
+			Row->SetBoolField(TEXT("array"), Field.IsOverrides());
 		}
 		if (Field.Kind == ESettingKind::PlatformSet || Field.Kind == ESettingKind::Mask)
 		{
@@ -387,7 +450,18 @@ namespace UE::DreamFX::Editor::SettingsRecords
 		if (!Property || !Record || !Field.CanGenerate()) { return false; }
 		const auto* Type = ChildType(Property, EMember::Record);
 		const auto Object = Defaults(Type);
-		if (!LowerRecord(*Record, Type, Source, Object, Error)) { return false; }
+		if (!Object) { Error = TEXT("missing structure defaults"); return false; }
+		if (Field.IsOverrides())
+		{
+			TSharedPtr<FJsonValue> List;
+			if (!LowerMember(Record->Members[0], Type->FindPropertyByName(TEXT("Overrides")), Source, List, Error))
+			{
+				if (Error.IsEmpty()) { Error = TEXT("expected a typed array of overrides"); }
+				return false;
+			}
+			Object->SetField(TEXT("overrides"), List);
+		}
+		else if (!LowerRecord(*Record, Type, Source, Object, Error)) { return false; }
 		Out = MakeShared<FJsonValueObject>(Object);
 		return true;
 	}
@@ -398,7 +472,19 @@ namespace UE::DreamFX::Editor::SettingsRecords
 		const FRecord* Record = Spec(Field.Kind);
 		if (!Property || !Record) { return false; }
 		const auto* Type = ChildType(Property, EMember::Record);
-		if (!Value || Value->Type != EJson::Object) { Error = TEXT("expected a platform structure"); return false; }
+		if (!Value || Value->Type != EJson::Object) { Error = TEXT("expected a structure"); return false; }
+		if (Field.IsOverrides())
+		{
+			const auto Object = Value->AsObject();
+			const auto* Inner = ChildType(Type->FindPropertyByName(TEXT("Overrides")), EMember::Array);
+			if (!Object || Object->Values.Num() != 1 || !RenderArray(*Record->Members[0].Child, Inner,
+				Object->TryGetField(TEXT("overrides")), Out, Error))
+			{
+				if (Error.IsEmpty()) { Error = TEXT("incomplete or unknown override container"); }
+				return false;
+			}
+			return true;
+		}
 		return RenderRecord(*Record, Type, Value->AsObject(), Defaults(Type), Out, Error);
 	}
 
