@@ -101,7 +101,10 @@ bool FDreamFXSettingsFieldRegistry::RunTest(const FString& Parameters)
 		{
 			AddError(Diagnostics.FormatAll()); continue;
 		}
-		const FPropertyEntry& Entry = Case.bSystem ? Document.Settings[0] : Document.Emitters[0].Settings[0];
+		if (!TestEqual(TEXT("one fixture emitter"), Document.Emitters.Num(), 1)) { continue; }
+		const auto& Entries = Case.bSystem ? Document.Settings : Document.Emitters[0].Settings;
+		if (!TestEqual(Case.Name, Entries.Num(), 1)) { continue; }
+		const FPropertyEntry& Entry = Entries[0];
 		TSharedPtr<FJsonValue> Value;
 		if (!TestTrue(Case.Name, LowerDeclaredPropertyToJson(Entry, Case.bSystem, Document.Root, nullptr, Value))) { continue; }
 		FString Spelling, Why;
@@ -195,7 +198,16 @@ bool FDreamFXSettingsParentReset::RunTest(const FString& Parameters)
 	if (!TestNotNull(TEXT("child"), Changed.System)) { return false; }
 	FGCObjectScopeGuard ChildGuard(Changed.System);
 	const FDecompileResult First = RoundTripRegression::Export(*this, Changed.System);
-	TestTrue(TEXT("child default overrides parent seed"), First.Source.Contains(TEXT("RandomSeed = 0;")));
+	// A system seed of zero can mask a missing child override in a text search. Rebuild
+	// the export under a fresh name and inspect the native child itself.
+	UNiagaraSystem* Mirror = RoundTripRegression::Build(*this, First.Source);
+	if (!TestNotNull(TEXT("native mirror"), Mirror)
+		|| !TestEqual(TEXT("one native child"), Mirror->GetEmitterHandles().Num(), 1)) { return false; }
+	FGCObjectScopeGuard MirrorGuard(Mirror);
+	const auto* MirrorData = Mirror->GetEmitterHandles()[0].GetEmitterData();
+	if (!TestNotNull(TEXT("native mirror data"), MirrorData)) { return false; }
+	TestTrue(TEXT("mirror keeps the native parent"), MirrorData->GetParent().Emitter == Parent);
+	TestEqual(TEXT("child default overrides parent seed"), MirrorData->RandomSeed, 0);
 	const FGenerateResult Reset = Build(*this, SourceText(Name, Parent->GetPathName(), FString(), Version));
 	if (!TestNotNull(TEXT("rebuilt child"), Reset.System) ||
 		!TestEqual(TEXT("one reset emitter"), Reset.System->GetEmitterHandles().Num(), 1)) { return false; }
@@ -205,6 +217,7 @@ bool FDreamFXSettingsParentReset::RunTest(const FString& Parameters)
 	TestEqual(TEXT("parent remains unchanged"), Parent->GetLatestEmitterData()->RandomSeed, 83);
 	return true;
 }
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXSettingsSchema,
 	"DreamFX.Native.Settings.Schema",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
