@@ -14,6 +14,7 @@ class STextBlock;
 namespace UE::DreamFX::Editor
 {
 	class SDreamFXPreview;
+	class SDreamFXReview;
 
 	class SDreamFXWorkbench final : public SCompoundWidget
 	{
@@ -57,6 +58,8 @@ namespace UE::DreamFX::Editor
 		TStrongObjectPtr<UNiagaraSystem> Original;
 		TSharedPtr<FWorkbenchTuning> Tuning = MakeShared<FWorkbenchTuning>();
 		TSharedPtr<SDreamFXPreview> Preview;
+		TSharedPtr<SDreamFXReview> Review;
+		bool bReview = false;
 		TSharedPtr<SScrollBox> Rows;
 		TSharedPtr<SEditableTextBox> Name;
 		TSharedPtr<SEditableTextBox> Filter;

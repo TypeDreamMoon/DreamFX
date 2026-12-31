@@ -13,6 +13,7 @@
 #include "SourceFiles/DreamFXPaths.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Input/SMultiLineEditableTextBox.h"
 #include "Widgets/Input/SSpinBox.h"
 #include "Widgets/SWindow.h"
 #include "Widgets/Text/STextBlock.h"
@@ -91,6 +92,17 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 				if (!Click(TEXT("Language"))) { return Fail(TEXT("language restore failed")); }
 				const auto Restored = Find(Window, TEXT("Language"));
 				Test.TestTrue(TEXT("language restored"), Restored && Caption(Restored.ToSharedRef()) == Before);
+				if (Index == 0)
+				{
+					if (!Click(TEXT("Review")) || !Click(TEXT("Capabilities"))) { return Fail(TEXT("review controls missing")); }
+					const auto Details = StaticCastSharedPtr<SMultiLineEditableTextBox>(Find(Window, TEXT("CheckDetails"), true));
+					if (!Details) { return Fail(TEXT("missing capability report")); }
+					const FString Evidence = Details->GetText().ToString();
+					Test.TestTrue(TEXT("live backend report"), Evidence.Contains(TEXT("engineVersion")) &&
+						Evidence.Contains(TEXT("backend")) && Evidence.Contains(TEXT("reflection")));
+					Test.TestTrue(TEXT("review replaces only the inspector"), !Shown(TEXT("Filter")) && Shown(TEXT("Preview")));
+					if (!Click(TEXT("CloseReview"))) { return Fail(TEXT("cannot return to parameters")); }
+				}
 				if (!Click(TEXT("Solo"))) { return Fail(TEXT("solo control missing")); }
 				return Next(EPhase::Solo);
 			}
