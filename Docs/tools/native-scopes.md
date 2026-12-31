@@ -65,3 +65,24 @@ does not verify GPU shaders or the rendered appearance.
 
 `DreamFX.Native.Scopes.Draft` exercises an isolated, already dirty copy, invalid
 values, a stale request, altered selection, duplicate delivery and draft readback.
+
+## Apply one explicit native transaction
+
+For an in-memory edit of the actual asset, specify `target: "native"` on **both**
+the preview and apply requests. This is limited to an existing, fully loaded,
+writable, CPU-only `/Game/` system in an idle editor. The package must have a
+single asset and no existing unsaved edits. Open it in Niagara with rapid
+iteration enabled and wait for the VM to be current. Source-owned assets,
+commandlets, PIE, nested transactions and baked rapid iteration are refused.
+
+The apply step repeats the draft checks, checks the same editor instance,
+modifies only the script stores in a scoped Undo transaction and compares the
+other inspected rows. It returns `transactionId`, the updated `revision` and
+`pendingSave`. Use the editor's Undo and Redo controls and read again after either
+operation. The service never undoes an arbitrary previous transaction.
+A verification failure restores only values still owned by the operation.
+If restoration cannot be proved, inspect the unsaved system before proceeding.
+
+Run `DreamFX.Native.Scopes.Transaction` in an isolated editor test host. It uses
+a unique temporary project package and checks that its own transaction ID is
+on top before invoking Undo or Redo.

@@ -1,5 +1,6 @@
 #include "Native/DreamFXNativeSnapshot.h"
 
+#include "Diff/DreamFXLossReview.h"
 #include "EdGraph/EdGraphPin.h"
 #include "Generation/DreamFXProvenance.h"
 #include "Misc/PackageName.h"
@@ -143,16 +144,20 @@ namespace UE::DreamFX::Editor::NativeScopes
 			FString Filename, FileHash;
 			if (FPackageName::DoesPackageExist(Package->GetName(), &Filename))
 			{
-				const FMD5Hash Hash = FMD5Hash::HashFile(*Filename);
-				if (Hash.IsValid()) { FileHash = LexToString(Hash); }
+				TArray<FLossReview::FFile> Files;
+				if (FLossReview::ReadPackage(Filename, Files))
+				{
+					for (const FLossReview::FFile& File : Files) { FileHash += File.Extension + File.Sha1; }
+				}
 			}
-			State += Package->GetName() + TEXT(":") + FileHash + (Package->IsDirty() ? TEXT(":1") : TEXT(":0"));
+			State += Package->GetName() + TEXT(":") + FileHash;
 			if (Package == Snapshot.System->GetOutermost())
 			{
 				Snapshot.Filename = Filename;
 				Snapshot.FileDigest = FileHash;
 				return;
 			}
+			State += Package->IsDirty() ? TEXT(":1") : TEXT(":0");
 			Snapshot.Dependencies.Add(MakeShared<FJsonValueString>(Package->GetName()));
 			if (Package->IsDirty() || FileHash.IsEmpty()) { Block(TEXT("Unsaved or unavailable dependency: ") + Package->GetName()); }
 		}
@@ -271,6 +276,7 @@ namespace UE::DreamFX::Editor::NativeScopes
 			const FString Path = Owner + TEXT("/stack/") + Usage + TEXT("-") + Script->GetUsageId().ToString();
 			const FObject Detail = Add(Path, Event ? TEXT("event") : Stage ? TEXT("stage") : TEXT("stack"),
 				Event ? Event->SourceEventName.ToString() : Stage ? Stage->SimulationStageName.ToString() : Usage).Detail;
+			Snapshot.Entries.Last().StackScript = Script;
 			Detail->SetStringField(TEXT("usage"), Usage);
 			Detail->SetStringField(TEXT("usageId"), Script->GetUsageId().ToString());
 			if (Event)
@@ -415,6 +421,8 @@ namespace UE::DreamFX::Editor::NativeScopes
 		Reader.Stack(TEXT("system"), System->GetSystemSpawnScript(), TEXT("Constants."), false);
 		Reader.Stack(TEXT("system"), System->GetSystemUpdateScript(), TEXT("Constants."), false);
 		for (const FNiagaraEmitterHandle& Handle : System->GetEmitterHandles()) { Reader.Emitter(Handle); }
+		Context = Digest(Reader.State);
+		Reader.State = Context + (bDirty ? TEXT(":1") : TEXT(":0"));
 		TSet<FString> Paths;
 		for (const FEntry& Entry : Entries)
 		{

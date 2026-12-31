@@ -2,6 +2,7 @@
 
 #include "Adapter/DreamFXNiagaraAdapter.h"
 #include "Internationalization/Regex.h"
+#include "Native/DreamFXNativeTransaction.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraScript.h"
@@ -177,7 +178,10 @@ namespace UE::DreamFX::Editor::NativeScopes
 			Error = TEXT("Invalid edit target.");
 			return false;
 		}
-		if (Target != TEXT("transient")) { Error = TEXT("Unsupported edit target."); return false; }
+		const bool bNative = Target == TEXT("native");
+		if (!bNative && Target != TEXT("transient")) { Error = TEXT("Unsupported edit target."); return false; }
+		FString EditorIdentity;
+		if (bNative && !CanTransact(Snapshot, EditorIdentity, Error)) { return false; }
 		const FString Previous = Entry.Detail->GetStringField(TEXT("value"));
 		FVector3f Before, After;
 		FGravity Gravity;
@@ -190,7 +194,7 @@ namespace UE::DreamFX::Editor::NativeScopes
 		}
 		static TMap<FString, FReview> Reviews;
 		const FString Asset = Snapshot.System->GetPathName();
-		const FString Binding = Digest(Revision + Target + Value);
+		const FString Binding = Digest(Revision + EditorIdentity + Target + Value);
 		FString ReviewId;
 		if (bApply)
 		{
@@ -226,6 +230,8 @@ namespace UE::DreamFX::Editor::NativeScopes
 			Result->SetStringField(TEXT("reviewId"), Review.Id);
 			return true;
 		}
+
+		if (bNative) { return Apply(Snapshot, Entry, Gravity.Scripts, Before, After, EditorIdentity, Result, Error); }
 
 		// Keep the latest applied draft inspectable without creating a package on disk.
 		static TStrongObjectPtr<UNiagaraSystem> LastDraft;

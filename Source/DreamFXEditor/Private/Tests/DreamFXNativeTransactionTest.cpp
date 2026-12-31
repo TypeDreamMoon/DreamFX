@@ -1,0 +1,111 @@
+#include "Misc/AutomationTest.h"
+
+#if WITH_AUTOMATION_TESTS
+
+#include "Adapter/DreamFXNiagaraAdapter.h"
+#include "Editor.h"
+#include "Editor/Transactor.h"
+#include "Generation/DreamFXProvenance.h"
+#include "HAL/FileManager.h"
+#include "Misc/PackageName.h"
+#include "Misc/ScopeExit.h"
+#include "Misc/SecureHash.h"
+#include "Native/DreamFXNativeScopes.h"
+#include "Native/DreamFXNativeSnapshot.h"
+#include "NiagaraSystem.h"
+#include "UObject/Package.h"
+#include "UObject/StrongObjectPtr.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXNativeTransactionTest,
+	"DreamFX.Native.Scopes.Transaction",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXNativeTransactionTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	using namespace UE::DreamFX::Editor::NativeScopes;
+	if (!GEditor || !GEditor->Trans || IsRunningCommandlet())
+	{
+		AddError(TEXT("Run this test via editor automation with a real transaction buffer."));
+		return false;
+	}
+	UNiagaraSystem* Sample = LoadObject<UNiagaraSystem>(nullptr,
+		TEXT("/DreamFX/CheatSheet/NS_CheatSheetSparks.NS_CheatSheetSparks"));
+	if (!TestNotNull(TEXT("build the sample first"), Sample)) { return false; }
+	const FString Name = TEXT("NS_DreamFXNative_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	const FString PackageName = TEXT("/Game/") + Name;
+	const FString File = FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetAssetPackageExtension());
+	if (IFileManager::Get().FileExists(*File) || FindPackage(nullptr, *PackageName))
+	{
+		AddError(TEXT("Refusing to overwrite a fixture collision."));
+		return false;
+	}
+	UPackage* Package = CreatePackage(*PackageName);
+	Package->MarkAsFullyLoaded();
+	TStrongObjectPtr<UNiagaraSystem> System(DuplicateObject<UNiagaraSystem>(Sample, Package, FName(*Name)));
+	if (!TestNotNull(TEXT("isolated system"), System.Get())) { return false; }
+	ON_SCOPE_EXIT
+	{
+		Package->SetDirtyFlag(false);
+		System->ClearFlags(RF_Public | RF_Standalone);
+		IFileManager::Get().Delete(*File, false, true, true);
+	};
+	System->SetFlags(RF_Public | RF_Standalone | RF_Transactional);
+	FProvenance::Clear(System.Get());
+	System->SetBakeOutRapidIterationOnCook(false);
+	FCompileStateInfo State;
+	TArray<FString> Issues;
+	FNiagaraAdapter::RequestCompileAsync(System.Get(), true);
+	if (!FNiagaraAdapter::WaitAndCollect(System.Get(), false, State, Issues) || !FNiagaraAdapter::SaveSystem(System.Get(), Issues))
+	{
+		AddError(TEXT("Cannot prepare isolated system: ") + FString::Join(Issues, TEXT(", ")));
+		return false;
+	}
+	const FMD5Hash Original = FMD5Hash::HashFile(*File);
+	if (!TestTrue(TEXT("fixture on disk"), Original.IsValid())) { return false; }
+	const FObject Request = MakeShared<FJsonObject>();
+	Request->SetStringField(TEXT("asset"), System->GetPathName());
+	Request->SetStringField(TEXT("scope"), TEXT("Gravity"));
+	Request->SetStringField(TEXT("action"), TEXT("readScope"));
+	FString Error;
+	const FObject Read = MakeShared<FJsonObject>();
+	if (!RunNativeScope(Request, Read, Error)) { AddError(Error); return false; }
+	const FString Scope = Read->GetStringField(TEXT("scope"));
+	Request->SetStringField(TEXT("scope"), Scope);
+	Request->SetStringField(TEXT("action"), TEXT("previewEdit"));
+	Request->SetStringField(TEXT("revision"), Read->GetStringField(TEXT("revision")));
+	Request->SetStringField(TEXT("value"), TEXT("(0, 0, -440)"));
+	Request->SetStringField(TEXT("target"), TEXT("native"));
+	const FObject Preview = MakeShared<FJsonObject>();
+	if (!RunNativeScope(Request, Preview, Error)) { AddError(Error); return false; }
+	Request->SetStringField(TEXT("action"), TEXT("applyEdit"));
+	Request->SetStringField(TEXT("reviewId"), Preview->GetStringField(TEXT("reviewId")));
+	TArray<TSharedPtr<FJsonValue>> Selected{ MakeShared<FJsonValueString>(Scope) };
+	Request->SetArrayField(TEXT("selected"), Selected);
+	Package->SetDirtyFlag(true);
+	TestFalse(TEXT("concurrent dirty state"), RunNativeScope(Request, MakeShared<FJsonObject>(), Error));
+	TestTrue(TEXT("preserve the competing edit"), Package->IsDirty());
+	Package->SetDirtyFlag(false);
+	const FObject Applied = MakeShared<FJsonObject>();
+	if (!RunNativeScope(Request, Applied, Error)) { AddError(Error); return false; }
+	TestTrue(TEXT("pending save"), Applied->GetBoolField(TEXT("pendingSave")) && Package->IsDirty());
+	TestTrue(TEXT("apply never writes disk"), FMD5Hash::HashFile(*File) == Original);
+	TestFalse(TEXT("repeated apply rejected"), RunNativeScope(Request, MakeShared<FJsonObject>(), Error));
+	auto ReadGravity = [&](const FString& Expected)
+	{
+		const FObject Current = MakeShared<FJsonObject>();
+		Request->SetStringField(TEXT("action"), TEXT("readScope"));
+		if (!RunNativeScope(Request, Current, Error)) { AddError(Error); return false; }
+		return TestEqual(TEXT("live constant"), Current->GetObjectField(TEXT("detail"))->GetStringField(TEXT("value")), Expected);
+	};
+	if (!ReadGravity(TEXT("(0, 0, -440)"))) { return false; }
+	const FString Transaction = Applied->GetStringField(TEXT("transactionId"));
+	if (!TestEqual(TEXT("this is our undo record"), GEditor->Trans->GetUndoContext().TransactionId.ToString(), Transaction)
+		|| !TestTrue(TEXT("Undo"), GEditor->UndoTransaction()) || !ReadGravity(TEXT("(0, 0, -680)"))) { return false; }
+	if (!TestEqual(TEXT("this is our redo record"), GEditor->Trans->GetRedoContext().TransactionId.ToString(), Transaction)
+		|| !TestTrue(TEXT("Redo"), GEditor->RedoTransaction()) || !ReadGravity(TEXT("(0, 0, -440)"))) { return false; }
+	TestTrue(TEXT("undo and redo are memory only"), FMD5Hash::HashFile(*File) == Original);
+	return true;
+}
+
+#endif

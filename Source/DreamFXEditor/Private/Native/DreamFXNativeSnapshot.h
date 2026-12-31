@@ -19,6 +19,7 @@ namespace UE::DreamFX::Editor::NativeScopes
 		FObject Detail = MakeShared<FJsonObject>();
 		// Resolved anew on each call, never kept in a review or returned to clients.
 		UNiagaraScript* Script = nullptr;
+		UNiagaraScript* StackScript = nullptr;
 		FName Parameter;
 		FName Module;
 	};
@@ -28,6 +29,7 @@ namespace UE::DreamFX::Editor::NativeScopes
 		UNiagaraSystem* System = nullptr;
 		TArray<FEntry> Entries;
 		FString Stamp;
+		FString Context;
 		FString Source;
 		FString Filename;
 		FString FileDigest;
