@@ -1,4 +1,5 @@
 #include "Schema/DreamFXSettings.h"
+#include "Schema/DreamFXSettingsRecords.h"
 
 #include "Dom/JsonObject.h"
 #include "Misc/EngineVersion.h"
@@ -27,6 +28,8 @@ namespace UE::DreamFX::Editor
 			switch (Kind)
 			{
 			case ESettingKind::Bool: return TEXT("bool");
+			case ESettingKind::PlatformSet: return TEXT("platform");
+			case ESettingKind::Mask:
 			case ESettingKind::Integer: return TEXT("int32");
 			case ESettingKind::Float: return TEXT("float");
 			case ESettingKind::Enum: return TEXT("enum");
@@ -48,6 +51,8 @@ namespace UE::DreamFX::Editor
 			switch (Kind)
 			{
 			case ESettingKind::Bool: return Property->IsA<FBoolProperty>();
+			case ESettingKind::PlatformSet: return SettingsRecords::Matches(Property, Kind);
+			case ESettingKind::Mask:
 			case ESettingKind::Integer: return Property->IsA<FIntProperty>();
 			case ESettingKind::Float: return Property->IsA<FFloatProperty>();
 			case ESettingKind::Enum: return EnumType(Property) != nullptr;
@@ -127,6 +132,7 @@ namespace UE::DreamFX::Editor
 				if (Property) { AddNativeMetadata(Row, Property); }
 				if (Field)
 				{
+					SettingsRecords::Describe(*Field, Row);
 					Row->SetStringField(TEXT("name"), Field->SourceName);
 					Row->SetStringField(TEXT("kind"), KindName(Field->Kind));
 					Row->SetStringField(TEXT("defaultPolicy"), bSystem ? TEXT("classDefault") : TEXT("freshEmitterOrNativeParent"));
@@ -153,7 +159,7 @@ namespace UE::DreamFX::Editor
 					FString Reason;
 					const FProperty* Property = Field.ResolveProperty(Reason);
 					if (!Property) { ++Incompatible; }
-					else if (!Field.CanGenerate()) { Reason = TEXT("this engine cannot reliably restore the value with its override disabled"); }
+					else if (!Field.CanGenerate()) { Reason = TEXT("writing this setting is not verified for this engine version"); }
 					const TCHAR* Status = !Property ? TEXT("excluded") : !Field.CanGenerate() ? TEXT("readOnly")
 						: !Field.CanExport() ? TEXT("generateOnly") : TEXT("roundTrip");
 					Add(Field.Owner, Field.PropertyName, Property, &Field, Reason, Status);
@@ -241,6 +247,18 @@ namespace UE::DreamFX::Editor
 
 	bool FSettingMapping::CheckExtensionValue(const TSharedPtr<FJsonValue>& Value, FString& Why) const
 	{
+		if (Kind == ESettingKind::Mask)
+		{
+			if (Value && Value->Type == EJson::Number && Value->AsNumber() >= MIN_int32 && Value->AsNumber() <= MAX_int32
+				&& Value->AsNumber() == FMath::RoundToDouble(Value->AsNumber())) { return true; }
+			Why = TEXT("expected a signed 32-bit quality mask");
+			return false;
+		}
+		if (IsRecord())
+		{
+			FString Text;
+			return SettingsRecords::Render(*this, Value, Text, Why);
+		}
 		if (!bReviewImplicitReset) { return true; }
 		const FProperty* Property = ResolveProperty(Why);
 		if (!Property) { return false; }

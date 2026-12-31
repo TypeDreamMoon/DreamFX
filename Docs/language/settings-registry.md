@@ -15,7 +15,7 @@ the generator separately. Renderer blocks use the renderer class schema.
   fixed tick intervals and non-default emitter boxes, including dynamic bounds.
   An emitter box leaves `CalculateBoundsMode` unchanged.
 * `Enabled` addresses the emitter handle. `QualityLevelMask` addresses only
-  `Platforms.QualityLevelMask`. Other platform filters require separate support.
+  `Platforms.QualityLevelMask`. Use `PlatformSet` for an entire selection.
 * Export and write-back use `CPU`, `GPU`, `Fixed`, `Automatic` and `Manual` as
   aliases for native enum tokens. Old native tokens remain accepted.
 
@@ -67,3 +67,37 @@ On a saved asset, removing one of the new settings may reset an existing value.
 `reviewImplicitReset` flags these fields. If a reset changes an undeclared fact,
 the regular [build safety check](../tools/build-safety.md) stops the save.
 Keep an explicit declaration to preserve the intended value.
+
+## Platform selection
+
+In either Settings block on UE 5.8 use the signed 32-bit `QualityLevelMask`
+shorthand to change just the mask, or replace the full set with a typed record.
+
+```cpp
+PlatformSet = platform(
+    QualityLevelMask = 31,
+    DeviceProfileStates = [
+        profile(ProfileName = "Windows", QualityLevelMask = 3, SetQualityLevelMask = 7)
+    ],
+    CVarConditions = [
+        condition(CVarName = "r.ViewDistanceScale", UseMaxFloat = false, MaxFloat = 3.5)
+    ]
+);
+```
+
+The two masks in each profile are unsigned 32-bit integers. `SetQualityLevelMask`
+selects the overridden levels. `QualityLevelMask` enables levels within that
+selection. Records preserve order and inactive threshold values. CVar conditions
+describe Niagara checks. They never set a console variable. Use the profile and
+CVar names for the target project. A profile redirected by the project on load
+or listed more than once cannot be rebuilt reliably and is rejected.
+
+Use `platform()` for the native default, including empty filter arrays.
+It also clears inherited filters on a child. `QualityLevelMask` alone leaves
+the inherited filters intact. Declaring both is an error. The exporter uses
+the short form only when no profile or condition would be lost.
+
+Only named, typed arguments listed in the schema's `record` are accepted.
+An unknown member, quoted JSON blob or out-of-range mask cannot enter the
+native importer. These additions are read-only on UE 5.9 and later. The existing
+emitter mask retains its independent write path.

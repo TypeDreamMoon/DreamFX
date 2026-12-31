@@ -50,6 +50,9 @@ bool FDreamFXSettingsFieldRegistry::RunTest(const FString& Parameters)
 		{ true, TEXT("RandomSeed"), TEXT("RandomSeed"), TEXT("751") },
 		{ true, TEXT("InitialOwnerVelocityFromActor"), TEXT("bInitialOwnerVelocityFromActor"), TEXT("false") },
 #if !UE_VERSION_OLDER_THAN(5, 8, 0)
+		{ true, TEXT("QualityLevelMask"), TEXT("Platforms.QualityLevelMask"), TEXT("7") },
+		{ true, TEXT("PlatformSet"), TEXT("Platforms"), TEXT("platform(QualityLevelMask = 23)") },
+		{ false, TEXT("PlatformSet"), TEXT("Platforms"), TEXT("platform(QualityLevelMask = 19)") },
 		{ true, TEXT("SupportLargeWorldCoordinates"), TEXT("bSupportLargeWorldCoordinates"), TEXT("false") },
 		{ false, TEXT("Importance"), TEXT("Importance"), TEXT("Critical") },
 		{ true, TEXT("OverrideCastShadow"), TEXT("bOverrideCastShadow"), TEXT("true") },
@@ -78,11 +81,12 @@ bool FDreamFXSettingsFieldRegistry::RunTest(const FString& Parameters)
 		if (!TestNotNull(Case.Name, Field)) { continue; }
 		TestTrue(Case.Name, Field->CanExport());
 #if !UE_VERSION_OLDER_THAN(5, 9, 0)
-		if (FString(Case.Name).EndsWith(TEXT("CastShadow")))
+		if (FString(Case.Name).EndsWith(TEXT("CastShadow")) || Field->Kind == ESettingKind::PlatformSet
+			|| (Case.bSystem && Field->Kind == ESettingKind::Mask))
 		{
-			TestFalse(TEXT("shadow values remain read-only on newer backends"), Field->CanGenerate());
+			TestFalse(TEXT("conditional fields remain read-only on newer backends"), Field->CanGenerate());
 			FString Spelling, Why;
-			TestFalse(TEXT("read-only value cannot be pulled into source"), RenderSettingSource(Case.Name, true,
+			TestFalse(TEXT("read-only value cannot be pulled into source"), RenderSettingSource(Case.Name, Case.bSystem,
 				TEXT("{\"bCastShadow\":true,\"bOverrideCastShadow\":true}"), Spelling, Why));
 			continue;
 		}
@@ -238,7 +242,7 @@ bool FDreamFXSettingsSchema::RunTest(const FString& Parameters)
 	TestTrue(TEXT("old error cleared"), Error.IsEmpty());
 	TestEqual(TEXT("no mapped fields drifted"), Result->GetIntegerField(TEXT("incompatibleMappings")), 0);
 	const auto Counts = Result->GetObjectField(TEXT("counts"));
-	const int32 ReadOnly = UE_VERSION_OLDER_THAN(5, 9, 0) ? 0 : 2;
+	const int32 ReadOnly = UE_VERSION_OLDER_THAN(5, 9, 0) ? 0 : 5;
 	TestEqual(TEXT("read-only fields"), Counts->GetIntegerField(TEXT("readOnly")), ReadOnly);
 	TestEqual(TEXT("both directions"), Counts->GetIntegerField(TEXT("roundTrip")),
 		GetSettingMappings(true).Num() + GetSettingMappings(false).Num() - ReadOnly);

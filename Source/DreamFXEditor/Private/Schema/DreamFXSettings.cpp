@@ -1,4 +1,5 @@
 #include "Schema/DreamFXSettings.h"
+#include "Schema/DreamFXSettingsRecords.h"
 
 #include "Dom/JsonObject.h"
 #include "Misc/PackageName.h"
@@ -15,7 +16,7 @@ namespace UE::DreamFX::Editor
 #if !UE_VERSION_OLDER_THAN(5, 8, 0)
 		// The newer API checks EditCondition against the pre-edit object. Avoid emitting
 		// a declaration it cannot reliably rebuild while the override is off.
-		constexpr ESettingAccess ShadowAccess = UE_VERSION_OLDER_THAN(5, 9, 0)
+		constexpr ESettingAccess ConditionalAccess = UE_VERSION_OLDER_THAN(5, 9, 0)
 			? ESettingAccess::RoundTrip : ESettingAccess::ReadOnly;
 #endif
 
@@ -31,8 +32,10 @@ namespace UE::DreamFX::Editor
 			{ TEXT("InitialOwnerVelocityFromActor"), TEXT("bInitialOwnerVelocityFromActor"), ESettingOwner::System, ESettingKind::Bool },
 #if !UE_VERSION_OLDER_THAN(5, 8, 0)
 			{ TEXT("SupportLargeWorldCoordinates"), TEXT("bSupportLargeWorldCoordinates"), ESettingOwner::System, ESettingKind::Bool, nullptr, nullptr, ESettingAccess::RoundTrip, true },
-			{ TEXT("OverrideCastShadow"), TEXT("bOverrideCastShadow"), ESettingOwner::System, ESettingKind::Bool, nullptr, nullptr, ShadowAccess, true },
-			{ TEXT("CastShadow"), TEXT("bCastShadow"), ESettingOwner::System, ESettingKind::Bool, nullptr, nullptr, ShadowAccess, true },
+			{ TEXT("QualityLevelMask"), TEXT("Platforms.QualityLevelMask"), ESettingOwner::System, ESettingKind::Mask, nullptr, nullptr, ConditionalAccess, true },
+			{ TEXT("PlatformSet"), TEXT("Platforms"), ESettingOwner::System, ESettingKind::PlatformSet, nullptr, nullptr, ConditionalAccess, true },
+			{ TEXT("OverrideCastShadow"), TEXT("bOverrideCastShadow"), ESettingOwner::System, ESettingKind::Bool, nullptr, nullptr, ConditionalAccess, true },
+			{ TEXT("CastShadow"), TEXT("bCastShadow"), ESettingOwner::System, ESettingKind::Bool, nullptr, nullptr, ConditionalAccess, true },
 #endif
 			{ TEXT("UseFixedBounds"), TEXT("bFixedBounds"), ESettingOwner::System, ESettingKind::Bool },
 			{ TEXT("FixedBounds"), TEXT("FixedBounds"), ESettingOwner::System, ESettingKind::Box, nullptr, TEXT("bFixedBounds") },
@@ -54,7 +57,10 @@ namespace UE::DreamFX::Editor
 #endif
 			{ TEXT("RequiresPersistentIDs"), TEXT("bRequiresPersistentIDs"), ESettingOwner::Emitter, ESettingKind::Bool },
 			{ TEXT("Enabled"), TEXT("bIsEnabled"), ESettingOwner::Handle, ESettingKind::Bool },
-			{ TEXT("QualityLevelMask"), TEXT("Platforms.QualityLevelMask"), ESettingOwner::Emitter, ESettingKind::Integer },
+			{ TEXT("QualityLevelMask"), TEXT("Platforms.QualityLevelMask"), ESettingOwner::Emitter, ESettingKind::Mask },
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+			{ TEXT("PlatformSet"), TEXT("Platforms"), ESettingOwner::Emitter, ESettingKind::PlatformSet, nullptr, nullptr, ConditionalAccess, true },
+#endif
 		};
 
 		FString TranslateToken(const TCHAR* const* Aliases, const FString& Token, bool bToNative)
@@ -152,6 +158,7 @@ namespace UE::DreamFX::Editor
 			return false;
 		}
 
+		if (IsRecord()) { return SettingsRecords::Render(*this, Value, OutSource, OutWhy); }
 		if (!CheckExtensionValue(Value, OutWhy)) { return false; }
 
 		switch (Value->Type)

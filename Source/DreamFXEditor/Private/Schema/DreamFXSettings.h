@@ -9,7 +9,7 @@ class FProperty;
 namespace UE::DreamFX::Editor
 {
 	enum class ESettingOwner : uint8 { System, Emitter, Handle };
-	enum class ESettingKind : uint8 { Bool, Integer, Float, Enum, Box, EffectType };
+	enum class ESettingKind : uint8 { Bool, Integer, Float, Enum, Box, EffectType, Mask, PlatformSet };
 	enum class ESettingAccess : uint8 { RoundTrip, ReadOnly, GenerateOnly };
 
 	/** One Settings spelling and the field it owns. No implicit fallback to a UPROPERTY name. */
@@ -27,6 +27,8 @@ namespace UE::DreamFX::Editor
 		/** A newly supported property may already hold an artist edit in a legacy package. */
 		bool bReviewImplicitReset = false;
 
+		bool IsRecord() const { return Kind == ESettingKind::PlatformSet; }
+		bool IsPlatform() const { return Kind == ESettingKind::Mask || Kind == ESettingKind::PlatformSet; }
 		bool CanExport() const { return Access != ESettingAccess::GenerateOnly; }
 		bool CanGenerate() const { return Access != ESettingAccess::ReadOnly; }
 		const FProperty* ResolveProperty(FString& Why) const;

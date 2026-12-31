@@ -5,6 +5,7 @@
 #include "Generation/DreamFXValueLowering.h"
 #include "Schema/DreamFXModuleLibrary.h"
 #include "Schema/DreamFXSettings.h"
+#include "Schema/DreamFXSettingsRecords.h"
 #include "SourceFiles/DreamFXPaths.h"
 #include "WriteBack/DreamFXSourceValue.h"
 
@@ -673,11 +674,14 @@ namespace UE::DreamFX::Editor
 				return;
 			}
 
+			const bool bFullPlatform = Mappings.ContainsByPredicate([](const FSettingMapping& Field)
+				{ return Field.Kind == ESettingKind::PlatformSet; })
+				&& (SettingsRecords::NeedsFullPlatform(Current) || SettingsRecords::NeedsFullPlatform(Defaults));
 			TSet<FString> Emitted;
 			TArray<const TCHAR*> Companions;
 			for (const FSettingMapping& Mapping : Mappings)
 			{
-				if (!Mapping.CanExport()) { continue; }
+				if (!Mapping.CanExport() || (Mapping.IsPlatform() && bFullPlatform != (Mapping.Kind == ESettingKind::PlatformSet))) { continue; }
 				const TSharedPtr<FJsonValue> Value = Mapping.Read(Current);
 				if (Mapping.Kind == ESettingKind::EffectType && System)
 				{
@@ -711,13 +715,20 @@ namespace UE::DreamFX::Editor
 					}
 				}
 
-				// Preserve historical system spellings. Added boolean settings can omit the
-				// class default and still reconstruct the same state in a fresh package.
-				if (Mapping.bReviewImplicitReset && Mapping.Owner == ESettingOwner::System && Value->Type == EJson::Boolean)
+				// Preserve historical spellings while omitting added system settings equal to
+				// their class default. A mask reads the same nested leaf as the write planner.
+				if (Mapping.bReviewImplicitReset && Mapping.Owner == ESettingOwner::System)
 				{
-					FString Reason;
-					const FBoolProperty* Bool = CastField<FBoolProperty>(Mapping.ResolveProperty(Reason));
-					if (Bool && Bool->GetPropertyValue_InContainer(GetDefault<UNiagaraSystem>()) == Value->AsBool()) { continue; }
+					const TCHAR* Root = Mapping.IsPlatform() ? TEXT("Platforms") : Mapping.PropertyName;
+					FProperty* Property = UNiagaraSystem::StaticClass()->FindPropertyByName(Root);
+					if (Property)
+					{
+						const auto ClassDefaults = MakeShared<FJsonObject>();
+						ClassDefaults->SetField(Root, FJsonObjectConverter::UPropertyToJsonValue(Property,
+							Property->ContainerPtrToValuePtr<void>(GetDefault<UNiagaraSystem>())));
+						const auto Default = Mapping.Read(ClassDefaults);
+						if (Default && FJsonValue::CompareEqual(*Value, *Default)) { continue; }
+					}
 				}
 
 				// A disabled control still owns its value. In particular, an emitter may retain

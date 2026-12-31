@@ -18,6 +18,7 @@
 #include "Lint/DreamFXLint.h"
 #include "Schema/DreamFXModuleLibrary.h"
 #include "Schema/DreamFXSettings.h"
+#include "Schema/DreamFXSettingsRecords.h"
 #include "NiagaraEffectType.h"
 #include "Schema/DreamFXModuleLibraryCache.h"
 #include "SourceFiles/DreamFXPaths.h"
@@ -558,6 +559,8 @@ namespace UE::DreamFX::Editor
 			bool bOk = true;
 			TSharedRef<FJsonObject> Properties = MakeShared<FJsonObject>();
 			TSet<FString> DeclaredProperties;
+			const bool bOwnsPlatform = Mappings.ContainsByPredicate([](const FSettingMapping& Field)
+				{ return Field.Kind == ESettingKind::PlatformSet && Field.CanGenerate(); });
 			TArray<const TCHAR*> Companions;
 
 			// A rebuild owns the supported settings, including ones removed from the source. Seed
@@ -566,7 +569,7 @@ namespace UE::DreamFX::Editor
 			for (const FSettingMapping& Mapping : Mappings)
 			{
 				if (!Defaults.IsValid()) { break; } // Native children retain omitted parent settings.
-				if (!Mapping.CanGenerate()) { continue; }
+				if (!Mapping.CanGenerate() || (bOwnsPlatform && Mapping.Kind == ESettingKind::Mask)) { continue; }
 				const TSharedPtr<FJsonValue> Value = Mapping.Read(Defaults);
 				if (!Value.IsValid())
 				{
@@ -628,6 +631,17 @@ namespace UE::DreamFX::Editor
 						continue;
 					}
 				}
+				else if (Mapping->IsRecord())
+				{
+					FString RecordError;
+					if (!SettingsRecords::Lower(*Mapping, *Setting.Value, Json, RecordError))
+					{
+						Diagnostics.Error(TEXT("DFX3020"), Setting.Location,
+							FString::Printf(TEXT("Invalid %s setting %s. %s"), ScopeLabel, Mapping->SourceName, *RecordError));
+						bOk = false;
+						continue;
+					}
+				}
 				else if (Setting.Value->Kind == EValueKind::Call && Setting.Value->Text.Equals(TEXT("box"), ESearchCase::IgnoreCase))
 				{
 					if (!BoxCallToJson(*Setting.Value, Setting.Name, Diagnostics, Json))
@@ -656,6 +670,20 @@ namespace UE::DreamFX::Editor
 						FString::Printf(TEXT("Invalid %s setting %s. %s"), ScopeLabel, Mapping->SourceName, *Reason));
 					bOk = false;
 					continue;
+				}
+				if (Mapping->IsPlatform())
+				{
+					if (DeclaredProperties.Contains(TEXT("Platforms")) || DeclaredProperties.Contains(TEXT("Platforms.QualityLevelMask")))
+					{
+						Diagnostics.Error(TEXT("DFX3020"), Setting.Location,
+							TEXT("Declare either PlatformSet or QualityLevelMask once per Settings block."));
+						bOk = false;
+						continue;
+					}
+					// A mask declaration owns one leaf. Never submit default profile or CVar
+					// arrays with it, especially when updating an existing platform set.
+					Properties->RemoveField(TEXT("Platforms"));
+					OutImplicitResets.Remove(TEXT("Platforms"));
 				}
 				OutImplicitResets.Remove(Mapping->PropertyName);
 				SetJsonFieldByPath(Properties, Mapping->PropertyName, Json);
@@ -4823,7 +4851,12 @@ namespace UE::DreamFX::Editor
 		}
 
 		TSharedPtr<FJsonValue> Json;
-		if (Property.Value->Kind == EValueKind::Call && Property.Value->Text.Equals(TEXT("box"), ESearchCase::IgnoreCase))
+		if (Mapping->IsRecord())
+		{
+			FString RecordError;
+			if (!SettingsRecords::Lower(*Mapping, *Property.Value, Json, RecordError)) { return false; }
+		}
+		else if (Property.Value->Kind == EValueKind::Call && Property.Value->Text.Equals(TEXT("box"), ESearchCase::IgnoreCase))
 		{
 			if (!BoxCallToJson(*Property.Value, Property.Name, Scratch, Json))
 			{
