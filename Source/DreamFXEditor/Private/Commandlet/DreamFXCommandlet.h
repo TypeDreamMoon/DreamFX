@@ -15,7 +15,8 @@
  *   -Verify          check only: report drift between source and asset, write nothing
  *   -Lint            run the static checks only; no asset access, no generation
  *   -Force           rebuild even when the provenance hash says the asset is current
- *   -NoSave          build in memory without writing packages (used by tests)
+ *   -NoSave          check a rebuild in memory, including loss review, without writing packages
+ *   -AllowLossyRebuild=<LossId>   confirm the exact DFX8018 review for one -File=<system.dfs> -Force
  *   -Schema=<name>   print a module's live input signature; -Stack= picks which stack to probe in
  *   -ListModules     print every module the search paths expose (-ListDynamicInputs for the others)
  *
@@ -30,4 +31,7 @@ public:
 	UDreamFXCommandlet();
 
 	virtual int32 Main(const FString& Params) override;
+
+	/** Validate before any commandlet subcommand can return or write. */
+	static bool ParseLossConfirmation(const FString& Params, FString& OutId);
 };

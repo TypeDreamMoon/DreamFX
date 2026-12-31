@@ -1,0 +1,30 @@
+Emitter(Name="DreamFXCombat/E_IrisSeal", Root="Game")
+{
+    Settings = {
+        SimTarget = CPU;
+        LocalSpace = true;
+        Determinism = true;
+        RandomSeed = 71;
+    }
+
+    ParticleSpawn = {
+        Spawn/Initialization/V2/InitializeParticle(
+            LifetimeMode = DirectSet, Lifetime = 1.60
+        );
+        SystemLocation();
+        Vector2 Particles.SpriteSize = hlsl { float2(268.0, 268.0) * User.Scale };
+        float Particles.SpriteRotation = 0.0;
+        Color Particles.Color = hlsl { float4(User.Intensity, User.Intensity, User.Intensity, 1.0) };
+    }
+
+    ParticleUpdate = {
+        ParticleState();
+    }
+
+    SpriteRenderer SealSprite
+    {
+        Material = "/Game/DreamFXCombat/M_IrisSeal";
+        Alignment = Unaligned;
+        FacingMode = FaceCamera;
+    }
+}

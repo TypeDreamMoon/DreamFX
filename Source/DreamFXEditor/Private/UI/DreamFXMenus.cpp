@@ -3,6 +3,8 @@
 #include "DreamFXAssetCommands.h"
 
 #include "ContentBrowserMenuContexts.h"
+#include "Internationalization/Culture.h"
+#include "Internationalization/Internationalization.h"
 #include "Misc/MessageDialog.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraScript.h"
@@ -11,6 +13,8 @@
 #include "ToolMenus.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Toolkits/AssetEditorToolkitMenuContext.h"
+#include "UI/DreamFXPullReview.h"
+#include "Workbench/DreamFXWorkbench.h"
 
 #define LOCTEXT_NAMESPACE "DreamFXMenus"
 
@@ -23,9 +27,30 @@ namespace UE::DreamFX::Editor
 		FDelegateHandle GStartupCallbackHandle;
 		bool bGMenusRegistered = false;
 
+		FText DreamFXMenuText(const FText& Default, const TCHAR* Chinese)
+		{
+			return FInternationalization::Get().GetCurrentLanguage()->GetTwoLetterISOLanguageName() == TEXT("zh")
+				? FText::AsCultureInvariant(Chinese) : Default;
+		}
+
 		FSlateIcon Icon(const TCHAR* Name)
 		{
 			return FSlateIcon(FAppStyle::GetAppStyleSetName(), Name);
+		}
+
+		// A refused first build may leave an asset without a provenance stamp.
+		void AddBuildSafetyReview(FToolMenuSection& Section, TWeakObjectPtr<UNiagaraSystem> WeakSystem)
+		{
+			Section.AddMenuEntry(
+				TEXT("DreamFX.ReviewBuildLosses"),
+				DreamFXMenuText(LOCTEXT("ReviewLosses", "Latest Build Safety Report…"), TEXT("最新构建安全报告…")),
+				DreamFXMenuText(LOCTEXT("ReviewLossesTooltip", "Read the most recent recorded build decision and proposed value losses for this system."),
+					TEXT("查看此系统最近一次构建审查的决定和可能丢失的值。")),
+				Icon(TEXT("Icons.Adjust")),
+				FUIAction(FExecuteAction::CreateLambda([WeakSystem]()
+				{
+					FDreamFXPullReview::Open(WeakSystem.Get(), true);
+				})));
 		}
 
 		/**
@@ -43,15 +68,27 @@ namespace UE::DreamFX::Editor
 				return;
 			}
 
+			Menu->FindOrAddSection(TEXT("DreamFX.Preview")).AddMenuEntry(
+				TEXT("DreamFX.SystemWorkbench"),
+				DreamFXMenuText(LOCTEXT("SystemWorkbench", "Preview in DreamFX Workbench"), TEXT("在 DreamFX 工作台中预览")),
+				DreamFXMenuText(LOCTEXT("SystemWorkbenchHint", "Tune exposed parameters on a temporary copy of this system."),
+					TEXT("在系统的临时副本上调整公开参数，预览效果。")),
+				Icon(TEXT("Icons.Adjust")),
+				FUIAction(FExecuteAction::CreateLambda([WeakSystem]()
+				{
+					FDreamFXWorkbench::Open(WeakSystem.Get());
+				})));
+
 			if (FDreamFXCommands::HasProvenance(System))
 			{
 				FToolMenuSection& Section = Menu->FindOrAddSection(
-					TEXT("DreamFX.SourceActions"), LOCTEXT("SourceSection", "Source"));
+					TEXT("DreamFX.SourceActions"), DreamFXMenuText(LOCTEXT("SourceSection", "Source"), TEXT("源文件")));
 
 				Section.AddMenuEntry(
 					TEXT("DreamFX.OpenSource"),
-					LOCTEXT("OpenSourceLabel", "Open Source"),
-					LOCTEXT("OpenSourceTooltip", "Open the .dfs this asset was generated from, in VSCode."),
+					DreamFXMenuText(LOCTEXT("OpenSourceLabel", "Open Source"), TEXT("打开源码")),
+					DreamFXMenuText(LOCTEXT("OpenSourceTooltip", "Open the .dfs this asset was generated from, in VSCode."),
+						TEXT("在 VS Code 中打开生成此资产的 .dfs 源文件。")),
 					Icon(TEXT("Icons.OpenInExternalEditor")),
 					FUIAction(FExecuteAction::CreateLambda([WeakSystem]()
 					{
@@ -60,8 +97,9 @@ namespace UE::DreamFX::Editor
 
 				Section.AddMenuEntry(
 					TEXT("DreamFX.RebuildFromSource"),
-					LOCTEXT("RebuildFromSourceLabel", "Rebuild from Source"),
-					LOCTEXT("RebuildFromSourceTooltip", "Rebuild this asset from its .dfs, as if the file had just been saved."),
+					DreamFXMenuText(LOCTEXT("RebuildFromSourceLabel", "Rebuild from Source"), TEXT("从源文件重建")),
+					DreamFXMenuText(LOCTEXT("RebuildFromSourceTooltip", "Rebuild this asset from its .dfs, as if the file had just been saved."),
+						TEXT("使用 .dfs 重新构建此资产，效果与保存该文件相同。")),
 					Icon(TEXT("Icons.Refresh")),
 					FUIAction(FExecuteAction::CreateLambda([WeakSystem]()
 					{
@@ -72,18 +110,21 @@ namespace UE::DreamFX::Editor
 				// Browser's and the Niagara system editor's toolbar -- therefore get it from here.
 				Section.AddMenuEntry(
 					TEXT("DreamFX.PullIntoSource"),
-					LOCTEXT("PullIntoSourceLabel", "Write Back to Source"),
-					LOCTEXT("PullIntoSourceTooltip", "Write the values tuned in this asset back into the literals of its .dfs. Comments and layout are kept; a value the text changed since the last write-back is left alone. Open the report from the notification for the details."),
+					DreamFXMenuText(LOCTEXT("PullIntoSourceLabel", "Write Back to Source…"), TEXT("写回源文件…")),
+					DreamFXMenuText(LOCTEXT("PullIntoSourceTooltip", "Compare the source and asset side by side, then choose which values to write into the .dfs."),
+						TEXT("并排比较源文件和资产中的值，勾选要写回 .dfs 的项。")),
 					Icon(TEXT("Icons.Save")),
 					FUIAction(FExecuteAction::CreateLambda([WeakSystem]()
 					{
-						FDreamFXCommands::PullIntoSource(WeakSystem.Get());
+						FDreamFXPullReview::Open(WeakSystem.Get());
 					})));
 
+				AddBuildSafetyReview(Section, WeakSystem);
 				Section.AddMenuEntry(
 					TEXT("DreamFX.VerifyAsset"),
-					LOCTEXT("VerifyAssetLabel", "Verify"),
-					LOCTEXT("VerifyAssetTooltip", "Check this asset against its .dfs without writing anything."),
+					DreamFXMenuText(LOCTEXT("VerifyAssetLabel", "Verify"), TEXT("验证")),
+					DreamFXMenuText(LOCTEXT("VerifyAssetTooltip", "Check this asset against its .dfs without writing anything."),
+						TEXT("对照 .dfs 检查此资产，不写入任何内容。")),
 					Icon(TEXT("Icons.Adjust")),
 					FUIAction(FExecuteAction::CreateLambda([WeakSystem]()
 					{
@@ -93,12 +134,14 @@ namespace UE::DreamFX::Editor
 			}
 
 			FToolMenuSection& Section = Menu->FindOrAddSection(
-				TEXT("DreamFX.DecompileActions"), LOCTEXT("DecompileSection", "Decompiler"));
+				TEXT("DreamFX.DecompileActions"), DreamFXMenuText(LOCTEXT("DecompileSection", "Decompiler"), TEXT("反编译")));
 
+			AddBuildSafetyReview(Section, WeakSystem);
 			Section.AddMenuEntry(
 				TEXT("DreamFX.ExportDfs"),
-				LOCTEXT("ExportDfsLabel", "Export .dfs"),
-				LOCTEXT("ExportDfsTooltip", "Export this Niagara System to a DreamFXLang .dfs source file and open it. The asset is not modified; anything the language cannot express is listed at the top of the file."),
+				DreamFXMenuText(LOCTEXT("ExportDfsLabel", "Export .dfs"), TEXT("导出 .dfs")),
+				DreamFXMenuText(LOCTEXT("ExportDfsTooltip", "Export this Niagara System to a DreamFXLang .dfs source file and open it. The asset is not modified; anything the language cannot express is listed at the top of the file."),
+					TEXT("将此 Niagara 系统导出为 DreamFXLang 的 .dfs 源文件并打开。原资产保持不变，无法用源文件表达的内容会列在文件开头。")),
 				Icon(TEXT("Icons.Save")),
 				FUIAction(FExecuteAction::CreateLambda([WeakSystem]()
 				{
@@ -107,8 +150,9 @@ namespace UE::DreamFX::Editor
 
 			Section.AddMenuEntry(
 				TEXT("DreamFX.Adopt"),
-				LOCTEXT("AdoptLabel", "Adopt (take over as a DFX source)"),
-				LOCTEXT("AdoptTooltip", "Write this asset's source into the real DFX root, rebuild the asset from it, and verify the round trip. From then on the text is the source of truth. Refused when anything about the asset cannot be expressed, or when another .dfs already generates it."),
+				DreamFXMenuText(LOCTEXT("AdoptLabel", "Adopt (take over as a DFX source)"), TEXT("用源文件接管资产（Adopt）")),
+				DreamFXMenuText(LOCTEXT("AdoptTooltip", "Write this asset's source into the real DFX root, rebuild the asset from it, and verify the round trip. From then on the text is the source of truth. Refused when anything about the asset cannot be expressed, or when another .dfs already generates it."),
+					TEXT("将源文件写入 DFX 源码根目录，重建资产并验证结果。此后以源文件为准。如果资产有无法表达的内容，或已有其他 .dfs 生成此资产，将拒绝接管。")),
 				Icon(TEXT("Icons.Import")),
 				FUIAction(FExecuteAction::CreateLambda([WeakSystem]()
 				{
@@ -121,7 +165,8 @@ namespace UE::DreamFX::Editor
 			Section.AddSubMenu(
 				TEXT("DreamFX.SystemActions"),
 				LOCTEXT("SystemActionsLabel", "DreamFX"),
-				LOCTEXT("SystemActionsTooltip", "DreamFX actions for this Niagara System. Requires exactly one selected asset."),
+				DreamFXMenuText(LOCTEXT("SystemActionsTooltip", "DreamFX actions for this Niagara System. Requires exactly one selected asset."),
+					TEXT("查看此 Niagara 系统的 DreamFX 操作。仅限单选。")),
 				FNewToolMenuDelegate::CreateStatic(&PopulateSystemMenu, TWeakObjectPtr<UNiagaraSystem>(System)),
 				false,
 				Icon(TEXT("Icons.Settings")));
@@ -142,12 +187,13 @@ namespace UE::DreamFX::Editor
 			}
 
 			FToolMenuSection& Section = Menu->FindOrAddSection(
-				TEXT("DreamFX.DecompileActions"), LOCTEXT("DecompileSection", "Decompiler"));
+				TEXT("DreamFX.DecompileActions"), DreamFXMenuText(LOCTEXT("DecompileSection", "Decompiler"), TEXT("反编译")));
 
 			Section.AddMenuEntry(
 				TEXT("DreamFX.ExportDfe"),
-				LOCTEXT("ExportDfeLabel", "Export .dfe"),
-				LOCTEXT("ExportDfeTooltip", "Export this emitter to a DreamFXLang .dfe source file and open it. The emitter is read through a throwaway host system, so what comes back is what it contributes when a system uses it."),
+				DreamFXMenuText(LOCTEXT("ExportDfeLabel", "Export .dfe"), TEXT("导出 .dfe")),
+				DreamFXMenuText(LOCTEXT("ExportDfeTooltip", "Export this emitter to a DreamFXLang .dfe source file and open it. The emitter is read through a throwaway host system, so what comes back is what it contributes when a system uses it."),
+					TEXT("通过临时系统读取此发射器，将它在系统中实际提供的内容导出为 DreamFXLang 的 .dfe 源文件并打开。")),
 				Icon(TEXT("Icons.Save")),
 				FUIAction(FExecuteAction::CreateLambda([WeakEmitter]()
 				{
@@ -173,7 +219,8 @@ namespace UE::DreamFX::Editor
 			InSection.AddSubMenu(
 				TEXT("DreamFX.EmitterActions"),
 				LOCTEXT("EmitterActionsLabel", "DreamFX"),
-				LOCTEXT("EmitterActionsTooltip", "DreamFX actions for this Niagara Emitter. Requires exactly one selected asset."),
+				DreamFXMenuText(LOCTEXT("EmitterActionsTooltip", "DreamFX actions for this Niagara Emitter. Requires exactly one selected asset."),
+					TEXT("查看此 Niagara 发射器的 DreamFX 操作。仅限单选。")),
 				FNewToolMenuDelegate::CreateStatic(&PopulateEmitterMenu, TWeakObjectPtr<UNiagaraEmitter>(Emitter)),
 				false,
 				Icon(TEXT("Icons.Settings")));
@@ -196,12 +243,13 @@ namespace UE::DreamFX::Editor
 			}
 
 			FToolMenuSection& Section = Menu->FindOrAddSection(
-				TEXT("DreamFX.SourceActions"), LOCTEXT("ScriptSourceSection", "Source"));
+				TEXT("DreamFX.SourceActions"), DreamFXMenuText(LOCTEXT("ScriptSourceSection", "Source"), TEXT("源文件")));
 
 			Section.AddMenuEntry(
 				TEXT("DreamFX.ScriptOpenSource"),
-				LOCTEXT("ScriptOpenSourceLabel", "Open Source"),
-				LOCTEXT("ScriptOpenSourceTooltip", "Open the .dfm this script was generated from, in VSCode."),
+				DreamFXMenuText(LOCTEXT("ScriptOpenSourceLabel", "Open Source"), TEXT("打开源码")),
+				DreamFXMenuText(LOCTEXT("ScriptOpenSourceTooltip", "Open the .dfm this script was generated from, in VSCode."),
+					TEXT("在 VS Code 中打开生成此脚本的 .dfm 源文件。")),
 				Icon(TEXT("Icons.OpenInExternalEditor")),
 				FUIAction(FExecuteAction::CreateLambda([WeakScript]()
 				{
@@ -210,8 +258,9 @@ namespace UE::DreamFX::Editor
 
 			Section.AddMenuEntry(
 				TEXT("DreamFX.ScriptRebuildFromSource"),
-				LOCTEXT("ScriptRebuildFromSourceLabel", "Rebuild from Source"),
-				LOCTEXT("ScriptRebuildFromSourceTooltip", "Rebuild this script from its .dfm, as if the file had just been saved."),
+				DreamFXMenuText(LOCTEXT("ScriptRebuildFromSourceLabel", "Rebuild from Source"), TEXT("从源文件重建")),
+				DreamFXMenuText(LOCTEXT("ScriptRebuildFromSourceTooltip", "Rebuild this script from its .dfm, as if the file had just been saved."),
+					TEXT("使用 .dfm 重新构建此脚本，效果与保存该文件相同。")),
 				Icon(TEXT("Icons.Refresh")),
 				FUIAction(FExecuteAction::CreateLambda([WeakScript]()
 				{
@@ -220,8 +269,9 @@ namespace UE::DreamFX::Editor
 
 			Section.AddMenuEntry(
 				TEXT("DreamFX.ScriptVerifyAsset"),
-				LOCTEXT("ScriptVerifyAssetLabel", "Verify"),
-				LOCTEXT("ScriptVerifyAssetTooltip", "Check this script against its .dfm without writing anything."),
+				DreamFXMenuText(LOCTEXT("ScriptVerifyAssetLabel", "Verify"), TEXT("验证")),
+				DreamFXMenuText(LOCTEXT("ScriptVerifyAssetTooltip", "Check this script against its .dfm without writing anything."),
+					TEXT("对照 .dfm 检查此脚本，不写入任何内容。")),
 				Icon(TEXT("Icons.Adjust")),
 				FUIAction(FExecuteAction::CreateLambda([WeakScript]()
 				{
@@ -250,7 +300,8 @@ namespace UE::DreamFX::Editor
 			InSection.AddSubMenu(
 				TEXT("DreamFX.ScriptActions"),
 				LOCTEXT("ScriptActionsLabel", "DreamFX"),
-				LOCTEXT("ScriptActionsTooltip", "DreamFX actions for this Niagara Script. Requires exactly one selected asset."),
+				DreamFXMenuText(LOCTEXT("ScriptActionsTooltip", "DreamFX actions for this Niagara Script. Requires exactly one selected asset."),
+					TEXT("查看此 Niagara 脚本的 DreamFX 操作。仅限单选。")),
 				FNewToolMenuDelegate::CreateStatic(&PopulateScriptMenu, TWeakObjectPtr<UNiagaraScript>(Script)),
 				false,
 				Icon(TEXT("Icons.Settings")));
@@ -315,7 +366,8 @@ namespace UE::DreamFX::Editor
 				FNewToolMenuChoice(FNewToolMenuDelegate::CreateStatic(
 					&PopulateSystemMenu, TWeakObjectPtr<UNiagaraSystem>(System))),
 				LOCTEXT("SystemToolbarLabel", "DreamFX"),
-				LOCTEXT("SystemToolbarTooltip", "DreamFX actions for this Niagara System."),
+				DreamFXMenuText(LOCTEXT("SystemToolbarTooltip", "DreamFX actions for this Niagara System."),
+					TEXT("查看此 Niagara 系统的 DreamFX 操作。")),
 				Icon(TEXT("Icons.Settings"))));
 		}
 
@@ -354,7 +406,8 @@ namespace UE::DreamFX::Editor
 				FNewToolMenuChoice(FNewToolMenuDelegate::CreateStatic(
 					&PopulateScriptMenu, TWeakObjectPtr<UNiagaraScript>(Script))),
 				LOCTEXT("ScriptToolbarLabel", "DreamFX"),
-				LOCTEXT("ScriptToolbarTooltip", "DreamFX actions for this Niagara Script."),
+				DreamFXMenuText(LOCTEXT("ScriptToolbarTooltip", "DreamFX actions for this Niagara Script."),
+					TEXT("查看此 Niagara 脚本的 DreamFX 操作。")),
 				Icon(TEXT("Icons.Settings"))));
 		}
 
@@ -374,9 +427,10 @@ namespace UE::DreamFX::Editor
 		bool ConfirmRebuildAllDreamFX()
 		{
 			return FMessageDialog::Open(EAppMsgType::YesNo,
-				LOCTEXT("RebuildAllConfirm",
+				DreamFXMenuText(LOCTEXT("RebuildAllConfirm",
 					"Rebuild every DreamFX .dfs, .dfe and .dfm source file?\n\n"
-					"This rebuilds all generated Niagara assets and can take several minutes on a large tree."))
+					"This rebuilds all generated Niagara assets and can take several minutes on a large tree."),
+					TEXT("要重建所有 DreamFX 源文件（.dfs、.dfe 和 .dfm）吗？\n\n此操作会重新构建所有生成的 Niagara 资产。项目较大时可能需要几分钟。")))
 				== EAppReturnType::Yes;
 		}
 
@@ -411,8 +465,9 @@ namespace UE::DreamFX::Editor
 					return UToolMenus::Get()->GenerateWidget(TEXT("DreamTools.Actions"), FToolMenuContext());
 				})),
 				LOCTEXT("DreamToolsComboLabel", "Dream"),
-				LOCTEXT("DreamToolsComboTooltip",
+				DreamFXMenuText(LOCTEXT("DreamToolsComboTooltip",
 					"Dream-family language tools: open a source workspace in VSCode, or rebuild a whole source tree (DreamShader / DreamFX / DreamUI)."),
+					TEXT("在 VS Code 中打开源码工作区，或按工具重建全部源文件（DreamShader、DreamFX 或 DreamUI）。")),
 				Icon(TEXT("Icons.OpenInExternalEditor"))));
 		}
 
@@ -431,9 +486,17 @@ namespace UE::DreamFX::Editor
 			{
 				FToolMenuSection& Section = ToolsMenu->FindOrAddSection(TEXT("DreamFX"));
 				Section.AddMenuEntry(
+					TEXT("DreamFX.Workbench"),
+					DreamFXMenuText(LOCTEXT("Workbench", "DreamFX Workbench"), TEXT("DreamFX 特效工作台")),
+					DreamFXMenuText(LOCTEXT("WorkbenchHint", "Create from a template or preview a Niagara system with parameter overrides."),
+						TEXT("从模板创建特效，或在 Niagara 系统的副本上调整参数并预览。")),
+					Icon(TEXT("Icons.Adjust")),
+					FUIAction(FExecuteAction::CreateLambda([] { FDreamFXWorkbench::Open(); })));
+				Section.AddMenuEntry(
 					TEXT("DreamFX.RebuildAll"),
-					LOCTEXT("RebuildAllLabel", "Rebuild DFX"),
-					LOCTEXT("RebuildAllTooltip", "Rebuild every DreamFX .dfs, .dfe and .dfm source file, as if each had just been saved. Asks first."),
+					DreamFXMenuText(LOCTEXT("RebuildAllLabel", "Rebuild DFX"), TEXT("重建全部 DFX")),
+					DreamFXMenuText(LOCTEXT("RebuildAllTooltip", "Rebuild every DreamFX .dfs, .dfe and .dfm source file, as if each had just been saved. Asks first."),
+						TEXT("重建所有 DreamFX 源文件（.dfs、.dfe 和 .dfm），效果与逐一保存相同。执行前会请你确认。")),
 					Icon(TEXT("Icons.Refresh")),
 					FUIAction(FExecuteAction::CreateLambda([]
 					{
@@ -444,14 +507,16 @@ namespace UE::DreamFX::Editor
 					})));
 				Section.AddMenuEntry(
 					TEXT("DreamFX.VerifyAll"),
-					LOCTEXT("VerifyAllLabel", "Verify DFX"),
-					LOCTEXT("VerifyAllTooltip", "Check every generated asset against its source without writing anything."),
+					DreamFXMenuText(LOCTEXT("VerifyAllLabel", "Verify DFX"), TEXT("验证全部 DFX")),
+					DreamFXMenuText(LOCTEXT("VerifyAllTooltip", "Check every generated asset against its source without writing anything."),
+						TEXT("对照源文件检查所有生成的资产，不写入任何内容。")),
 					Icon(TEXT("Icons.Adjust")),
 					FUIAction(FExecuteAction::CreateStatic(&FDreamFXCommands::VerifyAll)));
 				Section.AddMenuEntry(
 					TEXT("DreamFX.OpenWorkspace"),
-					LOCTEXT("OpenWorkspaceLabel", "Open DreamFX Workspace (VSCode)"),
-					LOCTEXT("OpenWorkspaceTooltip", "Rewrite DreamFX.code-workspace in the project's DreamFX source directory from the current source roots and open it in VSCode, or Notepad if VSCode is unavailable."),
+					DreamFXMenuText(LOCTEXT("OpenWorkspaceLabel", "Open DreamFX Workspace (VSCode)"), TEXT("打开 DreamFX 工作区（VS Code）")),
+					DreamFXMenuText(LOCTEXT("OpenWorkspaceTooltip", "Rewrite DreamFX.code-workspace in the project's DreamFX source directory from the current source roots and open it in VSCode, or Notepad if VSCode is unavailable."),
+						TEXT("按当前源码根目录，在项目的 DreamFX 源码目录中重新生成 DreamFX.code-workspace，并用 VS Code 打开。若 VS Code 不可用，则用记事本打开。")),
 					Icon(TEXT("Icons.OpenInExternalEditor")),
 					FUIAction(FExecuteAction::CreateStatic(&FDreamFXCommands::OpenWorkspace)));
 			}
@@ -466,14 +531,16 @@ namespace UE::DreamFX::Editor
 					LOCTEXT("DreamFXSharedSectionLabel", "DreamFX"));
 				SharedSection.AddMenuEntry(
 					TEXT("DreamFX.OpenWorkspaceShared"),
-					LOCTEXT("OpenWorkspaceSharedLabel", "DreamFX Workspace"),
-					LOCTEXT("OpenWorkspaceToolbarTooltip", "Open the DreamFX source workspace in VSCode, or Notepad if VSCode is unavailable."),
+					DreamFXMenuText(LOCTEXT("OpenWorkspaceSharedLabel", "DreamFX Workspace"), TEXT("DreamFX 工作区")),
+					DreamFXMenuText(LOCTEXT("OpenWorkspaceToolbarTooltip", "Open the DreamFX source workspace in VSCode, or Notepad if VSCode is unavailable."),
+						TEXT("用 VS Code 打开 DreamFX 源码工作区。若 VS Code 不可用，则用记事本打开。")),
 					Icon(TEXT("Icons.OpenInExternalEditor")),
 					FUIAction(FExecuteAction::CreateStatic(&FDreamFXCommands::OpenWorkspace)));
 				SharedSection.AddMenuEntry(
 					TEXT("DreamFX.RebuildAllShared"),
-					LOCTEXT("RebuildAllSharedLabel", "Rebuild DFX"),
-					LOCTEXT("RebuildAllSharedTooltip", "Rebuild every DreamFX .dfs, .dfe and .dfm source file, as if each had just been saved. Asks first."),
+					DreamFXMenuText(LOCTEXT("RebuildAllSharedLabel", "Rebuild DFX"), TEXT("重建全部 DFX")),
+					DreamFXMenuText(LOCTEXT("RebuildAllSharedTooltip", "Rebuild every DreamFX .dfs, .dfe and .dfm source file, as if each had just been saved. Asks first."),
+						TEXT("重建所有 DreamFX 源文件（.dfs、.dfe 和 .dfm），效果与逐一保存相同。执行前会请你确认。")),
 					Icon(TEXT("Icons.Refresh")),
 					FUIAction(FExecuteAction::CreateLambda([]
 					{
@@ -551,6 +618,7 @@ namespace UE::DreamFX::Editor
 
 		if (!IsEngineExitRequested() && !GExitPurge && UToolMenus::Get() != nullptr)
 		{
+			FDreamFXWorkbench::Shutdown();
 			UToolMenus::Get()->UnregisterOwnerByName(DreamFXMenuOwner);
 		}
 

@@ -1,0 +1,50 @@
+Emitter(Name="DreamFXCombat/E_IrisMotes", Root="Game")
+{
+    Settings = {
+        SimTarget = CPU;
+        LocalSpace = true;
+        Determinism = true;
+        RandomSeed = 72;
+    }
+
+    ParticleSpawn = {
+        Spawn/Initialization/V2/InitializeParticle(
+            LifetimeMode = Random, LifetimeMin = 1.14, LifetimeMax = 1.51
+        );
+        SystemLocation();
+        float Particles.Phase = RandomRangeFloat(Minimum = 0.0, Maximum = 6.283185);
+        float Particles.Radius = RandomRangeFloat(Minimum = 119.0, Maximum = 204.0);
+        Vector2 Particles.SpriteSize = (0, 0);
+    }
+
+    ParticleUpdate = {
+        ParticleState();
+        // The depth axis changes sign as the motes spiral closer to the crest.
+        Position Particles.Position = hlsl {
+            float3(0.30 * sin(Particles.Phase * 3.0 + Particles.NormalizedAge * 3.14),
+                  -cos(Particles.Phase + Particles.NormalizedAge * 1.84),
+                  -sin(Particles.Phase + Particles.NormalizedAge * 1.84))
+            * (1.0 - Particles.NormalizedAge * Particles.NormalizedAge)
+            * Particles.Radius * User.Scale
+        };
+        float Particles.SpriteRotation = hlsl {
+            90.0 + 57.29578 * (Particles.Phase + Particles.NormalizedAge * 1.84)
+        };
+        Vector2 Particles.SpriteSize = hlsl {
+            float2(5.5, 8.0 + Particles.NormalizedAge * 18.0) * User.Scale
+            * (0.46 + 0.63 * frac(Particles.Phase * 7.0))
+        };
+        Color Particles.Color = hlsl {
+            float4(User.MoteTint.rgb * User.Intensity, User.MoteTint.a *
+                saturate(Particles.NormalizedAge * 5.0) *
+                (0.73 + 0.27 * cos(Particles.Phase + Particles.NormalizedAge * 31.0)))
+        };
+    }
+
+    SpriteRenderer MotesSprite
+    {
+        Material = "/Game/DreamFXCombat/M_IrisShard";
+        Alignment = Unaligned;
+        FacingMode = FaceCamera;
+    }
+}

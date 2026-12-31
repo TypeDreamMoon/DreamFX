@@ -1,0 +1,107 @@
+System(Name="Effects/NS_Cinder", Root="Game")
+{
+    Properties = {
+        int Count = 112;
+        float Speed = 235.0;
+        Vector Gravity = (0, 0, -420);
+        float Size = 7.0;
+        Color Tint = (2.4, 0.58, 0.09, 1.0);
+    }
+
+    Emitter Cinders
+    {
+        Settings = {
+            SimTarget = CPU;
+            LocalSpace = true;
+            Determinism = true;
+            RandomSeed = 17;
+            AllocationMode = Fixed;
+            PreAllocationCount = 128;
+        }
+
+        EmitterUpdate = {
+            EmitterState(LifeCycleMode = Self, LoopBehavior = Infinite, LoopDuration = 1.3);
+            SpawnBurst_Instantaneous(SpawnCount = User.Count, SpawnTime = 0.0);
+        }
+
+        ParticleSpawn = {
+            Position Particles.Position = (0, 0, 0);
+            float Particles.Age = 0.0;
+            float Particles.NormalizedAge = 0.0;
+            Color Particles.Color = User.Tint;
+            Vector2 Particles.SpriteSize = (1, 1);
+            float Particles.Lifetime = hlsl { 0.64 + 0.60 * frac(Particles.UniqueID * 0.381966) };
+            float Particles.Scatter = hlsl { frac(abs(sin(Particles.UniqueID * 19.37 + 1.81)) * 737.29) };
+            float Particles.Heat = hlsl { frac(abs(sin(Particles.UniqueID * 26.312 + 0.72)) * 414.71) };
+            // Spawn assignments share one Niagara parameter map. Read UniqueID directly in this batch.
+            Vector Particles.Launch = hlsl {
+                User.Speed * (0.27 + 1.13 * frac(abs(sin(Particles.UniqueID * 26.312 + 0.72)) * 414.71)) * float3(
+                    cos(Particles.UniqueID * 2.399963) * (0.29 + frac(abs(sin(Particles.UniqueID * 19.37 + 1.81)) * 737.29)),
+                    sin(Particles.UniqueID * 2.399963) * (0.18 + 0.48 * frac(abs(sin(Particles.UniqueID * 19.37 + 1.81)) * 737.29)),
+                    0.41 + 0.93 * (1.0 - frac(abs(sin(Particles.UniqueID * 19.37 + 1.81)) * 737.29))
+                )
+            };
+            Vector Particles.Velocity = (0, 0, 1);
+            Color Particles.Glow = (0, 0, 0, 0);
+            Vector2 Particles.Halo = (1, 1);
+            Vector2 Particles.Ember = (1, 1);
+        }
+
+        ParticleUpdate = {
+            float Particles.Age = hlsl { Particles.Age + Engine.DeltaTime };
+            float Particles.NormalizedAge = hlsl { saturate(Particles.Age / max(0.001, Particles.Lifetime)) };
+            bool DataInstance.Alive = hlsl { Particles.Age < Particles.Lifetime };
+            // Use the tangent of the ballistic path, including its change of sign near the apex.
+            Position Particles.Position = hlsl {
+                (1.85 * Particles.Launch + 0.5 * User.Gravity * Particles.Age)
+                * Particles.Age / (1.0 + 1.85 * Particles.Age)
+            };
+            Vector Particles.Velocity = hlsl {
+                (1.85 * Particles.Launch + User.Gravity * Particles.Age * (1.0 + 0.925 * Particles.Age))
+                / ((1.0 + 1.85 * Particles.Age) * (1.0 + 1.85 * Particles.Age))
+            };
+            Vector2 Particles.SpriteSize = hlsl {
+                User.Size * (1.0 - 0.84 * Particles.NormalizedAge)
+                * float2(0.12 + 0.18 * Particles.Heat,
+                    0.43 + 0.022 * min(375.0, length(Particles.Velocity)) * (0.16 + Particles.Heat * Particles.Heat))
+            };
+            Color Particles.Color = hlsl {
+                float4(User.Tint.rgb * lerp(float3(2.7, 5.6, 13.1), float3(0.82, 0.36, 0.24),
+                    saturate(Particles.NormalizedAge * 1.32 + 0.36 * Particles.Scatter)),
+                    User.Tint.a * (1.0 - Particles.NormalizedAge * Particles.NormalizedAge))
+            };
+            Vector2 Particles.Ember = hlsl {
+                float2(1.0, 1.0) * User.Size * (0.18 + 0.41 * Particles.Heat) * (1.0 - Particles.NormalizedAge)
+            };
+            Vector2 Particles.Halo = hlsl { User.Size * float2(0.68, 0.9 + 0.019 * min(360.0, length(Particles.Velocity)) * Particles.Heat) };
+            Color Particles.Glow = hlsl {
+                float4(User.Tint.rgb * float3(1.1, 0.55, 0.2),
+                    User.Tint.a * (0.035 + 0.116 * Particles.Heat) * (1.0 - Particles.NormalizedAge))
+            };
+        }
+
+        SpriteRenderer Afterglow
+        {
+            Alignment = VelocityAligned;
+            FacingMode = FaceCamera;
+            SortMode = ViewDepth;
+            Bind SpriteSize -> Particles.Halo;
+            Bind Color -> Particles.Glow;
+        }
+
+        SpriteRenderer Streak
+        {
+            Alignment = VelocityAligned;
+            FacingMode = FaceCamera;
+            SortMode = ViewDepth;
+        }
+
+        SpriteRenderer Core
+        {
+            Alignment = Unaligned;
+            FacingMode = FaceCamera;
+            SortMode = ViewDepth;
+            Bind SpriteSize -> Particles.Ember;
+        }
+    }
+}

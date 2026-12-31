@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DreamFX · Showcase</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c0e15;color:#f0f3f9;font:15px/1.4 "Segoe UI","Microsoft YaHei UI",sans-serif}
+main{max-width:1540px;padding:32px clamp(18px,4vw,56px);margin:auto}
+header,footer,nav,.summary{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+header{border-bottom:1px solid #30323e;padding-bottom:18px}
+.logo{font-size:20px;font-weight:650;letter-spacing:-.6px}.logo b{color:#80e6df}
+.tag{font-size:11px;letter-spacing:2px;color:#8e9bad;text-transform:uppercase}
+h1{font-weight:550;letter-spacing:-.6px;font-size:clamp(24px,3vw,38px);margin:26px 0}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(252px,24%);gap:24px}
+.stage{display:grid;align-items:center;background:#070910;border:1px solid #2b3040;overflow:hidden;border-radius:10px}
+video,.stage img{width:100%;max-height:70vh;object-fit:contain;display:block}
+button,a{font:inherit;color:inherit;border-radius:8px;text-decoration:none;border:1px solid #303544;background:#171a24;cursor:pointer}
+button:hover,a:hover{background:#212837}button:focus-visible,a:focus-visible{outline:2px solid #ffb068}
+button{display:grid;grid-template-columns:40% 1fr;align-items:center;text-align:left;padding:6px;gap:12px;width:100%}
+button img{width:100%;border-radius:5px}button b{display:block;font-size:15px;font-weight:550}small{display:block;font:12px/1.8 Consolas,monospace;color:#93a4ba}
+button[aria-pressed="true"]{border-color:#79e1d8;background:#12252a;color:#8df1e2}
+nav{display:flex;align-content:flex-start;gap:12px}
+footer{padding-top:17px}.summary{margin-right:auto}a{display:inline-block;padding:8px 14px;font-size:14px}a.primary{color:#072925;background:#8fe7dc;border-color:#8fe7dc;font-weight:600}
+#tech{margin-left:auto;font:13px Consolas,monospace;color:#9eaabe}#system{font:14px Consolas,monospace;color:#9eaabe}
+#name{font-size:19px;font-weight:600}
+[hidden]{display:none!important}
+@media(max-width:950px){.grid{display:flex;flex-direction:column}nav{display:grid;grid-template-columns:repeat(2,1fr)}button{gap:6px}button b{font-size:13px}small{font-size:11px}main{padding-top:18px}}
+@media(max-width:510px){button{display:block}button b{padding-top:7px}.tag{display:none}.summary{width:100%}#tech{font-size:11px}#name{font-size:16px}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="logo">Dream<b>FX</b></div><span class="tag">Niagara · Effect library</span><span id="tech"></span></header>
+<h1 id="title"></h1>
+<div class="grid">
+<section>
+<div class="stage"><video id="player" loop playsinline muted controls></video><img id="still" alt="System preview" hidden></div>
+<footer>
+<div class="summary"><span id="name"></span><span id="system"></span></div>
+<a id="sheet">Keyframes</a><a id="movie">MP4</a><a id="frames" class="primary">Inspect frames ↗</a>
+</footer>
+</section>
+<nav id="takes" aria-label="Effects"></nav>
+</div>
+</main>
+<script id="catalog" type="application/json">{{catalog}}</script>
+<script>
+const $=id=>document.getElementById(id);
+const model=JSON.parse($("catalog").textContent);
+$("title").textContent=model.title;
+document.title=model.title+" · DreamFX";
+function select(index) {
+    const item=model.takes[index], video=$("player");
+    $("name").textContent=item.label;
+    $("system").textContent=item.name;
+    $("tech").textContent=item.width+" × "+item.height+"   /   "+item.fps+" fps";
+    const path=item.name+"/review/";
+    $("frames").href=path+"index.html";
+    $("sheet").href=path+"keyframes.jpg";
+    $("movie").href=path+"preview.mp4";
+    $("movie").hidden=!item.video;
+    $("still").hidden=item.video;
+    $("still").src=item.poster;
+    video.hidden=!item.video;
+    video.pause();
+    if (item.video) {
+        video.poster=item.poster;
+        video.src=path+"preview.mp4";
+        if (!matchMedia("(prefers-reduced-motion: reduce)").matches) video.play().catch(()=>{});
+    }
+    Array.from($("takes").children).forEach((b,i)=>b.setAttribute("aria-pressed",String(i===index)));
+}
+model.takes.forEach((item,i)=>{
+    const button=document.createElement("button");
+    const thumb=document.createElement("img"), description=document.createElement("div");
+    const label=document.createElement("b"), time=document.createElement("small");
+    thumb.alt="";
+    thumb.src=item.poster;
+    label.textContent=item.label;
+    time.textContent=item.duration.toFixed(2)+" s · "+item.frames+" fr";
+    description.append(label,time);
+    button.append(thumb,description);
+    button.onclick=()=>select(i);
+    $("takes").append(button);
+});
+select(0);
+</script>
+</body>
+</html>

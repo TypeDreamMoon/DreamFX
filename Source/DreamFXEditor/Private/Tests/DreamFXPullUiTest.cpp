@@ -2,6 +2,7 @@
 
 #if WITH_AUTOMATION_TESTS
 
+#include "Adapter/DreamFXNiagaraAdapter.h"
 #include "DirectoryWatcherModule.h"
 #include "DreamFXWorkspaceTestFiles.h"
 #include "Generation/DreamFXGenerator.h"
@@ -13,6 +14,9 @@
 #include "Modules/ModuleManager.h"
 #include "NiagaraSystem.h"
 #include "UI/DreamFXAssetCommands.h"
+#include "UI/DreamFXPullReview.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SCheckBox.h"
 #include "UObject/ObjectSaveContext.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
@@ -20,6 +24,7 @@
 #include "Workspace/DreamFXPullOnSave.h"
 #include "Workspace/DreamFXSourceWatchSession.h"
 #include "Workspace/DreamFXSourceWatcher.h"
+#include "WriteBack/DreamFXPullSelection.h"
 
 /**
  * The editor side of write-back: the rules that keep the editor from answering its own writes. The
@@ -340,6 +345,152 @@ bool FDreamFXPullCommandTellsTheWatcher::RunTest(const FString& Parameters)
 	const FPullIntoSourceResult NotASystem = FDreamFXCommands::PullAssetIntoSource(GetTransientPackage(), false);
 	TestFalse(TEXT("something that is not a system is not attempted"), NotASystem.bAttempted);
 	TestFalse(TEXT("and says why"), NotASystem.Message.IsEmpty());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXWriteBackPanel,
+	"DreamFX.Followups.PullUi.ReviewPanel",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXWriteBackPanel::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	using namespace UE::DreamFX::Editor::PullUiTests;
+	FBuiltAsset Asset(TEXT("NS_ReviewPanel"));
+	IFileManager::Get().MakeDirectory(*Asset.Directory, true);
+	FGenerateResult Built;
+	if (!Asset.WriteSource(3) || !BuildFromSource(*this, Asset, Built) || !Asset.WriteSource(8)) { return false; }
+
+	TFunction<TSharedPtr<SWidget>(TSharedRef<SWidget>, FName)> Find = [&](TSharedRef<SWidget> Widget, FName DesiredTag) -> TSharedPtr<SWidget>
+	{
+		if (Widget->GetTag() == DesiredTag) { return Widget; }
+		FChildren* Children = Widget->GetChildren();
+		for (int32 Index = 0; Children && Index < Children->Num(); ++Index)
+		{
+			if (const auto Found = Find(Children->GetChildAt(Index), DesiredTag)) { return Found; }
+		}
+		return nullptr;
+	};
+	const auto Panel = FDreamFXPullReview::CreateContent(Built.System, false);
+	Panel->SlatePrepass(1.f);
+	const auto Select = StaticCastSharedPtr<SCheckBox>(Find(Panel, TEXT("DreamFX.Pull.SelectVisible")));
+	const auto Save = StaticCastSharedPtr<SButton>(Find(Panel, TEXT("DreamFX.Pull.Save")));
+	const auto Refresh = StaticCastSharedPtr<SButton>(Find(Panel, TEXT("DreamFX.Pull.Refresh")));
+	if (!TestTrue(TEXT("review actions exist"), Select.IsValid() && Save.IsValid() && Refresh.IsValid())) { return false; }
+	TestFalse(TEXT("explicit selection required"), Save->IsEnabled());
+	Select->ToggleCheckedState();
+	Panel->SlatePrepass(1.f);
+	TestTrue(TEXT("select visible enables write"), Select->IsChecked() && Save->IsEnabled());
+	Refresh->SimulateClick();
+	Panel->SlatePrepass(1.f);
+	TestFalse(TEXT("refresh clears selection"), Save->IsEnabled());
+	FString Actual;
+	TestTrue(TEXT("no implicit edits"), FFileHelper::LoadFileToString(Actual, *Asset.SourceFile) && Actual == Asset.Text(8));
+	const auto History = FDreamFXPullReview::CreateContent(Built.System, true);
+	History->SlatePrepass(1.f);
+	const auto HistorySave = Find(History, TEXT("DreamFX.Pull.Save"));
+	TestTrue(TEXT("history has no visible write action"), !HistorySave || !HistorySave->GetVisibility().IsVisible());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXSelectiveWriteBack,
+	"DreamFX.Followups.PullUi.SelectiveWriteBack",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXSelectiveWriteBack::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX;
+	using namespace UE::DreamFX::Editor;
+	using namespace UE::DreamFX::Editor::PullUiTests;
+
+	FBuiltAsset Asset(TEXT("NS_Selective"));
+	IFileManager::Get().MakeDirectory(*Asset.Directory, true);
+	auto Text = [&](int32 Seed, const TCHAR* Warmup)
+	{
+		return Asset.Text(Seed).Replace(TEXT("    Emitter E"), *FString::Printf(
+			TEXT("    Settings = { WarmupTime = %s; } // keep\n    Emitter E"), Warmup));
+	};
+	auto Save = [&](const FString& Source)
+	{
+		return FFileHelper::SaveStringToFile(Source, *Asset.SourceFile, FFileHelper::EEncodingOptions::ForceUTF8);
+	};
+	if (!Save(Text(3, TEXT("0.5")))) { return false; }
+	FGenerateResult Built;
+	if (!BuildFromSource(*this, Asset, Built)) { return false; }
+	if (!Save(Text(9, TEXT("1.0")))) { return false; }
+
+	FPullSelection Review;
+	FString Why, Backup;
+	auto Read = [&]()
+	{
+		if (Review.Read(Built.System, Why)) { return true; }
+		AddError(Why);
+		return false;
+	};
+	if (!Read()) { return false; }
+	Asset.Leftovers.Add(Review.Baseline.Path);
+	TestFalse(TEXT("read leaves no baseline"), FPaths::FileExists(Review.Baseline.Path));
+	TestFalse(TEXT("read leaves no report"), FPaths::FileExists(Review.Baseline.Path.Replace(
+		TEXT(".baseline.txt"), TEXT(".report.txt"))));
+	if (!TestEqual(TEXT("both values visible"), Review.Preview.Changes.Num(), 2)) { return false; }
+	const FPullChange& Seed = Review.Preview.Changes[1];
+	TestEqual(TEXT("field"), Seed.Address, FString(TEXT("Settings.RandomSeed")));
+	TestEqual(TEXT("old literal"), Seed.Old, FString(TEXT("9")));
+	TestEqual(TEXT("new literal"), Seed.Text, FString(TEXT("3")));
+	TestTrue(TEXT("source line"), Seed.Location.Line > 0);
+	TestFalse(TEXT("nothing checked"), Review.Apply(Built.System, {}, Backup, Why));
+	TestFalse(TEXT("bad index"), Review.Apply(Built.System, { 2 }, Backup, Why));
+	TestTrue(TEXT("no change"), Review.Source.IsCurrent());
+
+	Save(Text(10, TEXT("1.0")));
+	TestFalse(TEXT("source changed"), Review.Apply(Built.System, { 1 }, Backup, Why));
+	Save(Review.Source.Text);
+	TArray<FString> Errors;
+	if (!FNiagaraAdapter::SetSystemProperties(Built.System, TEXT("{\"WarmupTime\":3.25}"), Errors))
+	{
+		AddError(FString::Join(Errors, TEXT(" | ")));
+		return false;
+	}
+	TestFalse(TEXT("live asset changed"), Review.Apply(Built.System, { 1 }, Backup, Why));
+	TestTrue(TEXT("source still intact"), Review.Source.IsCurrent());
+	TestFalse(TEXT("conflicts leave no baseline"), FPaths::FileExists(Review.Baseline.Path));
+
+	if (!Read()) { return false; }
+	if (!Review.Apply(Built.System, { 1 }, Backup, Why)) { AddError(Why); return false; }
+	Asset.Leftovers.Add(Backup);
+	TArray<uint8> Original;
+	TestTrue(TEXT("exact backup"), FFileHelper::LoadFileToArray(Original, *Backup) && Original == Review.Source.Bytes);
+	TestTrue(TEXT("watcher skips the write"), FSourceWatcher::IsOwnWrite(Asset.SourceFile));
+	if (!Read()) { return false; }
+	TestEqual(TEXT("only the checked literal changed"), Review.Source.Text, Text(3, TEXT("1.0")));
+	TestTrue(TEXT("baseline recorded"), Review.Baseline.bLoaded);
+	if (!TestEqual(TEXT("unchecked visible next time"), Review.Preview.Changes.Num(), 1)) { return false; }
+	TestEqual(TEXT("remaining field"), Review.Preview.Changes[0].Address, FString(TEXT("Settings.WarmupTime")));
+
+	FPullBaseline Other = Review.Baseline;
+	Other.Set(TEXT("system"), TEXT("another"), TEXT("writer"));
+	if (!Other.Save(Why)) { AddError(Why); return false; }
+	TestFalse(TEXT("baseline changed"), Review.Apply(Built.System, { 0 }, Backup, Why));
+	TestTrue(TEXT("no write after baseline conflict"), Review.Source.IsCurrent());
+	if (!Read() || !Review.Apply(Built.System, { 0 }, Backup, Why)) { AddError(Why); return false; }
+	Asset.Leftovers.Add(Backup);
+	if (!Read()) { return false; }
+	TestEqual(TEXT("second selection saved"), Review.Source.Text, Text(3, TEXT("3.25")));
+	TestEqual(TEXT("all settled"), Review.Preview.Changes.Num(), 0);
+
+	Save(Text(11, TEXT("3.25")));
+	if (!Read()) { return false; }
+	TestEqual(TEXT("text-only change withheld"), Review.Preview.Withheld, 1);
+	TestEqual(TEXT("no accidental overwrite"), Review.Preview.Changes.Num(), 0);
+
+	FPullBaseline Prior;
+	Prior.Set(TEXT("system"), TEXT("Field"), TEXT("before"));
+	FPullBaseline Next;
+	Next.Set(TEXT("system"), TEXT("Field"), TEXT("after"));
+	Next.Retain(TEXT("system"), TEXT("Field"), Prior);
+	Next.bLoaded = true;
+	TestTrue(TEXT("unchecked still dirty against prior record"), Next.IsDirty(TEXT("system"), TEXT("Field"), TEXT("after")));
+	TestFalse(TEXT("unchecked retains old baseline"), Next.IsDirty(TEXT("system"), TEXT("Field"), TEXT("before")));
 	return true;
 }
 

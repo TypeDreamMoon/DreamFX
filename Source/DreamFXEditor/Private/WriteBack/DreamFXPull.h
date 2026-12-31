@@ -86,6 +86,8 @@ namespace UE::DreamFX::Editor
 		/** Look up one recorded value. False when the baseline says nothing about this address. */
 		bool Find(const FString& Scope, const FString& Key, FString& OutValue) const;
 		void Set(const FString& Scope, const FString& Key, const FString& Value);
+		/** Leave an unchecked value at its previous baseline, including a previously absent entry. */
+		void Retain(const FString& Scope, const FString& Key, const FPullBaseline& Previous);
 
 		/**
 		 * True when this address is not something the last apply saw, or has moved since.
@@ -99,6 +101,19 @@ namespace UE::DreamFX::Editor
 		bool Load(const FString& InPath, FString& OutWhy);
 		/** Writes the baseline, sorted, so two runs of the same asset produce the same file. */
 		bool Save(FString& OutWhy) const;
+	};
+
+	/** A value replacement in source order. Scope and Key identify the corresponding baseline record. */
+	struct FPullChange
+	{
+		int32 Start = 0;
+		int32 End = 0;
+		FString Old;
+		FString Text;
+		FString Address;
+		FSourceLocation Location;
+		FString Scope;
+		FString Key;
 	};
 
 	/** What one pull run did, for the summary the caller prints. */
@@ -140,6 +155,9 @@ namespace UE::DreamFX::Editor
 
 		/** How many edits of every kind the run produced; the splice count, not the report's. */
 		int32 Edits = 0;
+
+		/** Individual value edits, excluding structural insertions and removals. */
+		TArray<FPullChange> Changes;
 
 		/**
 		 * Every address this run looked at and what the asset holds for it.
@@ -193,6 +211,9 @@ namespace UE::DreamFX::Editor
 	class FPuller
 	{
 	public:
+		/** Shared by review, the bridge and the command line. */
+		static FString BaselinePathFor(const FString& FilePath);
+
 		/**
 		 * Reads the values for one source file and, with `-Apply`, writes them into it.
 		 *

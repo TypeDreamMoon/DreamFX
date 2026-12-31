@@ -241,5 +241,5 @@ pwsh -File Plugins/DreamFX/.skill/dfx.ps1 mirror-diff       # L1 text + L2 compi
 pwsh -File Plugins/DreamFX/.skill/dfx.ps1 asset-diff        # facts, independent of the exporter
 ```
 
-There are four skills for agent-assisted work: `dream-fx-create`, `dream-fx-verify`,
-`dream-fx-diagnose` and `dream-fx-decompile`.
+Use `dream-fx-create`, `dream-fx-verify`, `dream-fx-diagnose` and `dream-fx-decompile` for
+authoring, or `dream-fx-preview` for [keyframes and visual comparison](../tools/visual-regression.md).

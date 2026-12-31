@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "folder": "DreamFXCombat",
+  "title": "Astral Iris · 星鸢",
+  "materials": ["M_IrisSeal", "M_IrisArc", "M_IrisNova", "M_IrisShard"],
+  "emitters": ["E_IrisSeal", "E_IrisMotes", "E_IrisArcCold", "E_IrisArcHot",
+               "E_IrisSparks", "E_IrisFlash", "E_IrisNova", "E_IrisGlass"],
+  "systems": [
+    { "name": "NS_IrisSeal", "label": "蓄势法印", "poster": 0.82, "frames": 48, "distance": 720 },
+    { "name": "NS_IrisCross", "label": "交叉斩", "poster": 0.31, "frames": 30, "distance": 720 },
+    { "name": "NS_IrisBloom", "label": "碎晶绽放", "poster": 0.37, "frames": 42, "distance": 720 },
+    { "name": "NS_IrisCombo", "label": "完整连招", "poster": 2.03, "frames": 93, "distance": 720 }
+  ]
+}

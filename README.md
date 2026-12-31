@@ -10,8 +10,8 @@
       <p>
         DreamFX compiles <code>.dfs</code>, <code>.dfe</code> and <code>.dfm</code> source files into standard
         <code>UNiagaraSystem</code>, <code>UNiagaraEmitter</code> and <code>UNiagaraScript</code> assets — and
-        decompiles any existing Niagara system back into source. The text is the authoring surface; the asset
-        is build output, and can always be thrown away and regenerated.
+        can export existing Niagara systems back to source. Keep the source and review any edits made to
+        generated assets before rebuilding.
       </p>
       <p>
         <img alt="Unreal Engine 5.8" src="https://img.shields.io/badge/Unreal%20Engine-5.8-313131" />
@@ -32,7 +32,7 @@
           <img alt="Issues" src="https://img.shields.io/github/issues/TypeDreamMoon/DreamFX" />
         </a>
         <a href=".skill/">
-          <img alt="Agent skills" src="https://img.shields.io/badge/Agent%20skills-4-8A2BE2" />
+          <img alt="Agent skills" src="https://img.shields.io/badge/Agent%20skills-5-8A2BE2" />
         </a>
         <a href="https://github.com/TypeDreamMoon/DreamShader">
           <img alt="Sister project DreamShader" src="https://img.shields.io/badge/sister%20project-DreamShader-181717" />
@@ -46,8 +46,22 @@
 </table>
 
 > [!TIP]
-> Keep every `.dfs`, `.dfe` and `.dfm` file in version control. The generated Niagara assets can
-> always be rebuilt from source, so they do not need to be.
+> Keep every `.dfs`, `.dfe` and `.dfm` in version control. A source can only recover what it describes.
+> Use [Write Back to Source](Docs/tools/pull.md) to review changes and keep backups for editor-only data.
+
+## Make, review and render an effect
+
+- **Create** one of three templates in [Tools ▸ DreamFX Workbench](Docs/tools/workbench.md).
+  Tune a private copy, replay the motion and review changes before applying them to the project.
+- **Render** a saved system with [preview](Docs/tools/visual-regression.md), or add `-Preview` to a
+  single-system build. Inspect the keyframes, replay controls and per-frame visual differences.
+- **Try [Astral Iris](Examples/Combat/README.md)** in a separate project with DreamShader.
+  The [set driver](Docs/tools/shader-sets.md) builds the materials, three attacks and complete sequence.
+
+> [!IMPORTANT]
+> Rebuild the editor module when upgrading. `-Force` only bypasses the freshness check.
+> Read [DFX8018](Docs/tools/build-safety.md) before approving any loss. The driver requires a
+> matching build entry point. Approved replacements have a [package recovery tool](Docs/tools/recovery.md).
 
 ---
 
@@ -182,15 +196,15 @@ the documentation site publishes generated English pages and reviewed Chinese tr
 | :-- | :-- |
 | **Editor integration** | *Tools* menu, Content Browser right-click (build / decompile / Adopt / export `.dfe`), Niagara editor toolbar, level toolbar — all on the same pipeline, `-NoDreamFXEditor` turns it off |
 | **File watcher** | save the source, the asset rebuilds — [incrementally](Docs/tools/incremental-builds.md), writing only the difference; open the generated asset for a live preview |
-| **`dfx.ps1`** | `build · verify · lint · decompile · decompile-all · mirror-diff · asset-diff · coverage · rename · schema · list · corpus · info` |
+| **`dfx.ps1`** | `build · preview · visual-diff · restore · pull · verify · lint · decompile · decompile-all · mirror-diff · asset-diff · coverage · rename · schema · list · corpus · info` |
 | **`ci.ps1`** | lint → build → verify → corpus, one command, editor closed |
 | **Provenance stamps** | source hash + generator version + module version GUIDs on every generated asset; `verify` reports edited-by-hand, stale, and version-drifted assets |
 
 ## AI support
 
-Four agent skills ship with the plugin under [`.skill/`](.skill/): `dream-fx-create`,
-`dream-fx-verify`, `dream-fx-diagnose`, `dream-fx-decompile` — a coding agent can author, build,
-debug and migrate effects headlessly.
+Five agent skills ship with the plugin under [`.skill/`](.skill/): `dream-fx-create`,
+`dream-fx-verify`, `dream-fx-diagnose`, `dream-fx-decompile` and `dream-fx-preview`. The visual
+report requires a rendering RHI to capture frames and Python, NumPy and Pillow for analysis.
 
 ## Contributing
 

@@ -76,7 +76,7 @@ param(
     # pull   — write the asset's stored values back into the literals a text already has
     # info   — print the plugin, engine and OS versions for a bug report; launches nothing
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('build', 'verify', 'lint', 'decompile', 'decompile-all', 'mirror-diff', 'asset-diff', 'coverage', 'rename', 'graph', 'schema', 'list', 'index', 'corpus', 'pull', 'info')]
+    [ValidateSet('build', 'verify', 'lint', 'decompile', 'decompile-all', 'mirror-diff', 'asset-diff', 'coverage', 'rename', 'graph', 'schema', 'list', 'index', 'corpus', 'pull', 'info', 'preview', 'visual-diff', 'restore')]
     [string]$Command,
 
     # build/verify: path to a .dfs (absolute, or relative to the working directory).
@@ -90,7 +90,10 @@ param(
     # Bypass the provenance-hash skip. Without it an unchanged source reports "up to date".
     [switch]$Force,
 
-    # Build in memory without writing packages.
+    # Single .dfs build only, after a human reviewed DFX8018's report.
+    [string]$AllowLossyRebuild,
+
+    # Check the rebuild and report losses without saving packages.
     [switch]$NoSave,
 
     # build: rebuild the edit context for every write, as the generator did before the write scope.
@@ -143,6 +146,34 @@ param(
     # gate, where assets built against different modules than the text describes must not ship.
     [switch]$StrictVersions,
 
+    # preview renders one system. visual-diff reads captures without booting Unreal.
+    [switch]$Preview,
+    [int]$Frames = 30,
+    [int]$Warmup,
+    [int]$Stride,
+    [double]$Step,
+    [int]$Width,
+    [int]$Height,
+    [string]$Center,
+    [double]$Distance,
+    [double]$Yaw,
+    [double]$Pitch,
+    [double]$FOV,
+    [string]$Background,
+    [int]$Seed,
+    [switch]$CaptureOnly,
+    [switch]$Video,
+    [string]$Baseline,
+    [string]$Control,
+    [string]$ReferenceAsset,
+    [string]$Python = 'python',
+    [int]$Tiles,
+    [int]$Noise,
+    [double]$MaxMAE,
+    [double]$MaxChanged,
+    [double]$MinOverlap,
+
+    # preview / visual-diff: a new output directory.
     # decompile: write the source here instead of printing it.
     [string]$Out,
 
@@ -208,6 +239,27 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'dfx-lib.ps1')
 
+# Validate before any early return (including info, corpus and index). An empty supplied
+# value must never silently become an ordinary build.
+if ($PSBoundParameters.ContainsKey('AllowLossyRebuild')) {
+    if ($Command -ne 'build' -or -not $Force -or $All -or $NoSave -or $Incremental -or
+        -not $Target -or [IO.Path]::GetExtension($Target) -ne '.dfs' -or
+        $AllowLossyRebuild -notmatch '\A[0-9a-fA-F]{40}\z') {
+        throw 'Use -AllowLossyRebuild <40-hex LossId> only with build <one.dfs> -Force. Incompatible with -All, -NoSave and -Incremental.'
+    }
+}
+
+if ($Video -and ($CaptureOnly -or !($Preview -or $Command -in 'preview','visual-diff'))) {
+    throw '-Video requires preview, visual-diff or build -Preview, without -CaptureOnly.'
+}
+if ($Preview) {
+    if ($Command -ne 'build' -or $All -or !$Target -or [IO.Path]::GetExtension($Target) -ine '.dfs' -or
+        $NoSave -or $CleanNew -or $AllowLossyRebuild) {
+        throw 'Use -Preview on a single .dfs build that keeps its asset. No loss confirmation is accepted.'
+    }
+    if ($Out -and (Test-Path -LiteralPath $Out)) { throw "Choose a fresh output directory: $Out" }
+}
+
 # ---------------------------------------------------------------- project & engine
 
 function Resolve-Uproject {
@@ -268,6 +320,22 @@ function Resolve-EngineRoot {
     if ($launcher) { return $launcher }
 
     throw "EngineAssociation '$association' is not registered. Pass -Engine <root> or set UE_ENGINE_ROOT."
+}
+
+if ($Command -in 'preview','visual-diff') {
+    . (Join-Path $PSScriptRoot 'dfx-visual.ps1')
+    $visualExit = Invoke-DreamFXVisual -Options $PSBoundParameters
+    exit $visualExit
+}
+
+if ($Command -eq 'restore') {
+    foreach ($key in $PSBoundParameters.Keys) {
+        if ($key -notin 'Command','Target','Project','Apply') { throw "Unexpected option -$key for restore." }
+    }
+    if (!$Target) { throw 'restore needs a manifest.json.' }
+    $uproject = Resolve-Uproject -Explicit $Project -StartAt $Target
+    & (Join-Path $PSScriptRoot '../Tools/Recovery/Restore-DreamFXPackage.ps1') -Project $uproject -Manifest $Target -Apply:$Apply
+    exit 0
 }
 
 # ---------------------------------------------------------------- info
@@ -440,7 +508,10 @@ if ($Command -eq 'index') {
 
 # ---------------------------------------------------------------- argument assembly
 
-$arguments = @($uproject, '-run=DreamFX')
+# An obsolete DLL cannot claim the reviewed build route. Never retry on its legacy -Force path.
+$buildMode = $Command -eq 'build'
+$entry = if ($buildMode) { '-run=DreamFXSafeBuild' } else { '-run=DreamFX' }
+$arguments = @($uproject, $entry)
 
 # Read by FGraphSurgeon::Create, not by the commandlet, so it is not part of any one command.
 if ($ForceReflectionBackend) { $arguments += '-DreamFXForceReflectionBackend' }
@@ -452,6 +523,8 @@ switch ($Command) {
             $arguments += "-File=$((Resolve-Path -LiteralPath $Target).Path)"
         }
         if ($Force) { $arguments += '-Force' }
+        if ($Preview) { $arguments += '-ReportPreviewTarget' }
+        if ($AllowLossyRebuild) { $arguments += "-AllowLossyRebuild=$AllowLossyRebuild" }
         if ($NoSave) { $arguments += '-NoSave' }
         if ($NoWriteScope) { $arguments += '-NoWriteScope' }
         if ($RebuildOnStructural) { $arguments += '-RebuildOnStructural' }
@@ -562,11 +635,17 @@ $exit = $LASTEXITCODE
 # Honor this run's DreamFX result, retaining process failures except the documented
 # exit-3 anomaly after a clean shutdown. Keep the unique log for diagnosis.
 if (Test-Path -LiteralPath $engineLog) {
-    $resolvedExit = Get-DreamFXExitCode -ProcessExit $exit -LogLines @(Get-Content -LiteralPath $engineLog -Encoding UTF8)
+    $lines = @(Get-Content -LiteralPath $engineLog -Encoding utf8)
+    $resolvedExit = Get-DreamFXExitCode -ProcessExit $exit -LogLines $lines -RequireSafeBuild:$buildMode
+    if ($buildMode -and !($lines -match 'Commandlet DreamFXSafeBuildCommandlet_\d+ finished execution')) {
+        Write-Warning "Safe build did not finish. Check $engineLog and rebuild the DreamFX editor module if it predates this driver."
+    }
     if ($resolvedExit -ne $exit) {
         Write-Host "dfx: process exit $exit, DreamFX result $resolvedExit from $engineLog" -ForegroundColor DarkYellow
     }
     $exit = $resolvedExit
+} elseif ($buildMode) {
+    throw "Cannot verify safe build completion. No log at $engineLog."
 }
 
 # Each run has its own log; keep the recent ones for diagnosis instead of letting them pile up.
@@ -704,6 +783,24 @@ if ($trackAssets) {
             }
         }
     }
+}
+
+if ($exit -eq 0 -and $Preview) {
+    $outputs = @($lines | Select-String -Pattern 'LogDreamFX: Display: DFXPreviewAsset=(/\S+)\s*$' |
+        ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -Unique)
+    if ($outputs.Count -ne 1) { throw "Build did not identify exactly one saved system. See $engineLog" }
+    . (Join-Path $PSScriptRoot 'dfx-visual.ps1')
+    $project = $uproject
+    $Command = 'preview'
+    $Target = $outputs[0]
+    $options = @{}
+    foreach ($key in $PSBoundParameters.Keys) {
+        if ($key -in 'Tiles','Noise','MaxMAE','MaxChanged','MinOverlap','Frames','Warmup','Stride','Step',
+                     'Width','Height','Center','Distance','Yaw','Pitch','FOV','Background','Seed') {
+            $options[$key] = $PSBoundParameters[$key]
+        }
+    }
+    $exit = Invoke-DreamFXVisual -Options $options
 }
 
 Write-Host ''

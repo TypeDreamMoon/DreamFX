@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} · DreamFX</title>
+<style>
+:root{color-scheme:dark;--paper:#101218;--ink:#ecf1f7;--dim:#9ca8b8;--edge:#2b303c;--green:#87ead3;--orange:#ffac74}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.45 "Segoe UI",sans-serif}
+main{max-width:1540px;margin:auto;padding:32px clamp(16px,4vw,64px)}header,nav,.row{display:flex;flex-wrap:wrap;align-items:center;gap:14px}
+header{padding:0 0 20px;border-bottom:1px solid var(--edge)}.wordmark{font-size:19px;font-weight:650;letter-spacing:-.5px}.wordmark b{color:var(--green)}
+small,dt,.section{font-size:11px;letter-spacing:1.6px;text-transform:uppercase;color:var(--dim);font-weight:600}
+header small{border-left:1px solid var(--edge);padding-left:15px}button,a{font:inherit;font-size:13px;color:inherit;border-radius:6px;background:#1c2029;border:1px solid var(--edge);padding:7px 14px;text-decoration:none;cursor:pointer}
+button:hover,a:hover{background:#303846;color:white}button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--green);outline-offset:3px}
+button[aria-pressed="true"],#play{background:var(--green);border-color:var(--green);color:#142621;font-weight:650}#play{min-width:82px}
+.end{margin-left:auto}.block{margin:24px 0}.mono,dd,time{font:14px/1.4 Consolas,monospace;font-variant-numeric:tabular-nums}
+h1{font-size:clamp(21px,3vw,34px);font-weight:600;letter-spacing:-.6px;margin:0;overflow-wrap:anywhere}
+p{color:var(--dim);margin:5px 0;overflow-wrap:anywhere}#status{border:1px solid currentColor;border-radius:40px;color:var(--green);padding:4px 13px;font-size:13px;font-weight:600}
+#viewer{background:#07090e;border:1px solid var(--edge);border-radius:10px;overflow:hidden}
+#stage{display:flex;align-items:center;justify-content:center}figure{margin:0;flex:1;position:relative;min-width:0}
+figure img{width:100%;max-height:56vh;object-fit:contain;display:block}
+figcaption{position:absolute;left:14px;top:12px;font-size:12px;background:#14181fd9;color:#dfe8f2;padding:4px 10px;border-radius:5px}
+#stage figure+figure{border-left:1px solid var(--edge)}
+nav{padding:14px 16px;background:#191d25;border-top:1px solid var(--edge)}input{flex:1;min-width:100px;accent-color:var(--green);cursor:pointer}
+#metric{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:16px;margin:20px 0}dd{margin:7px 0 0;font-size:17px}
+#keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:10px;margin:12px 0 24px}
+#keys button{position:relative;padding:0;overflow:hidden}#keys img{width:100%;display:block;max-height:180px;object-fit:contain}
+#keys time{display:block;text-align:left;padding:5px 10px;font-size:12px}
+#keys .selected{border-color:var(--green);box-shadow:0 0 0 1px var(--green)}
+#issues{color:var(--orange);display:flex;gap:6px;flex-wrap:wrap}#issues button{color:var(--orange)}
+aside{padding-top:18px;border-top:1px solid var(--edge);color:var(--dim);font-size:13px}
+[hidden]{display:none!important}@media(max-width:740px){#stage{flex-direction:column}figure{width:100%}figure img{max-height:37vh}.end{margin-left:0}header small{display:none}nav{gap:8px}nav button{padding:6px 9px}}
+</style>
+</head>
+<body>
+<main>
+<header><span class="wordmark">Dream<b>FX</b></span><small>Niagara capture</small><span class="end"></span><a id="video" href="preview.mp4" hidden>Video</a><a href="keyframes.jpg">Keyframes</a><a href="report.json">JSON</a></header>
+<div class="block"><div class="row"><h1>{{title}}</h1><span id="status"></span></div><p id="note"></p><p id="source" class="mono"></p></div>
+<section id="viewer" aria-label="Frame inspection">
+<div id="stage">
+<figure id="left"><img id="ref" alt="Reference"><figcaption>Reference</figcaption></figure>
+<figure><img id="frame" alt="Current rendering"><figcaption id="label"></figcaption></figure>
+</div>
+<nav>
+<button id="play" title="Space">Play</button>
+<button id="back" aria-label="Previous frame" title="Left arrow">←</button>
+<button id="next" aria-label="Next frame" title="Right arrow">→</button>
+<input type="range" id="timeline" min="0" value="0" aria-label="Frame">
+<time id="clock"></time>
+<span id="modes"><button data-mode="split">Compare</button> <button data-mode="solo">Current</button> <button data-mode="heat">Difference</button></span>
+</nav>
+</section>
+<dl id="metric"></dl>
+<div class="row"><span class="section">Keyframes</span><span class="end"></span><span class="section" id="range"></span></div>
+<div id="keys"></div>
+<div class="block" id="issues"></div>
+<aside id="meta"></aside>
+</main>
+<script id="data" type="application/json">{{data}}</script>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const data = JSON.parse(el("data").textContent), rows = data.frames, cfg = data.settings;
+const seconds = value => value.toFixed(3) + " s";
+const pct = value => (value * 100).toFixed(2) + "%";
+const pad = i => String(i).padStart(4,"0");
+const buttons = document.querySelectorAll("[data-mode]");
+let mode = data.baseline ? "split" : "solo", playing = false, pos = 0, last = 0;
+const step = cfg.step * cfg.stride * 1000;
+el("video").hidden = !data.video;
+el("timeline").max = rows.length - 1;
+el("modes").hidden = !data.baseline;
+el("note").textContent = data.reason;
+el("source").textContent = data.baseline ? data.baseline + "   →   " + data.asset : data.asset;
+el("status").textContent = data.verdict.replaceAll("-", " ");
+if (["regression","inconclusive"].includes(data.verdict)) el("status").style.color="var(--orange)";
+el("range").textContent = cfg.width+" × "+cfg.height+"   /   "+rows.length+" frames";
+el("meta").textContent = ["Visible "+data.visibleSpan.map(seconds).join(" – "),cfg.gpu,cfg.rhi,"Step "+cfg.step.toFixed(6)+" s","Stride "+cfg.stride,
+    "Warmup "+cfg.warmup,"FOV "+cfg.fov+"°","Seed "+(cfg.seed ?? "from asset"),cfg.deterministic ? "Deterministic" : "Variable simulation"].join("    ·    ");
+function metric(title, value, bad) {
+    const item=document.createElement("div"), dt=document.createElement("dt"), dd=document.createElement("dd");
+    dt.textContent=title;
+    dd.textContent=value;
+    if (bad) dd.style.color="var(--orange)";
+    item.append(dt,dd);
+    el("metric").append(item);
+}
+function show(index) {
+    pos=(index+rows.length)%rows.length;
+    const r=rows[pos], d=r.delta;
+    el("timeline").value=pos;
+    el("clock").textContent=pad(pos)+" / "+seconds(r.time);
+    el("left").hidden=mode!=="split";
+    if (mode==="split") el("ref").src=r.baseline;
+    el("frame").src=mode==="heat"?r.heatmap:r.image;
+    el("label").textContent=mode==="heat"?"Max RGB difference ×5":"Current";
+    buttons.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.mode===mode)));
+    el("metric").replaceChildren();
+    metric("Visible pixels", r.pixels.toLocaleString());
+    metric("Centroid",r.centroid?r.centroid.join(", "):"—");
+    metric("Mean luma",r.meanLuma.toFixed(1));
+    if (d) {
+        metric("Mean error",d.meanError.toFixed(3), d.failed.includes("meanError"));
+        metric("Changed",pct(d.changedFraction), d.failed.includes("changedFraction"));
+        metric("Overlap",pct(d.silhouetteIoU), d.failed.includes("silhouetteIoU"));
+        metric("Peak error",d.peakError);
+    }
+    Array.from(el("keys").children).forEach(b=>b.classList.toggle("selected",Number(b.dataset.index)===pos));
+}
+function tick(now) {
+    if (!playing) return;
+    if (now-last>=step) {
+        const gap=Math.floor((now-last)/step);
+        show(pos+gap);
+        last+=gap*step;
+    }
+    requestAnimationFrame(tick);
+}
+function play(value) {
+    if (playing===value) return;
+    playing=value;
+    el("play").textContent=value?"Pause":"Play";
+    if (value) { last=performance.now(); requestAnimationFrame(tick); }
+}
+function seek(i) { play(false); show(i); }
+el("play").onclick=()=>play(!playing);
+el("back").onclick=()=>seek(pos-1);
+el("next").onclick=()=>seek(pos+1);
+el("timeline").oninput=e=>seek(Number(e.target.value));
+buttons.forEach(b=>b.onclick=()=>{ mode=b.dataset.mode; show(pos); });
+document.addEventListener("keydown", e=>{
+    if (e.altKey || e.ctrlKey || e.metaKey || e.target.tagName==="INPUT") return;
+    if (e.code==="Space" && e.target.tagName!=="BUTTON") { e.preventDefault(); play(!playing); }
+    if (e.key==="ArrowLeft") seek(pos-1);
+    if (e.key==="ArrowRight") seek(pos+1);
+});
+for (const i of data.keyframes) {
+    const b=document.createElement("button"), img=document.createElement("img"), t=document.createElement("time");
+    img.src=rows[i].image;
+    img.alt="Keyframe "+i;
+    t.textContent=pad(i)+"   "+seconds(rows[i].time);
+    b.append(img,t);
+    b.dataset.index=i;
+    b.onclick=()=>seek(i);
+    el("keys").append(b);
+}
+let first=-1;
+for (const r of rows) {
+    if (!r.delta || (!r.delta.failed.length && !r.control?.failed.length)) continue;
+    if (first<0) first=r.index;
+    const b=document.createElement("button");
+    b.textContent=(r.control?.failed.length?"Replay ":"Difference ")+pad(r.index);
+    b.onclick=()=>seek(r.index);
+    el("issues").append(b);
+}
+show(first>=0 ? first : rows.reduce((a,b)=>b.pixels>a.pixels?b:a).index);
+</script>
+</body>
+</html>

@@ -100,8 +100,8 @@ The watcher and commandlet report incremental write counts or `full rebuild (<re
 
 ## Protecting editor-authored values
 
-The build safety gate can refuse a save that loses undeclared asset state (`DFX8018`). Explicit CLI
-`-Force` can permit that loss with warnings; editor rebuild requests do not bypass the gate.
+The build safety gate can refuse a save that loses undeclared asset state (`DFX8018`). `-Force`
+only bypasses freshness. See [how to review a loss](build-safety.md) before making changes.
 Use [pull](pull.md) or [Write Back to Source](editor-integration.md#write-back-to-source) to bring
 eligible tuned asset values into source before rebuilding.
 

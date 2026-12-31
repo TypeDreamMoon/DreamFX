@@ -4,12 +4,13 @@
 
 ### 不兼容变更
 
-- 生成器版本升至 `1.5`：已有生成资产在下一次 build 时全部重新生成（依赖感知的源码指纹、继承、VM 完成校验与修正后的 `.dfm` 写回语义）。
+- 生成器版本升至 `1.6`。下一次 build 会重新生成旧版本资产并继续检查有损变更。除依赖指纹、继承、VM 完成校验和 `.dfm` 写回修正外，还会在编译后同步 Niagara 各脚本中的快速迭代参数。这个顺序可以避免打开系统时丢弃旧缓存导致下一次误判为手改，也能移除被动态输入覆盖的旧字面量。
 - `.dfm` Body 中新声明的粒子属性（`float Particles.X = ...;`）必须在顶层无条件初始化，且同一属性不能以不同类型声明，否则报 `DFX3057`。此前条件分支内的首次声明可以编译，但未执行分支时输出未初始化。只读取上游模块写入的属性时，先写不带初始化的类型声明。
 - `asset-diff` 把缺失镜像、无法解析的内容根和编译失败计入退出码；系统级可编辑运行设置参与比较。
 - Adopt 不再覆盖已存在的规范源码路径（`DFX8011`），Bridge 的 Adopt 同样拒绝。
 - **生成资产不再记录构建机器的绝对路径**：此前每个生成资产的包元数据里都有 `DreamFX.SourceFullPath`（盘符加用户目录），资产提交到别的仓库时一起带了进去，且没有开关能关。现在溯源记录只存源码根 `DreamFX.SourceRoot`（`Game`、`Plugin.<名称>`，以及新增的 `Project`：在工程目录内但不在任何 `DFX/` 下的源码，如测试夹具）和根内相对路径 `DreamFX.SourcePath`，打开源码、从源码重建、校验、写回用到时才在当前机器上解析成文件；工程目录之外的源码只记文件名，编辑器命令找不到它。旧资产的 `DreamFX.SourceFullPath` 仍会读取（相对位置找不到文件时兜底），但带着它的资产在下一次 `build` 时会重新生成一次、存盘时去掉这个键；`verify` 不报告也不改写它。旧版 DreamFX 靠这个键判断资产是否为生成资产，在旧版里打开新资产时菜单显示 *Export .dfs* 而不是 *Open Source*。详见 `Docs/generation/provenance.md`。
-- **构建安全闸（`DFX8018`）**：重建会丢掉文本无法表达的事实（未声明的渲染器属性、被清空的材质参数绑定等）时拒绝保存并逐条列出（[#48](https://github.com/TypeDreamMoon/DreamFX/pull/48)）。编辑器内的保存重建、Adopt、Bridge 没有覆盖开关；命令行 `-Force` 同时覆盖该闸并以警告记录丢失项。被拒绝的构建不写溯源记录；编辑器会话中会从磁盘重新加载该资产，避免 Save All / 自动保存写入被拒绝的结果。
+- **构建安全闸（`DFX8018`）**：重建会丢掉文本无法表达的事实（未声明的渲染器属性、被清空的材质参数绑定等）时拒绝保存并逐条列出（[#48](https://github.com/TypeDreamMoon/DreamFX/pull/48)）。命令行 `-Force` 仅跳过时效检查。编辑器、Adopt、Bridge 和批量构建均不放行有损重建。拒绝后不更新该系统的溯源记录，编辑器会尝试从磁盘重载已保存的包。
+- 更新驱动后需要重新编译插件。驱动通过 `DreamFXSafeBuild` 入口发起构建，旧 DLL 不支持此入口，避免以旧语义执行 `-Force`。单个常规系统可用 `-NoSave` 预检。人工审核后可用 `-Force -AllowLossyRebuild <LossId>` 确认同一份差异，保存前校验原包与附属文件的备份。覆盖范围和限制见[构建安全](Docs/tools/build-safety.md)。
 - **DreamSource 目录布局**（`Docs/getting-started/project-layout.md`）：项目源码从 `DFX/` 改到 `DreamSource/FX/`，插件源码从 `<Plugin>/DFX` 改到 `<Plugin>/DreamSource/FX`。旧 `DFX/` 永久兼容：只有它存在时照常读取，并提示已废弃；新旧都在时读新目录，`DFX/` 被忽略并提示合并后删除。插件的旧目录只写日志。源码里 `from "DFX/..."` 这类带目录前缀的引用继续能解析（开头的 `DFX/` 或配置的目录前缀会被去掉），生成的资产路径不变。项目源码目录每个编辑器会话解析一次，改设置或迁移后需重启编辑器。
 - Bridge 目录从 `Saved/DreamFX/Bridge/` 移到 `Intermediate/DreamSource/FX/Bridge/`（`Requests/`、`Responses/`、`status.json`），协议不变。`diagnostics.json` 取消：最近一次响应的诊断写进 SQLite 库 `Intermediate/DreamSource/fx.db`（`diagnostics(seq, file, json)` 一行一条，`meta` 里有 `schema`、`producer`、`revision`、`diagnostics_revision`、`diagnostics_updated_utc`）。
 - 模块索引从 `<源码目录>/.dfx-index.json`（及 `.inflight` / `.quarantine`）改为 SQLite 库 `<源码目录>/.dreamfx/index.db`（`meta`、`modules`、`probe_journal`、`quarantine`，`synchronous=FULL`）。schema 不一致时从不删库，拒绝打开并提示更新插件。旧文件在下一次 `dfx index`（或 Bridge 的 `refreshIndex`、迁移按钮）时自动导入后删除，读不了的文件（被占用、没有权限）留到下次导入；`dfx index -Out=<文件>` 仍写 JSON 及旁边的两个文件。`.dreamfx/` 建出来时自带一个内容为 `*` 的 `.gitignore`，不论源码在 `DreamSource/FX/` 还是 `DFX/`，里面的库都不会出现在未跟踪文件里。
@@ -17,6 +18,15 @@
 - 新增插件依赖 `SQLiteCore`。`Saved/DreamFX/{Pull,BuildSafety,WriteBack,DynamicMesh}`、`*.facts`、`l3-report.md` 位置不变。
 
 ### 新增
+
+- [恢复工具](Docs/tools/recovery.md)支持 `dfx.ps1 restore <manifest.json>` 预检，显式 `-Apply` 后恢复。目标在有损构建后再被编辑时拒绝自动恢复。
+- 系统菜单的 *Write Back to Source…* 支持比较并勾选要写回的字面量，未选项留待下次处理。可查看该资产最近一次有损重建报告。
+- [特效工作台](Docs/tools/workbench.md)和写回、构建安全审查窗口跟随 UE 编辑器主题。菜单与审查窗口支持中文，工作台可单独切换中英文。
+- 工作台可先预览模板、调节参数，再创建带有新默认值的 Niagara 系统和源码。焰火、水波、双轨螺旋新增方向拖尾、错层波峰、细光丝与飞散粒子。已有系统仍在隔离副本中预览。
+- 预览支持自动取景、透视、正面和顶部机位、三种背景、专注模式和倍率调节。时间尺可拖动和逐帧检查。参数面板支持筛选已修改项、分组、HDR 取色和重置。
+- 修复后台编辑器中时间尺已跳转、预览仍停在旧画面的问题。工作台会在交互和模拟追上目标时刻后刷新当前视口，保留 UE 的后台节流设置。
+- [画面预览与回归](Docs/tools/visual-regression.md)支持单系统 `build -Preview`、已保存系统 `preview`、离线 `visual-diff`。新增关键帧、逐帧 HTML 查看器、JSON 报告和基于原件重播的差异判定。
+- [星鸢](Examples/Combat/README.md)演示 DreamShader 材质和 DreamFX 特效的联合构建。清单按顺序检查和构建指定源，可选自动渲染。
 
 - **源码目录可配置**：*Project Settings ▸ Dream Source ▸ FX ▸ Source Directory*，存于 `Config/DefaultDreamSource.ini` 的 `[/Script/DreamFXEditor.DreamFXSourceSettings]` `SourceDirectory`，默认 `DreamSource/FX`，相对项目目录（绝对路径或空值按默认处理），重启编辑器后生效。
 - **迁移提示**：项目仍在用 `DFX/` 时，编辑器启动后弹出通知，按钮为「Migrate」「Don't show again」「Later」。Migrate 在目标目录已存在时拒绝（不合并）；否则整体移动 `DFX/`（里面的 `.git` 一起带走），把旧索引文件导入 `.dreamfx/index.db`，改写 `DreamFX.code-workspace` 里指向移动目录之外的相对路径（目录内的随目录一起搬走，不改），删除 `Saved/DreamFX/Bridge/`，然后提供「Restart Now」/「Later」。重启之前新写的源码、索引和工作区文件已经落在新目录，不会把 `DFX/` 再建出来；存盘自动重建要重启后才跟到新目录。Don't show again 记在 `EditorPerProjectUserSettings` 的 `[DreamSource] bHideFXMigrationNotice`，只影响本机。commandlet、`-NoDreamFXEditor` 和无人值守会话只写日志。

@@ -7,6 +7,11 @@ function Assert-Equal($Actual, $Expected, [string]$Because) {
 }
 
 $success = 'Engine exit requested (reason: Commandlet DreamFXCommandlet_0 finished execution (result 0))'
+$safeSuccess = $success.Replace('DreamFXCommandlet_', 'DreamFXSafeBuildCommandlet_')
+Assert-Equal (Get-DreamFXExitCode 0 @($success) -RequireSafeBuild) 1 'Old binary cannot supply the reviewed build verdict'
+Assert-Equal (Get-DreamFXExitCode 0 @() -RequireSafeBuild) 1 'A silent build cannot pass'
+Assert-Equal (Get-DreamFXExitCode 0 @($safeSuccess) -RequireSafeBuild) 0 'Reviewed build completed'
+Assert-Equal (Get-DreamFXExitCode 0 @($safeSuccess.Replace('result 0', 'result 3')) -RequireSafeBuild) 3 'Reviewed errors propagate'
 Assert-Equal (Get-DreamFXExitCode 7 @()) 7 'Startup failure without a current log'
 Assert-Equal (Get-DreamFXExitCode 7 @('Commandlet OtherCommandlet_0 finished execution (result 0)')) 7 'Other commandlets cannot supply the verdict'
 Assert-Equal (Get-DreamFXExitCode 7 @($success, 'LogExit: Exiting.')) 7 'Unexpected process failure cannot be hidden'
@@ -76,6 +81,25 @@ Assert-Equal ($keys -join ',') 'plugin.version,plugin.commit,engine.version,engi
 Assert-Equal ($info | Where-Object { $_ -match 'engine\.version' }) 'engine.version : unknown' 'An unresolved engine is unknown'
 if (@($info | Where-Object { $_ -match '[A-Za-z]:[\\/]|(^|\s)/[^\s]+/|Users[\\/]' }).Count -gt 0) {
     throw "info printed a path: $($info -join ' | ')"
+}
+
+# Fail before resolving the project, even for modes that normally return before build dispatch.
+$id = 'a' * 40
+foreach ($invocation in @(
+    @('info'), @('verify','one.dfs','-Force'), @('lint','one.dfs','-Force'),
+    @('index'), @('corpus'), @('pull','one.dfs','-Force'), @('build','one.dfs'),
+    @('build','-All','-Force'), @('build','one.dfs','-All','-Force'),
+    @('build','one.dfs','-NoSave','-Force'), @('build','one.dfs','-Incremental','-Force'),
+    @('build','one.dfm','-Force'), @('build','one.dfe','-Force'), @('build','-Force')
+)) {
+    $lines = & pwsh -NoProfile -File (Join-Path $repo '.skill/dfx.ps1') @invocation -AllowLossyRebuild $id 2>&1
+    $code = $LASTEXITCODE
+    if ($code -eq 0 -or "$lines" -notmatch 'AllowLossyRebuild') { throw "Accepted invalid confirmation for $invocation" }
+}
+foreach ($bad in @('', 'abc', ('f' * 41), ('q' * 40))) {
+    $lines = & pwsh -NoProfile -File (Join-Path $repo '.skill/dfx.ps1') build one.dfs -Force -AllowLossyRebuild $bad 2>&1
+    $code = $LASTEXITCODE
+    if ($code -eq 0 -or "$lines" -notmatch 'AllowLossyRebuild') { throw 'Invalid LossId reached project discovery' }
 }
 
 # Execute the actual driver's asset-report branch with controlled snapshots and

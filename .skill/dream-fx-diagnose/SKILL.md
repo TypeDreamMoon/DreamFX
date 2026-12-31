@@ -5,6 +5,10 @@ description: Resolve a DreamFX compile error or warning — look the DFXnnnn cod
 
 # dream-fx-diagnose `<message>` | `<file>`
 
+**Stop on DFX8018.** Show the human the affected values and local report path. Never supply
+`-AllowLossyRebuild` automatically or copy a `LossId` into a retry. `-Force` only skips freshness.
+Use `build <file.dfs> -Force -NoSave` for a [loss review](../../Docs/tools/build-safety.md).
+
 Every DreamFX diagnostic carries a stable `DFXnnnn` code, a file, and a line and column. The code
 identifies the failure mode; the position identifies the token. Start from the code.
 

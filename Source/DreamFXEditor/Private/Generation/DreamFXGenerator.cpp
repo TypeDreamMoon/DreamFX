@@ -12,6 +12,7 @@
 #include "DreamFXValueLowering.h"
 #include "Diff/DreamFXAssetFacts.h"
 #include "Diff/DreamFXBuildSafetyGate.h"
+#include "Diff/DreamFXLossReview.h"
 #include "Generation/DreamFXModuleGenerator.h"
 #include "Generation/DreamFXPlanDigest.h"
 #include "Lint/DreamFXLint.h"
@@ -31,6 +32,7 @@
 #include "NiagaraEmitter.h"
 #include "NiagaraScript.h"
 #include "NiagaraSystem.h"
+#include "NiagaraSystemFactoryNew.h"
 #include "PackageTools.h"
 #include "UObject/Package.h"
 #include "Serialization/JsonSerializer.h"
@@ -2788,6 +2790,11 @@ namespace UE::DreamFX::Editor
 				if (Input.Path.Num() > 0)
 				{
 					OutDeclared.Add(Scope, Input.Path[0].ToString());
+					if (!Module.bDisabled && Input.Path.Num() == 1 && Input.Value.Mode == EInputValueMode::DynamicInput)
+					{
+						OutDeclared.DynamicInputs.FindOrAdd(StackAddress.EmitterName).Add(
+							FName(*(NodeName.ToString() + TEXT(".") + Input.Path[0].ToString())));
+					}
 				}
 				if (!Input.NiagaraName.IsNone())
 				{
@@ -5009,14 +5016,12 @@ namespace UE::DreamFX::Editor
 		FString SourceFilePath;
 		FString SourceHash;
 		bool bHasGpuEmitter = false;
-		bool bSave = true;
+		FGenerateOptions Options;
 
 		/** The asset's facts as they were read, before this build's first write to it. */
 		FBuildSafetySnapshot PreBuildFacts;
 		/** What the source declared, addressed the way those facts are. */
 		FDeclaredFacts Declared;
-		/** `-Force`: the safety gate reports what a rebuild drops instead of refusing it. */
-		bool bForceLossyRebuild = false;
 
 		/** Every stack's node names as this build left them; the next build's digest is made of them. */
 		TMap<FString, TArray<FName>> NodeNames;
@@ -5078,13 +5083,13 @@ namespace UE::DreamFX::Editor
 					FString::Printf(TEXT("Niagara compilation of '%s' did not succeed (status %s)."),
 						*Pending.Plan.FullAssetPath, *CompileState.StatusName));
 
-				// -DreamFXSaveFailedBuilds keeps the wreck on disk for the coroner. A failed build
-				// normally saves nothing, and every later reader then silently measures the LAST
-				// saved asset instead -- a five-hour-stale mirror once answered an afternoon of
-				// questions about a build it had nothing to do with. The safety gate below does not
-				// apply here: this save is already a diagnostic dump of a build that failed loudly,
-				// and refusing it would destroy the one artifact the flag exists to leave behind.
-				if (Pending.bSave && FParse::Param(FCommandLine::Get(), TEXT("DreamFXSaveFailedBuilds")))
+				// A failed compile cannot establish what would be lost. Never replace an original,
+				// even for a diagnostic dump or a previously confirmed build.
+				FString FailedPath;
+				if (Pending.Options.bSave && Pending.Options.ConfirmedLossId.IsEmpty()
+					&& !Pending.PreBuildFacts.bCaptured && FParse::Param(FCommandLine::Get(), TEXT("DreamFXSaveFailedBuilds"))
+					&& FPackageName::TryConvertLongPackageNameToFilename(System->GetOutermost()->GetName(),
+						FailedPath, FPackageName::GetAssetPackageExtension()) && !FPaths::FileExists(FailedPath))
 				{
 					TArray<FString> SaveErrors;
 					if (FNiagaraAdapter::SaveSystem(System, SaveErrors))
@@ -5110,6 +5115,9 @@ namespace UE::DreamFX::Editor
 			// first stale verdict buys one more round -- compile against the resolved bindings,
 			// refresh again (a no-op now), re-judge. A system still stale after converging is the
 			// real defect this check exists for.
+			// Niagara can leave stale rapid-iteration copies after applying async results.
+			// Settle the stores before checking the VM, comparing the asset and stamping it.
+			FNiagaraAdapter::ReconcileCompiledInputs(*System, Pending.Declared.DynamicInputs);
 			TArray<FString> StaleScripts;
 			if (!FNiagaraAdapter::VerifyCompiledStateCurrent(System, StaleScripts))
 			{
@@ -5131,6 +5139,7 @@ namespace UE::DreamFX::Editor
 					return false;
 				}
 
+				FNiagaraAdapter::ReconcileCompiledInputs(*System, Pending.Declared.DynamicInputs);
 				StaleScripts.Reset();
 				if (!FNiagaraAdapter::VerifyCompiledStateCurrent(System, StaleScripts))
 				{
@@ -5165,6 +5174,8 @@ namespace UE::DreamFX::Editor
 				}
 			}
 
+			if (Pending.Options.bTemplatePreview) { return !Diagnostics.HasErrors(); }
+
 			FProvenanceStamp Stamp;
 			FProvenance::SetSourceLocation(Stamp, Pending.SourceFilePath);
 			Stamp.SourceHash = Pending.SourceHash;
@@ -5172,23 +5183,20 @@ namespace UE::DreamFX::Editor
 			Stamp.ModuleDependencies = Pending.Plan.Dependencies.Paths;
 			Stamp.ModuleVersions = Pending.Plan.Dependencies.Versions;
 
-			if (Pending.bSave)
+			// Check before recording the next baseline. Commandlet preflights stop here, including
+			// for a hash hit. Internal previews still build their transient provenance as before.
+			FLossReview Review;
+			if (Pending.Options.bSave || Pending.Options.bSafetyPreflight)
 			{
-				// The safety gate, and the last point at which refusing still means anything: the
-				// system in memory is now exactly what the save would write -- every write applied and
-				// the compile finished -- and nothing has reached the disk yet. `Before` was read before
-				// the first write, so this is the one comparison in the pipeline that is not text
-				// against text (write-back-coverage.md 6.1).
-				if (!FBuildSafetyGate::CheckBeforeSave(System, Pending.PreBuildFacts, Pending.Declared,
-					Pending.bForceLossyRebuild, Pending.Plan.FullAssetPath, Pending.HeaderLocation,
-					Diagnostics))
+				if ((!Pending.Options.ConfirmedLossId.IsEmpty() && Diagnostics.HasErrors())
+					|| !FBuildSafetyGate::CheckBeforeSave(System, Pending.PreBuildFacts, Pending.Declared,
+						Pending.Options, Review, System->GetOutermost()->GetName(), Pending.SourceFilePath,
+						Pending.SourceHash, Pending.HeaderLocation, Diagnostics))
 				{
-					// No save and no stamp -- the stamp is written below, only once the gate passed, so
-					// a refused build can never read as up to date -- and the in-memory rebuild is
-					// discarded, so nothing in this session can save what the gate refused.
 					DiscardRefusedBuild(Pending, Diagnostics);
 					return false;
 				}
+				if (Pending.Options.bSafetyPreflight) { return !Diagnostics.HasErrors(); }
 			}
 
 			// The baseline for the next incremental build, taken last: the system in memory is now
@@ -5201,14 +5209,31 @@ namespace UE::DreamFX::Editor
 				Stamp.PlanDigest = Digest.ToJson();
 			}
 
-			FProvenance::Write(System, Stamp);
+			if (!Review.LossId.IsEmpty())
+			{
+				TArray<FLossReview::FFile> Current;
+				if (!FLossReview::ReadPackage(Review.PackageFile, Current) || Current != Review.Files)
+				{
+					Diagnostics.Error(TEXT("DFX8018"), Pending.HeaderLocation,
+						TEXT("The package changed during backup. Nothing saved. Review again."));
+					DiscardRefusedBuild(Pending, Diagnostics);
+					return false;
+				}
+			}
 
-			if (Pending.bSave)
+			FProvenance::Write(System, Stamp);
+			if (Pending.Options.bSave)
 			{
 				Errors.Reset();
 				if (!FNiagaraAdapter::SaveSystem(System, Errors))
 				{
 					ReportAdapterErrors(Errors, TEXT("DFX5030"), Pending.HeaderLocation, Diagnostics);
+					return false;
+				}
+				if (!Review.LossId.IsEmpty() && !Review.RecordSave())
+				{
+					Diagnostics.Error(TEXT("DFX8018"), Pending.HeaderLocation, FString::Printf(
+						TEXT("Package saved but post-save verification failed. Preserve backup at %s."), *Review.Directory));
 					return false;
 				}
 			}
@@ -5255,6 +5280,27 @@ namespace UE::DreamFX::Editor
 
 		if (!GuardDecompiledNamespace(Flattened, Diagnostics))
 		{
+			return Result;
+		}
+
+		// Template previews must never take a path that emits dependencies or
+		// modifies an existing system, even when their name already exists.
+		if (Options.bTemplatePreview && (Options.bSave || Options.bVerifyOnly || Options.bDeferCompile
+			|| Options.bIncremental || Options.bSafetyPreflight || !Options.ConfirmedLossId.IsEmpty()
+			|| Flattened.Kind != EDocumentKind::System || !Flattened.DynamicMeshes.IsEmpty()))
+		{
+			Diagnostics.Error(TEXT("DFX5097"), Flattened.HeaderLocation,
+				TEXT("A template preview requires a standalone system and a synchronous, unsaved build."));
+			return Result;
+		}
+
+		if (!Options.ConfirmedLossId.IsEmpty() && (Flattened.Kind != EDocumentKind::System
+			|| !Options.bForce || !Options.bSave || Options.bIncremental || Options.bVerifyOnly || Options.bSafetyPreflight
+			|| (!IsRunningCommandlet() && !GIsAutomationTesting) || !Flattened.DynamicMeshes.IsEmpty()))
+		{
+			// DynamicMesh generates separate module packages before the system gate is reached.
+			Diagnostics.Error(TEXT("DFX8018"), Flattened.HeaderLocation,
+				TEXT("Confirmation requires a single full system build without generated DynamicMesh module packages."));
 			return Result;
 		}
 
@@ -5349,10 +5395,29 @@ namespace UE::DreamFX::Editor
 			(FPlatformTime::Seconds() - PlanStartSeconds) * 1000.0);
 
 		Result.AssetPath = Plan.FullAssetPath;
+		if (Options.ClaimedPackages)
+		{
+			bool bAlreadyClaimed = false;
+			Options.ClaimedPackages->Add(FName(*Result.AssetPath), &bAlreadyClaimed);
+			if (bAlreadyClaimed)
+			{
+				Diagnostics.Error(TEXT("DFX8018"), Document.HeaderLocation, FString::Printf(
+					TEXT("Multiple sources target '%s' in one build. Refusing the second write."), *Result.AssetPath));
+				return Result;
+			}
+		}
 
 		bool bCreated = false;
 		TArray<FString> Errors;
-		UNiagaraSystem* System = FNiagaraAdapter::AcquireSystem(Plan.PackagePath, Plan.AssetName, bCreated, Errors);
+		TStrongObjectPtr<UNiagaraSystem> Scratch;
+		if (Options.bTemplatePreview)
+		{
+			Scratch.Reset(NewObject<UNiagaraSystem>(GetTransientPackage(), NAME_None, RF_Transient));
+			UNiagaraSystemFactoryNew::InitializeSystem(Scratch.Get(), true);
+			bCreated = true;
+		}
+		UNiagaraSystem* System = Scratch ? Scratch.Get() :
+			FNiagaraAdapter::AcquireSystem(Plan.PackagePath, Plan.AssetName, bCreated, Errors);
 		if (System == nullptr)
 		{
 			ReportAdapterErrors(Errors, TEXT("DFX5000"), Document.HeaderLocation, Diagnostics);
@@ -5434,7 +5499,7 @@ namespace UE::DreamFX::Editor
 			return Result;
 		}
 
-		if (bUpToDate && !Options.bForce)
+		if (bUpToDate && !Options.bForce && !Options.bSafetyPreflight)
 		{
 			Result.bSucceeded = true;
 			Result.bSkipped = true;
@@ -5448,7 +5513,7 @@ namespace UE::DreamFX::Editor
 		// generation -- a package that did not exist has no earlier content for a rebuild to replace,
 		// so there is nothing to lose and nothing to compare against.
 		FBuildSafetySnapshot PreBuildFacts;
-		if ((Options.bSave || Options.bIncremental) && !bCreated)
+		if ((Options.bSave || Options.bSafetyPreflight || Options.bIncremental) && !bCreated)
 		{
 			PreBuildFacts = FBuildSafetyGate::Capture(System);
 		}
@@ -5620,10 +5685,10 @@ namespace UE::DreamFX::Editor
 		Pending.SourceFilePath = Document.SourceFilePath;
 		Pending.SourceHash = Pending.Plan.EffectiveSourceHash;
 		Pending.bHasGpuEmitter = bHasGpuEmitter;
-		Pending.bSave = Options.bSave;
+		Pending.Options = Options;
+		Pending.Options.ClaimedPackages = nullptr;
 		Pending.PreBuildFacts = MoveTemp(PreBuildFacts);
 		Pending.Declared = MoveTemp(Declared);
-		Pending.bForceLossyRebuild = Options.bForceLossyRebuild;
 		Pending.NodeNames = MoveTemp(NodeNames);
 
 		if (Result.Incremental.bApplied)

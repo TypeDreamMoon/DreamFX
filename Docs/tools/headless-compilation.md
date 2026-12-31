@@ -26,6 +26,12 @@ data, and source ID for direct calls and native inherited stacks. It checks that
 still allows a cache hit, then removes bytecode while preserving the successful status to verify that the completion gate
 rejects an incomplete executable. The test creates unsaved assets under a unique `/Game` path.
 
+## Rebuild safety
+
+`-Force` bypasses freshness only. `build <file.dfs> -Force -NoSave` reports any undeclared facts
+a rebuild would lose. A `DFX8018` refusal fails CI and batch builds. See [reviewing a rebuild](build-safety.md)
+for the single-system confirmation and recovery procedure.
+
 ## Incremental builds
 
 A command-line build is a full rebuild by default: CI and the verify gate want the full rebuild's

@@ -956,6 +956,9 @@ namespace UE::DreamFX::Editor
 		 */
 		static void RequestCompileAsync(UNiagaraSystem* System, bool bForce = false);
 		static bool PumpCompile(UNiagaraSystem* System);
+
+		/** Settle dependent script stores before the generator records the output of this compilation. */
+		static void ReconcileCompiledInputs(UNiagaraSystem& System, const TMap<FName, TSet<FName>>& DynamicInputs);
 		static bool WaitAndCollect(UNiagaraSystem* System, bool bIncludingGpuShaders,
 			FCompileStateInfo& OutState, TArray<FString>& OutErrors);
 

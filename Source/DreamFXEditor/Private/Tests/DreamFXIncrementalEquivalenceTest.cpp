@@ -151,7 +151,7 @@ namespace UE::DreamFX::Editor::IncrementalEquivalence
 		ForceIncremental = 1 << 1,
 
 		/**
-		 * Both tracks build with `-Force`'s override of the safety gate, for an edit the gate refuses
+		 * Both disposable tracks record warnings for an edit the gate refuses
 		 * in the full rebuild too. It reads an edit as a loss whenever a stored constant stops being the
 		 * value it held and the text does not name that input: a stage added or removed (the engine
 		 * re-derives `SimStageExecutionLoops`), an argument inside a dynamic input chain, a gated input
@@ -838,13 +838,13 @@ namespace UE::DreamFX::Editor::IncrementalEquivalence
 				Incremental.bSave = true;
 				Incremental.bIncremental = true;
 				Incremental.bForce = (Mutation.Flags & ForceIncremental) != 0;
-				Incremental.bForceLossyRebuild = (Mutation.Flags & AllowLoss) != 0;
+				if (Mutation.Flags & AllowLoss) { Incremental.DisposableAutomationPackage = A.PackageName; }
 
 				FGenerateOptions Full;
 				Full.bSave = true;
 				Full.bForce = true;
 				Full.bIncremental = false;
-				Full.bForceLossyRebuild = (Mutation.Flags & AllowLoss) != 0;
+				if (Mutation.Flags & AllowLoss) { Full.DisposableAutomationPackage = B.PackageName; }
 
 				FStepRecord Record;
 				Record.Fixture = Fixture.Name;
@@ -999,7 +999,7 @@ namespace UE::DreamFX::Editor::IncrementalEquivalence
 						*Label, bRefusedA ? TEXT("incremental") : TEXT("full"), bRefusedA ? TEXT("full") : TEXT("incremental"),
 						bRefusedA ? TEXT("Incremental") : TEXT("Full"), *Refused.ErrorText));
 					FGenerateOptions Forced = bRefusedA ? OptionsA : OptionsB;
-					Forced.bForceLossyRebuild = true;
+					Forced.DisposableAutomationPackage = bRefusedA ? A.PackageName : B.PackageName;
 					UE_LOG(LogDreamFXIncremental, Verbose, TEXT("DFXINCR %s: building the refused track again with the override"), *Label);
 					Refused = Build(WithName(Text, bRefusedA ? A : B), bRefusedA ? A : B, Forced);
 				}
@@ -1789,6 +1789,86 @@ System(Name="DreamFXAutomation/%ASSET%", Root="Game")
 	{
 		return { MakeSparks(), MakeRelay(), MakeGpu() };
 	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXReplacedConstantTest, "DreamFX.Regression.BuildSafety.ReplacedConstant",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXReplacedConstantTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	using namespace UE::DreamFX::Editor::IncrementalEquivalence;
+
+	// A literal replaced by a nested expression must disappear even if the nested
+	// value happens to be identical. Rebuilding an unrelated curve after reload
+	// must not trip the build safety gate over a stale copy of this constant.
+	FTrack Track(TEXT("A"), TEXT("Constant"), FGuid::NewGuid().ToString(EGuidFormats::Digits));
+	const FFixture Fixture = MakeSparks();
+	FString Source = FString(SparksSource).Replace(TEXT("%ASSET%"), *Track.ShortName);
+	FString Problem;
+	const int32 LiteralStep = Fixture.Mutations.IndexOfByPredicate([](const FMutation& Edit)
+	{
+		return FCString::Strcmp(Edit.Name, TEXT("dynamic input replaced by a literal")) == 0;
+	});
+	if (LiteralStep == INDEX_NONE || !Fixture.Mutations.IsValidIndex(LiteralStep + 1))
+	{
+		AddError(TEXT("Missing literal/dynamic transition in the Sparks fixture."));
+		return false;
+	}
+	for (int32 I = 0; I < LiteralStep; ++I)
+	{
+		if (!ApplyEdits(Source, Fixture.Mutations[I].Edits, Problem)) { AddError(Problem); return false; }
+	}
+
+	FGenerateOptions Options;
+	Options.bForce = true;
+	auto Generate = [&]()
+	{
+		const FOutcome Outcome = Build(Source, Track, Options);
+		if (!Outcome.Result.bSucceeded || !Outcome.Result.System)
+		{
+			AddError(Outcome.Diagnostics);
+			return false;
+		}
+		Track.Held.Reset(Outcome.Result.System);
+		// Opening the system view between edits is essential to reproduce the stale input.
+		Capture(Track, Track.Held.Get());
+		return true;
+	};
+	auto HasConstant = [&](const TCHAR* Name)
+	{
+		TArray<FString> Facts;
+		DescribeSystemFacts(Track.Held.Get(), Facts);
+		return Facts.ContainsByPredicate([&](const FString& Fact)
+		{
+			return Fact.StartsWith(TEXT("ri Sparks ")) && Fact.Contains(Name);
+		});
+	};
+	const TCHAR* Old = TEXT("Constants.Sparks.AddVelocityInCone.Velocity Strength (NiagaraFloat)");
+	const TCHAR* Nested = TEXT("Constants.Sparks.Multiply_Float.A (NiagaraFloat)");
+	if (!Generate()) { return false; }
+	if (!ApplyEdits(Source, Fixture.Mutations[LiteralStep].Edits, Problem)) { AddError(Problem); return false; }
+	if (!Generate()) { return false; }
+	TestTrue(TEXT("direct input holds a literal"), HasConstant(Old));
+	if (!ApplyEdits(Source, Fixture.Mutations[LiteralStep + 1].Edits, Problem)) { AddError(Problem); return false; }
+	Options.DisposableAutomationPackage = Track.PackageName;
+	if (!Generate()) { return false; }
+	TestFalse(TEXT("no shadowed literal after replacement"), HasConstant(Old));
+	TestTrue(TEXT("dynamic input owns the new literal"), HasConstant(Nested));
+
+	TArray<UPackage*> Packages { Track.Held->GetOutermost() };
+	Track.Held.Reset();
+	FText Error;
+	UPackageTools::UnloadPackages(Packages, Error);
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	Track.Held.Reset(LoadObject<UNiagaraSystem>(nullptr, *Track.ObjectPath));
+	if (!TestNotNull(TEXT("reload the rebuilt package"), Track.Held.Get())) { return false; }
+	TestFalse(TEXT("reload keeps the old literal absent"), HasConstant(Old));
+	TestTrue(TEXT("reload keeps the new literal"), HasConstant(Nested));
+
+	Options.DisposableAutomationPackage.Reset();
+	Source.ReplaceInline(TEXT("0.7 -> 0.85"), TEXT("0.7 -> 0.55"));
+	return Generate();
 }
 
 IMPLEMENT_COMPLEX_AUTOMATION_TEST(FDreamFXIncrementalEquivalenceTest,

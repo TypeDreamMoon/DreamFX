@@ -1,0 +1,367 @@
+#include "Workbench/DreamFXWorkbench.h"
+
+#if WITH_DEV_AUTOMATION_TESTS && !UE_BUILD_SHIPPING
+#include "DreamFXParser.h"
+#include "Framework/Application/SlateApplication.h"
+#include "ImageUtils.h"
+#include "Layout/Children.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/FileHelper.h"
+#include "NiagaraComponent.h"
+#include "NiagaraSystem.h"
+#include "NiagaraSystemInstanceController.h"
+#include "SourceFiles/DreamFXPaths.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Input/SSpinBox.h"
+#include "Widgets/SWindow.h"
+#include "Widgets/Text/STextBlock.h"
+#include "Workbench/DreamFXTemplates.h"
+#include "Workbench/DreamFXTuning.h"
+#include "Workbench/SDreamFXPreview.h"
+
+namespace UE::DreamFX::Editor::WorkbenchCapture
+{
+	TSharedPtr<SWidget> Find(const TSharedRef<SWidget>& Parent, FName Tag, bool bVisibleOnly = false)
+	{
+		if (bVisibleOnly && !Parent->GetVisibility().IsVisible()) { return {}; }
+		if (Parent->GetTag() == Tag) { return Parent; }
+		FChildren* Children = Parent->GetChildren();
+		for (int32 I = 0; Children && I < Children->Num(); ++I)
+		{
+			if (TSharedPtr<SWidget> Match = Find(Children->GetChildAt(I), Tag, bVisibleOnly)) { return Match; }
+		}
+		return {};
+	}
+
+	FString Caption(const TSharedRef<SWidget>& Parent)
+	{
+		if (Parent->GetType() == TEXT("STextBlock")) { return StaticCastSharedRef<STextBlock>(Parent)->GetText().ToString(); }
+		FChildren* Children = Parent->GetChildren();
+		for (int32 I = 0; Children && I < Children->Num(); ++I)
+		{
+			FString Value = Caption(Children->GetChildAt(I));
+			if (!Value.IsEmpty()) { return Value; }
+		}
+		return {};
+	}
+
+	enum class EPhase { SelectDraft, Solo, Filter, DraftCapture, Create, Inspect, AssetCapture };
+
+	/** Explicit test-host opt-in. Each run gets new names and keeps its generated assets and screenshots. */
+	class FInteraction final : public IAutomationLatentCommand
+	{
+	public:
+		explicit FInteraction(FAutomationTestBase& InTest)
+			: Test(InTest), Window(FDreamFXWorkbench::Open()), RunId(FGuid::NewGuid().ToString(EGuidFormats::Digits).Left(12))
+		{
+		}
+
+		virtual bool Update() override
+		{
+			if (Wait-- > 0) { return false; }
+			const TConstArrayView<FWorkbenchTemplate> Catalog = FWorkbenchTemplates::All();
+			if (Index == Catalog.Num())
+			{
+				FDreamFXWorkbench::Shutdown();
+				return true;
+			}
+			const FString Name = Catalog[Index].Name + TEXT("_") + RunId;
+			const float DraftTime = Index == 0 ? .27f : Index == 1 ? .43f : 1.5f;
+			const auto Size = FNiagaraVariable(FNiagaraTypeDefinition::GetFloatDef(), TEXT("User.Size"));
+			const auto Speed = FNiagaraVariable(FNiagaraTypeDefinition::GetFloatDef(), TEXT("User.Speed"));
+			if (Phase == EPhase::SelectDraft)
+			{
+				if (!Click(FName(*Catalog[Index].Name))) { return Fail(TEXT("template selection failed")); }
+				const auto Input = StaticCastSharedPtr<SEditableTextBox>(Find(Window, TEXT("NewName")));
+				const auto Language = Find(Window, TEXT("Language"));
+				if (!Input || !Language) { return Fail(TEXT("draft controls missing")); }
+				SuggestedName = Input->GetText().ToString();
+				Test.TestTrue(TEXT("default draft name"), SuggestedName.StartsWith(Catalog[Index].Name) && !SuggestedName.Contains(RunId));
+				// Language rebuilds the Slate tree. Always locate the replacement control after each click.
+				const FString Before = Caption(Language.ToSharedRef());
+				const FString BeforeTitle = Window->GetTitle().ToString();
+				if (!Click(TEXT("Language"))) { return Fail(TEXT("language switch missing")); }
+				const auto Switched = Find(Window, TEXT("Language"));
+				if (!Switched) { return Fail(TEXT("missing language switch after layout")); }
+				const FString After = Caption(Switched.ToSharedRef());
+				Test.TestTrue(TEXT("title follows language"), Window->GetTitle().ToString() != BeforeTitle);
+				Test.TestTrue(TEXT("workbench toggles between Chinese and English"),
+					(Before == TEXT("EN") && After == TEXT("中文")) || (Before == TEXT("中文") && After == TEXT("EN")));
+				if (!Click(TEXT("Language"))) { return Fail(TEXT("language restore failed")); }
+				const auto Restored = Find(Window, TEXT("Language"));
+				Test.TestTrue(TEXT("language restored"), Restored && Caption(Restored.ToSharedRef()) == Before);
+				if (!Click(TEXT("Solo"))) { return Fail(TEXT("solo control missing")); }
+				return Next(EPhase::Solo);
+			}
+
+			auto Stage = StaticCastSharedPtr<SDreamFXPreview>(Find(Window, TEXT("Preview")));
+			if (!Stage || !Stage->Component() || !Stage->Component()->GetAsset()) { return Fail(TEXT("no playable viewport")); }
+			if (Phase == EPhase::Solo)
+			{
+				Test.TestTrue(TEXT("solo hides both side panels"), !Shown(TEXT("NewName")) && !Shown(TEXT("Filter")) && Shown(TEXT("Preview")));
+				if (!Click(TEXT("Solo"))) { return Fail(TEXT("cannot exit solo")); }
+				const auto Search = StaticCastSharedPtr<SEditableTextBox>(Find(Window, TEXT("Filter")));
+				if (!Search) { return Fail(TEXT("missing parameter filter")); }
+				Search->SetText(FText::FromString(TEXT("Size")));
+				return Next(EPhase::Filter);
+			}
+			if (Phase == EPhase::Filter)
+			{
+				Test.TestTrue(TEXT("side panels restored"), Shown(TEXT("NewName")) && Shown(TEXT("Filter")));
+				Test.TestTrue(TEXT("Size filter hides other parameters"), Shown(TEXT("User.Size")) && !Shown(TEXT("User.Tint")));
+				if (!Click(TEXT("ClearQuery")) || !Click(TEXT("Replay")) || !Click(TEXT("PlayPause")))
+				{
+					return Fail(TEXT("missing draft controls"));
+				}
+				Test.TestFalse(TEXT("draft paused"), Stage->Playing());
+				Test.TestTrue(TEXT("preview covers three cycles"), FMath::IsNearlyEqual(Stage->PlaybackDuration(), 3.9f));
+				const auto PressKey = [&](FKey Key) {
+					return Window->GetContent()->OnKeyDown(FGeometry(), FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0)).IsEventHandled();
+				};
+				Test.TestTrue(TEXT("panel steps forward"), PressKey(EKeys::Right) && FMath::IsNearlyEqual(Stage->Position(), 1.f / 60.f));
+				Test.TestTrue(TEXT("panel plays"), PressKey(EKeys::SpaceBar) && Stage->Playing());
+				Test.TestTrue(TEXT("panel pauses"), PressKey(EKeys::SpaceBar) && !Stage->Playing());
+				Stage->SetPlaybackRate(.25f);
+				Test.TestEqual(TEXT("quarter speed"), Stage->PlaybackRate(), .25f);
+				Stage->SetPlaybackRate(1.f);
+				Stage->Seek(DraftTime);
+				return Next(EPhase::DraftCapture, 25);
+			}
+			if (Phase == EPhase::DraftCapture)
+			{
+				const auto Input = StaticCastSharedPtr<SEditableTextBox>(Find(Window, TEXT("NewName")));
+				const auto Search = StaticCastSharedPtr<SEditableTextBox>(Find(Window, TEXT("Filter")));
+				const auto* Draft = Stage->Component()->GetAsset();
+				Test.TestTrue(TEXT("transient draft"), Draft->HasAnyFlags(RF_Transient) && Draft->GetOutermost() == GetTransientPackage());
+				Test.TestTrue(TEXT("draft remains inside the expected preview volume"),
+					Stage->Component()->Bounds.BoxExtent.GetMax() < 290.);
+				Test.TestTrue(TEXT("clean paused draft"), !Stage->Playing() && FMath::IsNearlyEqual(Stage->Position(), DraftTime)
+					&& !Stage->GridVisible() && !Stage->BoundsVisible());
+				Test.TestTrue(TEXT("default name survives language switch"), Input && Input->GetText().ToString() == SuggestedName);
+				Test.TestTrue(TEXT("all draft parameters restored"), Search && Search->GetText().IsEmpty()
+					&& Shown(TEXT("User.Size")) && Shown(TEXT("User.Tint")));
+				Test.TestFalse(TEXT("draft did not create source"), FPaths::FileExists(
+					FDreamFXPaths::GetProjectSourceDirectory() / TEXT("Effects") / (SuggestedName + TEXT(".dfs"))));
+				Test.TestEqual(TEXT("draft size default"), Draft->GetExposedParameters().GetParameterValue<float>(Size), Index == 1 ? 8.f : 7.f);
+				if (!Capture(TEXT("Draft_") + Name)) { return Fail(TEXT("draft Slate capture failed")); }
+				CheckDraft(Stage.ToSharedRef(), DraftTime);
+				Stage->SetCamera(EPreviewCamera::Top);
+				Stage->SetBackdrop(EPreviewBackdrop::Black);
+				Test.TestTrue(TEXT("top camera on black"), Stage->Camera() == EPreviewCamera::Top && Stage->Backdrop() == EPreviewBackdrop::Black);
+				Stage->SetBackdrop(EPreviewBackdrop::Studio);
+				Stage->SetCamera(EPreviewCamera::Perspective);
+				if (Index == 0)
+				{
+					const auto Spinner = StaticCastSharedPtr<SSpinBox<double>>(Find(Window, TEXT("User.Speed")));
+					if (!Spinner) { return Fail(TEXT("missing draft speed")); }
+					const TAttribute<double> Binding = Spinner->GetValueAttribute();
+					DraftSpeed = float(Spinner->GetValue()) + 6.f;
+					Spinner->SetValue(DraftSpeed, true);
+					Spinner->SetValue(Binding);
+					Test.TestEqual(TEXT("preview speed override"), Stage->Component()->GetOverrideParameters().GetParameterValue<float>(Speed), DraftSpeed);
+					if (!Click(TEXT("ChangedOnly"))) { return Fail(TEXT("missing edited filter")); }
+				}
+				return Next(EPhase::Create);
+			}
+			if (Phase == EPhase::Create)
+			{
+				if (Index == 0)
+				{
+					Test.TestTrue(TEXT("edited filter isolates speed"), Shown(TEXT("User.Speed")) && !Shown(TEXT("User.Size")));
+					if (!Click(TEXT("ChangedOnly"))) { return Fail(TEXT("cannot clear edited filter")); }
+				}
+				const auto Input = StaticCastSharedPtr<SEditableTextBox>(Find(Window, TEXT("NewName")));
+				if (!Input) { return Fail(TEXT("missing name input")); }
+				Input->SetText(FText::FromString(Name));
+				if (!Click(TEXT("CreateSystem"))) { return Fail(TEXT("creation action missing")); }
+				const FString Path = FDreamFXPaths::ToObjectPath(TEXT("/Game/Effects/") + Name);
+				Original = FindObject<UNiagaraSystem>(nullptr, *Path);
+				Stage = StaticCastSharedPtr<SDreamFXPreview>(Find(Window, TEXT("Preview")));
+				if (!Original.IsValid() || !Stage || !Stage->Component() || !Stage->Component()->GetAsset()) { return Fail(TEXT("system creation failed for ") + Name); }
+				Test.TestTrue(TEXT("temporary system"), Stage->Component()->GetAsset() != Original.Get()
+					&& Stage->Component()->GetAsset()->HasAnyFlags(RF_Transient));
+				Session.Read(Original.Get());
+				if (!Session.Source.IsCurrent()) { return Fail(TEXT("no source: ") + Session.ReadOnlyReason); }
+				if (Index == 0)
+				{
+					Test.TestEqual(TEXT("created system inherits draft speed"),
+						Original->GetExposedParameters().GetParameterValue<float>(Speed), DraftSpeed);
+					FDocument Doc;
+					FDiagnosticSink Diagnostics;
+					if (!FParser::ParseText(Session.Source.Text, Session.Source.Path, Doc, Diagnostics)) { return Fail(Diagnostics.FormatAll()); }
+					const FParameterDecl* Decl = Doc.Parameters.FindByPredicate([](const FParameterDecl& P) { return P.Name == TEXT("Speed"); });
+					const FValue* Value = Decl ? Decl->DefaultValue.Get() : nullptr;
+					Test.TestTrue(TEXT("created source inherits draft speed"), Value && Value->Kind == EValueKind::Number && Value->Number == DraftSpeed);
+				}
+				FString SourceFile, Error;
+				Test.TestNull(TEXT("refuse duplicate"), FWorkbenchTemplates::Create(Index, Name, SourceFile, Error));
+				Test.TestTrue(TEXT("duplicate leaves source intact"), Session.Source.IsCurrent());
+				if (!Click(TEXT("Replay")) || !Click(TEXT("PlayPause")) || !Click(TEXT("Step")))
+				{
+					return Fail(TEXT("transport controls missing"));
+				}
+				Test.TestFalse(TEXT("paused"), Stage->Playing());
+				Test.TestTrue(TEXT("frame stepped"), FMath::IsNearlyEqual(Stage->Position(), 1.f / 60.f));
+				if (!Click(TEXT("Back"))) { return Fail(TEXT("missing previous-frame control")); }
+				Test.TestTrue(TEXT("stepped back to first frame"), !Stage->Playing() && FMath::IsNearlyZero(Stage->Position()));
+				Stage->Seek(Index == 2 ? 1.5f : .43f);
+				if (!Click(TEXT("Inspect"))) { return Fail(TEXT("missing inspect control")); }
+				return Next(EPhase::Inspect, 36);
+			}
+			if (Phase == EPhase::Inspect)
+			{
+				const FString Stats = Stage->Metrics().ToString();
+				Test.AddInfo(Name + TEXT(" ") + Stats);
+				if (!Stats.Contains(TEXT("particles")) || Stats.Contains(TEXT("|   0 particles"))
+					|| Stage->Component()->Bounds.BoxExtent.GetMin() < 10.)
+				{
+					return Fail(TEXT("missing or collapsed effect in ") + Name);
+				}
+				const auto Spinner = StaticCastSharedPtr<SSpinBox<double>>(Find(Window, TEXT("User.Size")));
+				if (!Spinner) { return Fail(TEXT("missing Size control")); }
+				const TAttribute<double> Binding = Spinner->GetValueAttribute();
+				const double NewSize = Spinner->GetValue() + 1.5;
+				Spinner->SetValue(NewSize, true);
+				Spinner->SetValue(Binding);
+				Test.TestEqual(TEXT("component received the override"),
+					Stage->Component()->GetOverrideParameters().GetParameterValue<float>(Size), float(NewSize));
+				Test.TestTrue(TEXT("system default unchanged"), Original->GetExposedParameters().GetParameterValue<float>(Size) != NewSize);
+				Test.TestTrue(TEXT("source unchanged while tuning"), Session.Source.IsCurrent());
+				return Next(EPhase::AssetCapture, 24);
+			}
+
+			if (Index < 2)
+			{
+				const int32 BurstCount = Original->GetExposedParameters().GetParameterValue<int32>(
+					FNiagaraVariable(FNiagaraTypeDefinition::GetIntDef(), TEXT("User.Count")));
+				Test.TestTrue(TEXT("re-simulation starts from an empty emitter"), Stage->Metrics().ToString().Contains(
+					FString::Printf(TEXT("|   %d particles"), BurstCount)));
+			}
+			if (!Capture(Name)) { return Fail(TEXT("Slate capture failed")); }
+			if (!Click(TEXT("ResetAll"))) { return Fail(TEXT("missing reset control")); }
+			Test.TestEqual(TEXT("reset restores asset default"), Stage->Component()->GetOverrideParameters().GetParameterValue<float>(Size),
+				Original->GetExposedParameters().GetParameterValue<float>(Size));
+			Click(TEXT("Inspect"));
+			Click(TEXT("Replay"));
+			Test.TestTrue(TEXT("replaying from zero"), Stage->Playing() && Stage->Position() == 0.f);
+			if (Index == 0)
+			{
+				FTuningParameter* Row = Session.Parameters.FindByPredicate([](const FTuningParameter& P) { return P.Name == TEXT("User.Size"); });
+				if (!Row || Row->Value.IsEmpty()) { return Fail(TEXT("missing source parameter")); }
+				Row->Value[0] += 2;
+				FString Backup, Error;
+				if (!Session.Apply(Original.Get(), Backup, Error)) { return Fail(Error); }
+				Test.TestTrue(TEXT("backup exists"), FPaths::FileExists(Backup));
+				Test.TestFalse(TEXT("same preview cannot overwrite newer source"), Session.Apply(Original.Get(), Backup, Error));
+			}
+			++Index;
+			return Next(EPhase::SelectDraft, 12);
+		}
+
+	private:
+		bool Next(EPhase InPhase, int32 Frames = 4)
+		{
+			Phase = InPhase;
+			Wait = Frames;
+			return false;
+		}
+
+		bool Shown(FName Tag) const { return Find(Window, Tag, true).IsValid(); }
+
+		void CheckDraft(const TSharedRef<SDreamFXPreview>& Stage, float Target)
+		{
+			// A successful seek request does not prove that the viewport has actually presented the effect.
+			const auto Controller = Stage->Component()->GetSystemInstanceController();
+			const float Age = Controller && Controller->IsValid() && Controller->IsSolo() ? Controller->GetAge() : -1.f;
+			Test.TestTrue(TEXT("Niagara reached the draft time"), FMath::Abs(Target - Age) <= 1.f/60.f + .0001f);
+			TArray<FColor> Pixels;
+			FIntVector Dims;
+			if (!FSlateApplication::Get().TakeScreenshot(Stage, Pixels, Dims) || Pixels.Num() < Dims.X * Dims.Y)
+			{
+				Test.AddError(TEXT("draft viewport readback failed"));
+				return;
+			}
+			FIntPoint Lo(Dims.X, Dims.Y), Hi(-1, -1);
+			int32 Lit = 0;
+			for (int32 Y = 0; Y < Dims.Y; ++Y)
+			{
+				for (int32 X = 0; X < Dims.X; ++X)
+				{
+					// Disregard neutral text and the dark studio field. All three templates have bright chromatic cores.
+					const FColor& P = Pixels[Y * Dims.X + X];
+					const uint8 Peak = FMath::Max3(P.R, P.G, P.B);
+					if (Peak <= 110 || Peak - FMath::Min3(P.R, P.G, P.B) <= 36) { continue; }
+					++Lit;
+					Lo.X = FMath::Min(Lo.X, X);
+					Lo.Y = FMath::Min(Lo.Y, Y);
+					Hi.X = FMath::Max(Hi.X, X);
+					Hi.Y = FMath::Max(Hi.Y, Y);
+				}
+			}
+			Test.AddInfo(FString::Printf(TEXT("Draft %d at %.3f s (target %.3f), extent %s, viewport %d x %d, %d lit pixels, box %d %d %d %d"),
+				Index, Age, Target, *Stage->Component()->Bounds.BoxExtent.ToString(), Dims.X, Dims.Y, Lit, Lo.X, Lo.Y, Hi.X, Hi.Y));
+			Test.TestTrue(TEXT("draft has a visible, well-sized silhouette"), Lit >= Dims.X * Dims.Y / 1000
+				&& Hi.X - Lo.X >= Dims.X / 5 && Hi.Y - Lo.Y >= Dims.Y / 6);
+		}
+
+		bool Capture(const FString& Name)
+		{
+			TArray<FColor> Pixels;
+			FIntVector Dims;
+			if (!FSlateApplication::Get().TakeScreenshot(Window, Pixels, Dims) || Pixels.IsEmpty()) { return false; }
+			for (FColor& Pixel : Pixels) { Pixel.A = 255; }
+			TArray64<uint8> PNG;
+			FImageUtils::PNGCompressImageArray(Dims.X, Dims.Y, Pixels, PNG);
+			const FString Output = FPaths::ProjectSavedDir() / TEXT("DreamFX/Workbench") / (Name + TEXT(".png"));
+			if (!Test.TestTrue(TEXT("save PNG"), FFileHelper::SaveArrayToFile(PNG, *Output))) { return false; }
+			Test.AddInfo(TEXT("Capture: ") + Output);
+			return true;
+		}
+
+		bool Fail(const FString& Error)
+		{
+			Test.AddError(Error);
+			FDreamFXWorkbench::Shutdown();
+			return true;
+		}
+
+		bool Click(FName Tag)
+		{
+			if (const auto Button = StaticCastSharedPtr<SButton>(Find(Window, Tag)))
+			{
+				Button->SimulateClick();
+				return true;
+			}
+			Test.AddError(TEXT("No button: ") + Tag.ToString());
+			return false;
+		}
+
+		FAutomationTestBase& Test;
+		TSharedRef<SWindow> Window;
+		FString RunId;
+		TWeakObjectPtr<UNiagaraSystem> Original;
+		FWorkbenchTuning Session;
+		int32 Wait = 12;
+		EPhase Phase = EPhase::SelectDraft;
+		FString SuggestedName;
+		float DraftSpeed = 0.f;
+		int32 Index = 0;
+	};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXWorkbenchInteractionTest, "DreamFX.Workbench.Interaction",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
+
+bool FDreamFXWorkbenchInteractionTest::RunTest(const FString& Parameters)
+{
+	if (!FParse::Param(FCommandLine::Get(), TEXT("DreamFXWorkbenchCapture")) ||
+		!FString(FApp::GetProjectName()).Equals(TEXT("DreamFXTestHost")))
+	{
+		AddInfo(TEXT("Opt-in capture requires -DreamFXWorkbenchCapture on DreamFXTestHost."));
+		return true;
+	}
+	FAutomationTestFramework::Get().EnqueueLatentCommand(MakeShared<UE::DreamFX::Editor::WorkbenchCapture::FInteraction>(*this));
+	return true;
+}
+#endif

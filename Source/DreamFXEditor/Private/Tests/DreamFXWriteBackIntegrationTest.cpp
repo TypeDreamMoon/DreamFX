@@ -4,6 +4,7 @@
 
 #include "Adapter/DreamFXNiagaraAdapter.h"
 #include "Decompiler/DreamFXDecompiler.h"
+#include "Diff/DreamFXLossReview.h"
 #include "DreamFXParser.h"
 #include "Generation/DreamFXGenerator.h"
 #include "HAL/FileManager.h"
@@ -133,13 +134,64 @@ bool FDreamFXGateRefusalRestoresAsset::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the session holds the tuned value again"), Kept != nullptr && Kept->SortOrderHint == 7);
 	TestFalse(TEXT("nothing is left for Save All"), Current == nullptr || Current->GetOutermost()->IsDirty());
 
-	// -Force on a command line is the explicit override, and it applies the text.
+	// Only the exact reviewed state may be written.
+	const FString RefusalText = Diagnostics.FormatAll();
+	const int32 IdOffset = RefusalText.Find(TEXT("LossId="));
+	if (!TestTrue(TEXT("a review id was issued"), IdOffset != INDEX_NONE)) { return false; }
+	const FString Id = RefusalText.Mid(IdOffset + 7, 40);
+	Options.bSave = false;
+	Options.bForce = false;
+	Options.bSafetyPreflight = true;
 	Diagnostics.Reset();
-	Options.bForceLossyRebuild = true;
+	if (!Build(*this, Text, Options, Refused, Diagnostics, false)) { return false; }
+	TestTrue(TEXT("preflight reaches the identical review on a hash hit"), Diagnostics.FormatAll().Contains(Id));
+	TestTrue(TEXT("preflight preserves bytes"), FMD5Hash::HashFile(*Asset.PackageFile) == SavedBytes);
+
+	Options.bSave = true;
+	Options.bForce = true;
+	Options.bSafetyPreflight = false;
+	Options.ConfirmedLossId = Id;
+	Diagnostics.Reset();
+	if (!Build(*this, Text + TEXT("\n// changed"), Options, Refused, Diagnostics, false)) { return false; }
+	TestTrue(TEXT("a source change invalidates confirmation"), Diagnostics.FormatAll().Contains(TEXT("Confirmation mismatch")));
+	TestTrue(TEXT("stale confirmation preserves bytes"), FMD5Hash::HashFile(*Asset.PackageFile) == SavedBytes);
+
+	// Every field participates, including the after-side and exact loss values. Order does not.
+	TArray<FBuildSafetyGate::FVerdict> Losses;
+	Losses.AddDefaulted_GetRef().OldValue = TEXT("7");
+	auto Identify = [&](const TCHAR* SourceHash, TArray<FString> Before, TArray<FString> After)
+	{
+		FLossReview Review;
+		TestTrue(TEXT("identify a real on-disk package"), Review.Identify(
+			Asset.PackageName, TEXT("fixture.dfs"), SourceHash, Before, After, Losses));
+		if (!Review.Directory.IsEmpty()) { IFileManager::Get().DeleteDirectory(*Review.Directory); }
+		return Review.LossId;
+	};
+	const FString Key = Identify(TEXT("source+dep1"), { TEXT("A"), TEXT("B") }, { TEXT("C") });
+	TestEqual(TEXT("order independent"), Identify(TEXT("source+dep1"), { TEXT("B"), TEXT("A") }, { TEXT("C") }), Key);
+	TestNotEqual(TEXT("dependencies"), Identify(TEXT("source+dep2"), { TEXT("A"), TEXT("B") }, { TEXT("C") }), Key);
+	TestNotEqual(TEXT("before"), Identify(TEXT("source+dep1"), { TEXT("B") }, { TEXT("C") }), Key);
+	TestNotEqual(TEXT("after"), Identify(TEXT("source+dep1"), { TEXT("A"), TEXT("B") }, { TEXT("D") }), Key);
+	Losses[0].OldValue = TEXT("8");
+	TestNotEqual(TEXT("loss"), Identify(TEXT("source+dep1"), { TEXT("A"), TEXT("B") }, { TEXT("C") }), Key);
+
+	Diagnostics.Reset();
 	FGenerateResult Forced;
 	if (!Build(*this, Text, Options, Forced, Diagnostics)) { return false; }
 	UNiagaraRendererProperties* Reset = FirstRenderer(Forced.System);
-	TestTrue(TEXT("a forced rebuild applies the text"), Reset != nullptr && Reset->SortOrderHint == 0);
+	TestTrue(TEXT("an exact confirmation applies the text"), Reset != nullptr && Reset->SortOrderHint == 0);
+	const FString ReviewBase = FPaths::ProjectSavedDir() / TEXT("DreamFX/BuildSafety") / Id.Left(16);
+	TArray<FString> Manifests;
+	IFileManager::Get().FindFilesRecursive(Manifests, *ReviewBase, TEXT("manifest.json"), true, false);
+	if (!TestEqual(TEXT("one backup across preflight and confirmation"), Manifests.Num(), 1)) { return false; }
+	const FString ReviewDir = FPaths::GetPath(Manifests[0]);
+	TestTrue(TEXT("original bytes recoverable"), FMD5Hash::HashFile(*(ReviewDir / TEXT("original.uasset"))) == SavedBytes);
+	TestTrue(TEXT("post-save proof"), FPaths::FileExists(ReviewDir / TEXT("result.json")));
+	const FMD5Hash NewBytes = FMD5Hash::HashFile(*Asset.PackageFile);
+	Diagnostics.Reset();
+	if (!Build(*this, Text, Options, Refused, Diagnostics, false)) { return false; }
+	TestTrue(TEXT("a clean target rejects a replay"), Diagnostics.FormatAll().Contains(TEXT("no longer has")));
+	TestTrue(TEXT("replay preserves bytes"), FMD5Hash::HashFile(*Asset.PackageFile) == NewBytes);
 	return true;
 }
 

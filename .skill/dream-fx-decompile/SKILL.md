@@ -5,6 +5,10 @@ description: Export an existing Unreal Niagara system back into DreamFXLang sour
 
 # dream-fx-decompile `<asset path>`
 
+**Stop on DFX8018.** Show the human the affected values and local report path. Never supply
+`-AllowLossyRebuild` automatically or copy a `LossId` into a retry. `-Force` only skips freshness.
+Use `build <file.dfs> -Force -NoSave` for a [loss review](../../Docs/tools/build-safety.md).
+
 Turns a `UNiagaraSystem` back into a `.dfs`. The migration path for effects that already exist, and
 the round-trip check that keeps the generator honest.
 

@@ -1,10 +1,14 @@
 $ErrorActionPreference = 'Stop'
 # Shared driver decisions. The caller owns process launch and file deletion.
 function Get-DreamFXExitCode {
-    param([int]$ProcessExit, [string[]]$LogLines)
+    param([int]$ProcessExit, [string[]]$LogLines, [switch]$RequireSafeBuild)
 
-    $reported = @($LogLines | Select-String -Pattern 'Commandlet DreamFXCommandlet_\d+ finished execution \(result (-?\d+)\)')
-    if ($reported.Count -eq 0) { return $ProcessExit }
+    $commandlet = if ($RequireSafeBuild) { 'DreamFXSafeBuildCommandlet' } else { 'DreamFXCommandlet' }
+    $reported = @($LogLines | Select-String -Pattern ("Commandlet " + $commandlet + '_\d+ finished execution \(result (-?\d+)\)'))
+    if ($reported.Count -eq 0) {
+        if ($RequireSafeBuild -and $ProcessExit -eq 0) { return 1 }
+        return $ProcessExit
+    }
     $result = [int]$reported[-1].Matches[0].Groups[1].Value
     if ($result -ne 0 -or $ProcessExit -eq 0) { return $result }
 

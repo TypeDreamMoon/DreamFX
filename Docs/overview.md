@@ -8,8 +8,9 @@ and `.dfm` files, and the **DreamFX** plugin compiles them into standard assets 
 `UNiagaraSystem`, `UNiagaraEmitter`, `UNiagaraScript` — which a level, a blueprint or a sequencer
 references exactly like any other.
 
-The source is what you maintain. The `.uasset` is a build product: it can always be thrown away and
-regenerated, and it is never edited by hand.
+Maintain the source and [review editor adjustments](tools/pull.md) before rebuilding.
+[Build safety](tools/build-safety.md) compares supported asset facts before saving a system.
+Keep backups for data the source cannot express.
 
 The reverse direction holds too: **any** existing Niagara system decompiles back into a `.dfs`.
 That is not a convenience export, it is a contract — anything the language cannot express is written

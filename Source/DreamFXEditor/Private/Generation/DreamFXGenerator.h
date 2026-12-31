@@ -16,18 +16,22 @@ namespace UE::DreamFX::Editor
 		/** Rebuild even when the provenance hash says the asset is already current. */
 		bool bForce = false;
 
-		/**
-		 * `-Force` also overrides the build safety gate: a rebuild that would drop facts this source
-		 * cannot express is written anyway, with the losses logged as warnings instead of refusing.
-		 *
-		 * A separate flag from bForce on purpose. bForce means "rebuild even though the hash says it
-		 * is current", and every in-editor caller sets it -- Adopt, the source watcher, the DreamGUI
-		 * bridge -- because they each know a build is wanted. Those are exactly the callers for which
-		 * a silent loss is the expensive mistake, so none of them may inherit the override by
-		 * accident. Only a command line, where a human typed `-Force` after reading the refusal, sets
-		 * this.
-		 */
-		bool bForceLossyRebuild = false;
+		/** Build a self-contained template into the transient package, never a named project asset. */
+		bool bTemplatePreview = false;
+
+		/** A single reviewed loss set. Ordinary force builds and all editor calls leave it empty. */
+		FString ConfirmedLossId;
+
+		/** A command-line -NoSave compares the candidate with the original, even on a hash hit. */
+		bool bSafetyPreflight = false;
+
+		/** Prevent different files in a commandlet invocation from sharing one mutable target. */
+		TSet<FName>* ClaimedPackages = nullptr;
+
+#if WITH_AUTOMATION_TESTS
+		/** The incremental equivalence suite owns and discards both generated scratch packages. */
+		FString DisposableAutomationPackage;
+#endif
 
 		/**
 		 * Plan-doc 4.6-2. Reports what would happen and whether the asset has drifted, but writes

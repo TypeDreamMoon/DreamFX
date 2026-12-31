@@ -1,0 +1,139 @@
+System(Name="Effects/NS_Orbit", Root="Game")
+{
+    Properties = {
+        float Rate = 244.0;
+        float Turns = 1.8;
+        float Height = 190.0;
+        float Radius = 62.0;
+        float Size = 7.0;
+        Color Tint = (1.1, 0.26, 2.0, 1.0);
+    }
+
+    Emitter Helix
+    {
+        Settings = {
+            SimTarget = CPU;
+            LocalSpace = true;
+            Determinism = true;
+            RandomSeed = 17;
+            AllocationMode = Fixed;
+            PreAllocationCount = 512;
+        }
+
+        EmitterUpdate = {
+            EmitterState(LifeCycleMode = Self, LoopBehavior = Infinite, LoopDuration = 1.3);
+            SpawnRate(SpawnRate = User.Rate);
+        }
+
+        ParticleSpawn = {
+            Position Particles.Position = (0, 0, 0);
+            float Particles.Age = 0.0;
+            float Particles.NormalizedAge = 0.0;
+            Color Particles.Color = User.Tint;
+            Vector2 Particles.SpriteSize = (1, 1);
+            float Particles.Lifetime = 1.9;
+            float Particles.Strand = hlsl { frac(Particles.UniqueID * 0.5) * 2.0 };
+            float Particles.Phase = hlsl { frac(Particles.UniqueID * 0.5) * 6.2831853 + floor(Particles.UniqueID * 0.5) * 0.0105 };
+            float Particles.Spark = hlsl { frac(Particles.UniqueID * 0.381966 + 0.37) };
+            Vector Particles.Velocity = (0, 0, 1);
+            Position Particles.Filament = (0, 0, 0);
+            Position Particles.Satellite = (0, 0, 0);
+            Vector2 Particles.ThreadSize = (1, 1);
+            Vector2 Particles.StarSize = (1, 1);
+            Color Particles.ThreadColor = (0, 0, 0, 0);
+            Color Particles.StarColor = (0, 0, 0, 0);
+            Color Particles.BloomColor = (0, 0, 0, 0);
+            Vector2 Particles.BloomSize = (1, 1);
+        }
+
+        ParticleUpdate = {
+            float Particles.Age = hlsl { Particles.Age + Engine.DeltaTime };
+            float Particles.NormalizedAge = hlsl { saturate(Particles.Age / max(0.001, Particles.Lifetime)) };
+            bool DataInstance.Alive = hlsl { Particles.Age < Particles.Lifetime };
+            float Particles.Theta = hlsl {
+                Particles.Phase + User.Turns * 6.2831853 * Particles.NormalizedAge
+            };
+            float Particles.Pulse = hlsl { sin(Particles.NormalizedAge * 3.141593) };
+            float Particles.Distance = hlsl {
+                User.Radius * (0.43 + 0.66 * Particles.Pulse + 0.085 * cos(Particles.Theta * 2.0))
+            };
+            float Particles.Lift = hlsl { User.Height * (Particles.NormalizedAge - 0.23) };
+            Position Particles.Position = hlsl {
+                float3(Particles.Distance * cos(Particles.Theta), Particles.Distance * sin(Particles.Theta), Particles.Lift)
+            };
+            Vector Particles.Velocity = hlsl {
+                float3(-Particles.Distance * sin(Particles.Theta) * User.Turns * 6.2831853,
+                    Particles.Distance * cos(Particles.Theta) * User.Turns * 6.2831853, User.Height)
+            };
+            Position Particles.Filament = hlsl {
+                float3((Particles.Distance + 6.0 * sin(Particles.Theta * 1.5)) * float2(cos(Particles.Theta), sin(Particles.Theta)),
+                    Particles.Lift + 7.0 * cos(Particles.Theta * 1.5))
+            };
+            Position Particles.Satellite = hlsl {
+                float3((Particles.Distance + 32.0 * (Particles.Spark - 0.45)) * float2(cos(Particles.Theta), sin(Particles.Theta)),
+                    Particles.Lift + 14.0 * sin(Particles.Spark * 17.0))
+            };
+            Vector2 Particles.SpriteSize = hlsl {
+                float2(0.23 + 0.16 * cos(Particles.Theta * 2.85), 2.55) * User.Size * (0.32 + 0.75 * Particles.Pulse)
+            };
+            Vector2 Particles.ThreadSize = hlsl { float2(0.09, 2.03) * User.Size * (0.45 + 0.55 * Particles.Pulse) };
+            Vector2 Particles.StarSize = hlsl {
+                float2(1.0, 1.0) * User.Size * (0.08 + 0.55 * pow(Particles.Spark, 7.0)) * Particles.Pulse
+            };
+            Color Particles.Color = hlsl {
+                float4(User.Tint.rgb * lerp(float3(0.28, 2.06, 1.36), float3(1.6, 0.76, 0.74), Particles.Strand),
+                    User.Tint.a * Particles.Pulse * (0.76 + 0.22 * sin(Particles.Theta)))
+            };
+            Color Particles.ThreadColor = hlsl {
+                float4(User.Tint.rgb * lerp(float3(0.45, 3.6, 1.85), float3(1.4, 1.05, 0.72), Particles.Strand),
+                    0.72 * User.Tint.a * Particles.Pulse)
+            };
+            Color Particles.StarColor = hlsl {
+                float4(User.Tint.rgb * float3(2.0, 5.0, 1.61), User.Tint.a * Particles.Pulse)
+            };
+            Color Particles.BloomColor = hlsl {
+                float4(User.Tint.rgb * lerp(float3(0.12, 1.05, 1.5), float3(1.3, 0.35, 0.8), Particles.Strand),
+                    0.08 * User.Tint.a * Particles.Pulse)
+            };
+            Vector2 Particles.BloomSize = hlsl {
+                float2(0.82 + 0.4 * sin(Particles.Theta * 3.1), 2.86) * User.Size * Particles.Pulse
+            };
+        }
+
+        SpriteRenderer Aurora
+        {
+            Alignment = VelocityAligned;
+            FacingMode = FaceCamera;
+            SortMode = ViewDepth;
+            Bind SpriteSize -> Particles.BloomSize;
+            Bind Color -> Particles.BloomColor;
+        }
+
+        SpriteRenderer Vein
+        {
+            Alignment = VelocityAligned;
+            FacingMode = FaceCamera;
+            SortMode = ViewDepth;
+            Bind Position -> Particles.Filament;
+            Bind SpriteSize -> Particles.ThreadSize;
+            Bind Color -> Particles.ThreadColor;
+        }
+
+        SpriteRenderer Core
+        {
+            Alignment = VelocityAligned;
+            FacingMode = FaceCamera;
+            SortMode = ViewDepth;
+        }
+
+        SpriteRenderer Stardust
+        {
+            Alignment = Unaligned;
+            FacingMode = FaceCamera;
+            SortMode = ViewDepth;
+            Bind Position -> Particles.Satellite;
+            Bind SpriteSize -> Particles.StarSize;
+            Bind Color -> Particles.StarColor;
+        }
+    }
+}

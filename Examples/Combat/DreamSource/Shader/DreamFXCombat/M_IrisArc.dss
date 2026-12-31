@@ -1,0 +1,75 @@
+// Tapered sabre stroke. Rotate another sprite 180 degrees to cut in the opposite direction.
+// The particle clock also works when Sequencer seeks or pauses.
+#pragma material(Backend = Graph, Domain = Surface, BlendMode = Additive, ShadingModel = Unlit, bUsedWithNiagaraSprites = true)
+
+/// @group Iris   @sort 10   @slider 0 3   @desc Emissive multiplier before additive blending
+uniform float Radiance = 1.0;
+
+/// @custom
+float3 Iris(float2 UV, float Age, float Heat)
+{
+    float2 p = UV * 2.0 - 1.0;
+    float t = saturate(Age);
+    float travel = 1.0 - pow(1.0 - saturate(t * 3.35), 2.0);
+    float head = -1.04 + 2.04 * travel;
+    float tail = -1.05 + 2.07 * smoothstep(0.26, 1.0, t);
+    float after = smoothstep(0.18, 0.94, t);
+    float x = p.x;
+    float tip = saturate((head - x) * 5.0);
+    float root = saturate((x - tail) * 2.9);
+    float sweep = smoothstep(-0.25, 0.55, x - tail) * smoothstep(-0.02, 0.18, head - x);
+    float width = sqrt(saturate(1.0 - x*x)) * tip * root * (1.0 - after * 0.95);
+    float groove = sin(x * 13.0 + t * 14.0) * sin(x * 25.0 + t * 23.0);
+    float y = p.y - 0.64 * x * x + 0.066 * x - 0.17 * after;
+    float py = max(0.002, fwidth(y));
+    float depth = width * (0.27 + 0.055 * groove + 0.09 * x);
+    float3 ice = float3(0.014, 0.92, 1.33);
+    float3 blue = float3(0.012, 0.20, 1.64);
+    float3 violet = float3(0.21, 0.023, 0.81);
+    float3 white = float3(3.35, 4.7, 4.6);
+    float3 gold = float3(2.95, 0.79, 0.12);
+
+    // Particle alpha is a palette switch. The hot cut has a cool counter-thread.
+    ice = lerp(ice, float3(2.32, 0.6, 0.075), Heat);
+    blue = lerp(blue, float3(1.55, 0.1, 0.045), Heat);
+    violet = lerp(violet, float3(1.11, 0.016, 0.21), Heat);
+    white = lerp(white, float3(5.6, 4.27, 2.08), Heat);
+    gold = lerp(gold, float3(0.058, 1.36, 1.68), Heat);
+
+    // Cutting edge, blue bevel, dry indigo brush. Slice out two fine negative channels.
+    float d = saturate(0.5 + min(y + width * 0.1, depth - y) / py);
+    float shade = saturate((y + 0.04) / (depth + 0.055));
+    float split = abs(y - depth * 0.77 - 0.035 * sin(9.0*x + 10.0*t));
+    float torn = smoothstep(0.005, 0.02, split);
+    float3 pigment = lerp(ice, blue, smoothstep(0.15, 0.65, shade));
+    pigment = lerp(pigment, violet, smoothstep(0.67, 1.0, shade));
+    float3 light = pigment * d * torn * tip * root;
+    float spine = abs(y + 0.022 * width);
+    light += white * saturate(0.5 + (0.055 * width - spine) / py) * tip * root;
+    float haze = (1.0 - smoothstep(0.18, 0.65, abs(y))) * (1.0 - smoothstep(0.66, 0.99, abs(x)));
+    light += ice * haze * (0.31 * exp(-abs(y) * 10.0) + 0.04 * exp(-abs(y) * 4.5)) * sweep;
+
+    // Stray hairs of different lengths. Keep the amber thread separated from the blade.
+    float along = x - t * 1.18;
+    float spread = saturate(1.0 - x*x) * (0.75 + 0.69 * after);
+    float hair = y + spread * (0.20 + 0.053 * x);
+    float thread = y + spread * (0.27 - 0.12 * x);
+    float run = max(0.0, 1.0 - abs(along + 0.37) * 1.45);
+    light += ice * saturate(0.5 + (0.015 * run - abs(hair)) / py) * run * 2.0 * tip * root;
+    light += gold * saturate(0.5 + (0.017 * spread - abs(thread)) / py) * sweep;
+    float curl = y - spread * (0.44 + 0.09 * x);
+    float fleck = saturate(0.72 + 0.53 * sin(13.0 * along));
+    light += blue * saturate(0.5 + (0.026 * spread * fleck - abs(curl)) / py) * fleck * sweep;
+    light += violet * saturate(0.5 + (0.013 - abs(curl - 0.12 * spread)) / py) * sweep;
+    light += gold * exp(-length(float2(23.0 * (head - x), 14.0 * y))) * (1.0 - travel) * 6.0;
+
+    float edge = (1.0 - smoothstep(0.87, 1.0, abs(x))) * (1.0 - smoothstep(0.72, 1.0, abs(p.y)));
+    return light * edge * (1.0 - smoothstep(0.43, 0.99, t));
+}
+
+export void M_IrisArc(inout material m)
+{
+    float3 Light = Iris(UE.TexCoord(Index = 0), UE.ParticleRelativeTime(), UE.ParticleColor().A);
+    m.EmissiveColor = Light * UE.ParticleColor().RGB * Radiance;
+    m.Opacity = 1.0;
+}
