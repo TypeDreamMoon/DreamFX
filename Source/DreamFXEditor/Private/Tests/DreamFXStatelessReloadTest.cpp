@@ -7,7 +7,15 @@
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "DynamicRHI.h"
+#include "Engine/World.h"
+#include "FXSystem.h"
 #include "HAL/FileManager.h"
+#include "Misc/App.h"
+#include "NiagaraComponent.h"
+#include "NiagaraEmitterInstance.h"
+#include "NiagaraSystemInstanceController.h"
+#include "PreviewScene.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
@@ -24,6 +32,48 @@
 
 namespace UE::DreamFX::Editor::StatelessTests
 {
+	static bool PlayBurst(FAutomationTestBase& Test, UNiagaraSystem& System)
+	{
+		FPreviewScene Scene(FPreviewScene::ConstructionValues().SetTransactional(false));
+		UWorld* World = Scene.GetWorld();
+		if (!Test.TestTrue(TEXT("private preview world"), World && World->Scene)) { return false; }
+		if (!World->FXSystem)
+		{
+			World->FXSystem = FFXSystemInterface::Create(World->GetFeatureLevel(), World->Scene);
+		}
+		UNiagaraComponent* Component = NewObject<UNiagaraComponent>(World);
+		Component->SetAutoActivate(false);
+		Component->SetForceSolo(true);
+		Component->SetAllowScalability(false);
+		Component->SetAsset(&System);
+		Scene.AddComponent(Component, FTransform::Identity);
+		Component->Activate(true);
+		if (!Test.TestTrue(TEXT("mixed system activated"), Component->IsActive())) { return false; }
+		auto Count = [&](int32 Steps, int32 Expected)
+		{
+			Component->AdvanceSimulation(Steps, 1.f / 60.f);
+			const auto Controller = Component->GetSystemInstanceController();
+			if (!Test.TestTrue(TEXT("solo simulation"), Controller && Controller->IsValid() && Controller->IsSolo())) { return false; }
+			Controller->WaitForConcurrentTickAndFinalize();
+			const FNiagaraSystemInstance* Instance = Controller->IsValid() && Controller->IsSolo() ? Controller->GetSoloSystemInstance() : nullptr;
+			if (!Test.TestNotNull(TEXT("solo instance"), Instance)) { return false; }
+			int32 Sparks = INDEX_NONE;
+			int32 Core = INDEX_NONE;
+			for (const FNiagaraEmitterInstanceRef& Emitter : Instance->GetEmitters())
+			{
+				const FName Name = Emitter->GetEmitterHandle().GetName();
+				if (Name == TEXT("Sparks")) { Sparks = Emitter->GetNumParticles(); }
+				if (Name == TEXT("Core")) { Core = Emitter->GetNumParticles(); }
+			}
+			Test.AddInfo(FString::Printf(TEXT("S08 age %.3f: Sparks %d, Core %d"), Instance->GetAge(), Sparks, Core));
+			if (Expected > 0) { Test.TestEqual(TEXT("standard burst plays"), Core, 3); }
+			return Test.TestEqual(TEXT("lightweight active particle count"), Sparks, Expected);
+		};
+		// One burst of eight at 0.125 s. Shortest lifetime 0.35 s, longest 0.7 s.
+		// With rate disabled and a 1.5 s loop none should remain at 1.0 s.
+		return Count(15, 8) && Count(45, 0);
+	}
+
 	template<typename T>
 	static const T* Read(const UStruct* Type, const void* Owner, const TCHAR* Field, const TCHAR* Expected)
 	{
@@ -227,7 +277,13 @@ bool FDreamFXStatelessReloadTest::RunTest(const FString& Parameters)
 		AddError(State.StatusName + TEXT(" ") + FString::Join(Errors, TEXT(" | ")));
 		return false;
 	}
-	return StatelessTests::Check(*this, *After, Parameters);
+	if (!StatelessTests::Check(*this, *After, Parameters)) { return false; }
+	if (GUsingNullRHI || !GDynamicRHI || !FApp::CanEverRender())
+	{
+		AddInfo(TEXT("S08 playback not run. A rendering RHI is required for the particle-count assertions."));
+		return true;
+	}
+	return StatelessTests::PlayBurst(*this, *After);
 }
 
 #endif

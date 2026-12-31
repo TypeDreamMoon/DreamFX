@@ -103,3 +103,13 @@ random initial color from this gradient at spawn. For a user parameter, use
 `{"mode":"Binding","parameter":"User.SparkTint"}`. This declares a system-local
 color defaulting to (1, 0.5, 0.125, 1) and binds the initializer to it. Other names
 are rejected. MixedReload runs separate Constant, Gradient and Binding cases.
+
+On a rendering RHI the same reload cases also run the system in a private preview world.
+The test samples Niagara's emitter counters at 0.25 s (eight lightweight particles and
+three standard particles) and 1 s (no lightweight particles). NullRHI logs that playback
+was not run. These counters cannot establish visual equivalence. To compare captures,
+create two new packages from the same spec and use the existing control replay workflow.
+
+```powershell
+& $dfx preview /Game/DreamFXStateless/NS_Candidate -ReferenceAsset /Game/DreamFXStateless/NS_Original -Seed 42 -Frames 48 -Step 0.025
+```
