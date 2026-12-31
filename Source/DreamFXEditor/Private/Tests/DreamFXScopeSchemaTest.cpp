@@ -100,9 +100,9 @@ bool FDreamFXScopeSchemaTest::RunTest(const FString& Parameters)
 	auto All = MakeShared<FJsonObject>();
 	if (!RunNativeAction(Request, All, Error)) { AddError(Error); return false; }
 	FString Live, LiveRevision, LiveEmitter;
-	for (const auto& Value : All->GetArrayField(TEXT("scopes")))
+	for (const auto& ScopeRow : All->GetArrayField(TEXT("scopes")))
 	{
-		const auto& Item = Value->AsObject();
+		const auto& Item = ScopeRow->AsObject();
 		if (Item->GetStringField(TEXT("kind")) == TEXT("emitter") && Item->GetStringField(TEXT("name")) == TEXT("Sparks"))
 		{
 			LiveEmitter = Item->GetStringField(TEXT("scope"));
