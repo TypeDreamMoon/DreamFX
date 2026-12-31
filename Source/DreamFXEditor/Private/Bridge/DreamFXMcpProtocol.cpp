@@ -32,6 +32,10 @@ namespace UE::DreamFX::Editor::Mcp
 		{ TEXT("capabilities"), TEXT("capabilities"), false, TEXT(""), TEXT("") },
 		{ TEXT("outline"), TEXT("outline"), false, TEXT("asset source buffer bufferRevision scope offset budgetBytes"), TEXT("") },
 		{ TEXT("read-scope"), TEXT("readScope"), false, TEXT("asset source buffer bufferRevision scope"), TEXT("scope") },
+		{ TEXT("schema"), TEXT("schema"), false, TEXT("asset source buffer bufferRevision scope"), TEXT("scope") },
+		{ TEXT("compile"), TEXT("compile"), false, TEXT("asset validation"), TEXT("asset") },
+		{ TEXT("preview"), TEXT("preview"), false, TEXT("asset validation"), TEXT("asset") },
+		{ TEXT("visual-diff"), TEXT("visualDiff"), false, TEXT("asset reference validation"), TEXT("asset reference") },
 		{ TEXT("preview-edit"), TEXT("previewEdit"), false, TEXT("asset source buffer bufferRevision scope revision value target"), TEXT("scope revision value") },
 		{ TEXT("apply-edit"), TEXT("applyEdit"), true, TEXT("asset source scope revision value target reviewId selected nativeApply"), TEXT("scope revision value reviewId selected nativeApply") },
 		{ TEXT("undo-edit"), TEXT("undoEdit"), true, TEXT("source scope revision reviewId selected nativeApply"), TEXT("source scope revision reviewId selected nativeApply") },
@@ -209,9 +213,15 @@ namespace UE::DreamFX::Editor::Mcp
 		{
 			return TEXT("target must be native or transient for an asset.");
 		}
-		FString Asset;
-		if (Args->TryGetStringField(TEXT("asset"), Asset))
+		FString Level;
+		if (Args->TryGetStringField(TEXT("validation"), Level) && (Level != TEXT("cpu") && Level != TEXT("strictGpu")))
 		{
+			return TEXT("Use validation cpu or strictGpu.");
+		}
+		for (const TCHAR* Field : { TEXT("asset"), TEXT("reference") })
+		{
+			FString Asset;
+			if (!Args->TryGetStringField(Field, Asset)) { continue; }
 			const FString Package = FPackageName::ObjectPathToPackageName(Asset);
 			if (!FPackageName::IsValidLongPackageName(Package, true)
 				|| (Asset != Package && Asset != Package + TEXT(".") + FPackageName::GetShortName(Package)))

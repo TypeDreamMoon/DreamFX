@@ -89,6 +89,14 @@ bool FDreamFXMcpSession::RunTest(const FString& Parameters)
 	Send(TEXT("outline"), Args, 400);
 	Args->RemoveField(TEXT("source"));
 	Args->SetStringField(TEXT("asset"), TEXT("/Game/FX/NS_Test.NS_Test"));
+	Send(TEXT("schema"), Args, 400);
+	Send(TEXT("visual-diff"), Args, 400);
+	Args->SetStringField(TEXT("validation"), TEXT("unknown"));
+	Send(TEXT("compile"), Args, 400);
+	Args->RemoveField(TEXT("validation"));
+	Args->SetBoolField(TEXT("saveFrames"), true);
+	Send(TEXT("preview"), Args, 400);
+	Args->RemoveField(TEXT("saveFrames"));
 	Args->SetStringField(TEXT("action"), TEXT("saveSelected"));
 	Send(TEXT("outline"), Args, 400);
 	Args->RemoveField(TEXT("action"));

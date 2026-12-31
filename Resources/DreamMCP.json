@@ -77,6 +77,74 @@
       }
     },
     {
+      "name": "schema",
+      "description": "Inspect settings or the current typed inputs of a module on an isolated system.",
+      "needs": "engine",
+      "writes": false,
+      "long": true,
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "asset": { "type": "string", "description": "Mounted Niagara system package or object path." },
+          "source": { "type": "string", "description": "Project-relative .dfs in a DreamFX source root." },
+          "buffer": { "type": "string", "description": "Full unsaved source text, paired with bufferRevision." },
+          "bufferRevision": { "type": "string" },
+          "scope": { "type": "string", "description": "Exact scope address from outline." }
+        },
+        "required": ["scope"]
+      }
+    },
+    {
+      "name": "compile",
+      "description": "Compile a transient copy and check its current VM and optional GPU ShaderMap.",
+      "needs": "engine",
+      "writes": false,
+      "long": true,
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "asset": { "type": "string", "description": "Mounted Niagara system package or object path." },
+          "validation": { "type": "string", "enum": ["cpu", "strictGpu"] }
+        },
+        "required": ["asset"]
+      }
+    },
+    {
+      "name": "preview",
+      "description": "Check a fixed-step sequence in memory on the rendering host.",
+      "needs": "engine",
+      "writes": false,
+      "long": true,
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "asset": { "type": "string", "description": "Mounted Niagara system package or object path." },
+          "validation": { "type": "string", "enum": ["cpu", "strictGpu"] }
+        },
+        "required": ["asset"]
+      }
+    },
+    {
+      "name": "visual-diff",
+      "description": "Compare RGB frames against a stable replay of a reference asset.",
+      "needs": "engine",
+      "writes": false,
+      "long": true,
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "asset": { "type": "string", "description": "Mounted Niagara system package or object path." },
+          "reference": { "type": "string", "description": "Mounted baseline Niagara system." },
+          "validation": { "type": "string", "enum": ["cpu", "strictGpu"] }
+        },
+        "required": ["asset", "reference"]
+      }
+    },
+    {
       "name": "preview-edit",
       "description": "Review one new literal against an exact scope and revision, without changing the original.",
       "needs": "engine",
