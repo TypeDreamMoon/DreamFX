@@ -248,10 +248,15 @@ bool FDreamFXExistingPackageFailure::RunTest(const FString& Parameters)
 	UPackage* Package = System->GetOutermost();
 	Package->GetMetaData().SetValue(System, TEXT("Artist.Note"), TEXT("unsaved"));
 	Package->SetDirtyFlag(true);
+	if (!TestTrue(TEXT("dirty fixture"), Package->IsDirty())
+		|| !TestTrue(TEXT("live edit recorded"), FString(Package->GetMetaData().GetValue(System, TEXT("Artist.Note"))) == TEXT("unsaved"))
+		|| !TestTrue(TEXT("live object addressable"), FindObject<UNiagaraSystem>(nullptr, *ObjectPath) == System)) { return false; }
 	TestFalse(TEXT("a force build cannot discard a dirty package"), FGenerator::Generate(Doc, Options, Sink).bSucceeded);
-	if (!TestTrue(TEXT("same package and live edit preserved"), FindObject<UNiagaraSystem>(nullptr, *ObjectPath) == System
-		&& Package->IsDirty() && FString(Package->GetMetaData().GetValue(System, TEXT("Artist.Note"))) == TEXT("unsaved")))
+	if (!TestTrue(TEXT("same package preserved"), FindObject<UNiagaraSystem>(nullptr, *ObjectPath) == System)
+		|| !TestTrue(TEXT("prior dirty flag retained"), Package->IsDirty())
+		|| !TestTrue(TEXT("live edit preserved"), FString(Package->GetMetaData().GetValue(System, TEXT("Artist.Note"))) == TEXT("unsaved")))
 	{
+		AddInfo(Sink.FormatAll());
 		return false;
 	}
 	TestTrue(TEXT("dirty target refusal"), Sink.FormatAll().Contains(TEXT("DFX5030")));

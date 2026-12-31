@@ -5560,6 +5560,20 @@ namespace UE::DreamFX::Editor
 			}
 		}
 
+		// LoadPackage/FullyLoad can itself complete an in-memory package's load.
+		// Protect the artist's object before entering the adapter as well as before writing.
+		const bool bEditorWrite = GIsEditor && !IsRunningCommandlet() && !Options.bVerifyOnly
+			&& (Options.bSave || Options.bSafetyPreflight);
+		if (bEditorWrite)
+		{
+			const UPackage* Loaded = FindPackage(nullptr, *(Plan.PackagePath / Plan.AssetName));
+			if (Loaded && Loaded->IsDirty())
+			{
+				Diagnostics.Error(TEXT("DFX5030"), Document.HeaderLocation, FString::Printf(
+					TEXT("Refusing to load over unsaved edits on '%s'. Preserve the edits and review again."), *Loaded->GetName()));
+				return Result;
+			}
+		}
 		bool bCreated = false;
 		TArray<FString> Errors;
 		TStrongObjectPtr<UNiagaraSystem> Scratch;
@@ -5756,8 +5770,7 @@ namespace UE::DreamFX::Editor
 		FPendingBuild Pending;
 		Pending.System = TStrongObjectPtr<UNiagaraSystem>(System);
 		Pending.bNewTarget = bCreated;
-		Pending.bGuardEditorPackage = !bCreated && (Options.bSave || Options.bSafetyPreflight)
-			&& GIsEditor && !IsRunningCommandlet();
+		Pending.bGuardEditorPackage = !bCreated && bEditorWrite;
 		if (Pending.bGuardEditorPackage)
 		{
 			// Only a clean, known disk revision can be restored after a failed live build.
