@@ -7,6 +7,12 @@
 #include "Schema/DreamFXModuleLibraryCache.h"
 #include "Schema/DreamFXModuleLibrary.h"
 #include "DreamFXParser.h"
+#include "Components/SceneComponent.h"
+#include "Engine/World.h"
+#include "NiagaraDataSet.h"
+#include "NiagaraSystemInstance.h"
+#include "Misc/ScopeExit.h"
+#include "PreviewScene.h"
 #include "Misc/PackageName.h"
 #include "Adapter/DreamFXNiagaraAdapter.h"
 #include "NiagaraEmitter.h"
@@ -527,6 +533,19 @@ bool FDreamFXGraphResolution::RunTest(const FString& Parameters)
 	return true;
 }
 
+namespace UE::DreamFX::Editor::ScratchTests
+{
+	static FString ConsumerSource()
+	{
+		return TEXT("System(Name=\"GraphConsumer\",Root=\"Game\"){ Emitter Motes { ")
+			TEXT("Settings={ AllocationMode=Fixed; PreAllocationCount=32; } ")
+			TEXT("EmitterUpdate = { EmitterState(LifeCycleMode=Self,LoopBehavior=Infinite); SpawnRate(SpawnRate=8.0); } ")
+			TEXT("ParticleSpawn = { Vector Particles.Velocity=(1.0,2.0,0.0); float Particles.Lifetime=1.0; } ")
+			TEXT("ParticleUpdate = { `private:emitter:Motes/Vortex`(Strength=`private:system/Gain`(Strength=0.25)); } ")
+			TEXT("SpriteRenderer R {} } }");
+	}
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXGraphConsumer,
 	"DreamFX.Native.Graphs.ConsumerSystem",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
@@ -539,12 +558,7 @@ bool FDreamFXGraphConsumer::RunTest(const FString& Parameters)
 	if (!ScratchTests::Vortex(*this, Module) || !ScratchTests::Vortex(*this, Gain, true)) { return false; }
 	Module->SetStringField(TEXT("owner"), TEXT("emitter:Motes"));
 	const auto Input = ScratchTests::Catalog({ MakeShared<FJsonValueObject>(Gain), MakeShared<FJsonValueObject>(Module) });
-	const FString Source = TEXT("System(Name=\"GraphConsumer\",Root=\"Game\"){ Emitter Motes { ")
-		TEXT("Settings={ AllocationMode=Fixed; PreAllocationCount=32; } ")
-		TEXT("EmitterUpdate = { EmitterState(LifeCycleMode=Self,LoopBehavior=Infinite); SpawnRate(SpawnRate=8.0); } ")
-		TEXT("ParticleSpawn = { Vector Particles.Velocity=(1.0,2.0,0.0); float Particles.Lifetime=1.0; } ")
-		TEXT("ParticleUpdate = { `private:emitter:Motes/Vortex`(Strength=`private:system/Gain`(Strength=0.25)); } ")
-		TEXT("SpriteRenderer R {} } }");
+	const FString Source = ScratchTests::ConsumerSource();
 	const FString Target = TEXT("/Game/DreamFXAutomation/NS_ScratchConsumer_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
 	auto Request = MakeShared<FJsonObject>();
 	Request->SetStringField(TEXT("action"), TEXT("restoreGraphs"));
@@ -805,6 +819,117 @@ bool FDreamFXGraphParentScope::RunTest(const FString& Parameters)
 	TestTrue(TEXT("original script owner preserved"), Script->GetOuter() == Data->ScratchPads.Get());
 	TestEqual(TEXT("parent package dirty state preserved"), Package->IsDirty(), bDirty);
 	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXGraphConsumerRuntime,
+	"DreamFX.Native.Graphs.ConsumerRuntime",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
+
+bool FDreamFXGraphConsumerRuntime::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	const auto Module = MakeShared<FJsonObject>();
+	const auto Gain = MakeShared<FJsonObject>();
+	if (!ScratchTests::Vortex(*this, Module) || !ScratchTests::Vortex(*this, Gain, true)) { return false; }
+	Module->SetStringField(TEXT("owner"), TEXT("emitter:Motes"));
+	const auto Catalog = ScratchTests::Catalog({ MakeShared<FJsonValueObject>(Gain), MakeShared<FJsonValueObject>(Module) });
+	Catalog->SetStringField(TEXT("source"), ScratchTests::ConsumerSource());
+	const auto Request = MakeShared<FJsonObject>();
+	Request->SetStringField(TEXT("action"), TEXT("restoreGraphs"));
+	Request->SetStringField(TEXT("target"), TEXT("/Game/DreamFXAutomation/NS_GraphRuntime_") + FGuid::NewGuid().ToString(EGuidFormats::Digits));
+	Request->SetBoolField(TEXT("save"), true);
+	Request->SetObjectField(TEXT("catalog"), Catalog);
+	FString Error;
+	const auto Result = MakeShared<FJsonObject>();
+	if (!RunGraphAction(Request, Result, Error)) { AddError(Error); return false; }
+	const FString Path = Result->GetStringField(TEXT("asset"));
+	if (!Result->GetBoolField(TEXT("saved")) || !ScratchTests::Unload(*this, Path)) { return false; }
+	auto* System = LoadObject<UNiagaraSystem>(nullptr, *Path);
+	if (!System) { AddError(TEXT("Cannot reload runtime fixture.")); return false; }
+	FGCObjectScopeGuard Guard(System);
+	FCompileStateInfo State;
+	TArray<FString> Errors;
+	if (!FNiagaraAdapter::CompileAndWait(System, false, State, Errors) || State.bHasErrors || State.bIsStale || !System->IsReadyToRun())
+	{
+		AddError(TEXT("Reloaded fixture not ready. ") + FString::Join(Errors, TEXT(" ")));
+		return false;
+	}
+	const auto* Data = System->GetEmitterHandles().Num() == 1 ? System->GetEmitterHandles()[0].GetInstance().GetEmitterData() : nullptr;
+	if (!Data || !Data->UpdateScriptProps.Script || !Data->UpdateScriptProps.Script->GetVMExecutableData().HasByteCode())
+	{
+		AddError(TEXT("No particle update VM."));
+		return false;
+	}
+
+	FPreviewScene Scene(FPreviewScene::ConstructionValues().SetTransactional(false).SetCreateDefaultLighting(false));
+	if (!Scene.GetWorld()) { AddError(TEXT("No private preview world.")); return false; }
+	auto* Anchor = NewObject<USceneComponent>(Scene.GetWorld(), NAME_None, RF_Transient);
+	Scene.AddComponent(Anchor, FTransform::Identity);
+	FNiagaraSystemInstancePtr Instance;
+	if (!FNiagaraSystemInstance::AllocateSystemInstance(Instance, *Scene.GetWorld(), *System, nullptr, Anchor) || !Instance)
+	{
+		AddError(TEXT("Cannot allocate runtime instance."));
+		return false;
+	}
+	ON_SCOPE_EXIT
+	{
+		Instance->Deactivate(true);
+		FNiagaraSystemInstance::DeallocateSystemInstance(Instance);
+	};
+	Instance->Init(true);
+	if (!Instance->IsReadyToRun() || Instance->IsComplete() || !Instance->GetSystemSimulation())
+	{
+		AddError(TEXT("Cannot start runtime instance."));
+		return false;
+	}
+
+	TOptional<FVector3f> Previous;
+	for (int32 Frame = 1; Frame <= 24; ++Frame)
+	{
+		Instance->AdvanceSimulation(1, 1.0f / 60.0f);
+		Instance->WaitForConcurrentTickAndFinalize();
+		const auto Emitters = Instance->GetEmitters();
+		if (Emitters.Num() != 1 || Emitters[0]->IsDisabled() || Emitters[0]->GetSimTarget() != ENiagaraSimTarget::CPUSim)
+		{
+			AddError(TEXT("Expected one active CPU emitter."));
+			return false;
+		}
+		if (!Emitters[0]->GetNumParticles()) { continue; }
+		const auto& Set = Emitters[0]->GetParticleData();
+		const auto* Buffer = Set.GetCurrentData();
+		const auto& Type = FNiagaraTypeDefinition::GetVec3Def();
+		const auto* Short = Set.GetVariableLayout(FNiagaraVariableBase(Type, TEXT("Velocity")));
+		const auto* Full = Set.GetVariableLayout(FNiagaraVariableBase(Type, TEXT("Particles.Velocity")));
+		const auto* Layout = Short ? Short : Full;
+		if ((Short && Full) || !Layout || Layout->GetNumFloatComponents() != 3 || !Buffer || !Buffer->GetNumInstances())
+		{
+			AddError(TEXT("Cannot identify particle velocity unambiguously."));
+			return false;
+		}
+		FVector3f Velocity;
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			Velocity[Axis] = *Buffer->GetInstancePtrFloat(Layout->GetFloatComponentStart() + Axis, 0);
+		}
+		if (Velocity.ContainsNaN() || Velocity.SizeSquared() < 0.01f)
+		{
+			AddError(TEXT("A stationary or invalid sample cannot prove rotation."));
+			return false;
+		}
+		if (Previous.IsSet())
+		{
+			// The dynamic input doubles 0.25. The module adds this coefficient times
+			// the perpendicular XY vector, leaving the third component unchanged.
+			const FVector3f V = Previous.GetValue();
+			const FVector3f Expected(V.X - V.Y * 0.5f, V.Y + V.X * 0.5f, V.Z);
+			AddInfo(FString::Printf(TEXT("Frame %d velocity %s -> %s (expected %s)"), Frame,
+				*V.ToString(), *Velocity.ToString(), *Expected.ToString()));
+			return TestTrue(TEXT("Vortex uses Gain(0.25) in the reloaded update VM"), Velocity.Equals(Expected, 0.0001f));
+		}
+		Previous = Velocity;
+	}
+	AddError(TEXT("No consecutive CPU particle samples in 24 fixed steps."));
+	return false;
 }
 
 #endif

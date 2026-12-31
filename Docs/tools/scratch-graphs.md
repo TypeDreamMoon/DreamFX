@@ -243,3 +243,10 @@ remain intact. After a synchronous private compile, any newly rooted transient
 compilation copy must have a direct reference to the original graph's nodes
 before it is eligible for release. Pre-existing roots are left alone. The
 cold test verifies that the original weak reference actually expires.
+
+On a graphics-enabled editor, run `DreamFX.Native.Graphs.ConsumerRuntime` for
+a separate CPU simulation check. Its own saved fixture is unloaded, reloaded
+and run in a private preview world at 60 Hz. Two consecutive particle velocities
+must match the expected rotation from the dynamic input within 0.0001. A
+stationary, missing or ambiguous sample fails. Unreal excludes this NonNullRHI
+test from headless NullRHI discovery.
