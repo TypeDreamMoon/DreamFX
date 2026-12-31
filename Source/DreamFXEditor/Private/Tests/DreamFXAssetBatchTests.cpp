@@ -3,6 +3,8 @@
 
 #if WITH_AUTOMATION_TESTS && !UE_VERSION_OLDER_THAN(5, 8, 0)
 #include "Native/DreamFXAssetBatch.h"
+#include "Native/DreamFXSupport.h"
+#include "DreamFXSupportTestPackages.h"
 #include "Dom/JsonObject.h"
 #include "HAL/FileManager.h"
 #include "Misc/PackageName.h"
@@ -24,19 +26,8 @@ namespace UE::DreamFX::Editor::AssetBatchTests
 		const FString Id = FGuid::NewGuid().ToString(EGuidFormats::Digits);
 		const FString Root = TEXT("/Game/DreamFXAutomation/Batches/") + Id + TEXT("/");
 		FJson Result = MakeShared<FJsonObject>();
-		TMap<FString, FMD5Hash> Created;
-		explicit FFixture(FAutomationTestBase& InTest) : Test(InTest) {}
-
-		~FFixture()
-		{
-			for (const auto& Pair : Created)
-			{
-				if (Test.TestTrue(TEXT("Fixture still owns this file"), Pair.Value.IsValid() && Pair.Value == FMD5Hash::HashFile(*Pair.Key)))
-				{
-					Test.TestTrue(TEXT("Removed isolated fixture file"), IFileManager::Get().Delete(*Pair.Key, true, false, true));
-				}
-			}
-		}
+		SupportTests::FCreatedPackages Created;
+		explicit FFixture(FAutomationTestBase& InTest) : Test(InTest), Created(InTest, Root) {}
 
 		bool Approve(const FJson& Req)
 		{
@@ -111,10 +102,9 @@ namespace UE::DreamFX::Editor::AssetBatchTests
 					if (EntryReport->GetBoolField(TEXT("saved")))
 					{
 						const FString Path = EntryReport->GetStringField(TEXT("asset"));
-						if (Test.TestTrue(TEXT("Only fixture targets saved"), Path.StartsWith(Root)))
+						if (Test.TestTrue(TEXT("Only allocated fixture targets saved"), EntryReport->GetBoolField(TEXT("allocated"))))
 						{
-							const FString File = FileFor(Path);
-							Created.Add(File, FMD5Hash::HashFile(*File));
+							Created.Record(Path);
 						}
 					}
 				}
@@ -238,6 +228,22 @@ bool FDreamFXAssetBatchCreateTest::RunTest(const FString&)
 	TestEqual(TEXT("Parent saved first"), Saved[0], Parent->GetStringField(TEXT("asset")));
 	TestEqual(TEXT("Child saved second"), Saved[1], Child->GetStringField(TEXT("asset")));
 	TestEqual(TEXT("Explicit ordering honored"), Saved[2], Effect->GetStringField(TEXT("asset")));
+	if (!FX.Created.Unload({Saved[2], Saved[1], Saved[0]})) { return false; }
+	// Read the instance first so Niagara resolves the on-disk collection reference itself.
+	for (const auto& Path : {Saved[1], Saved[0], Saved[2]})
+	{
+		const auto Read = MakeShared<FJsonObject>();
+		Read->SetStringField(TEXT("action"), TEXT("readSupport"));
+		Read->SetStringField(TEXT("asset"), Path);
+		const auto Reloaded = MakeShared<FJsonObject>();
+		FString Error;
+		if (!UE::DreamFX::Editor::RunSupportAction(Read, Reloaded, Error))
+		{
+			AddError(TEXT("Batch reload failed: ") + Path + TEXT(" / ") + Error);
+			return false;
+		}
+		TestTrue(TEXT("Reloaded batch asset has no gaps"), Reloaded->GetArrayField(TEXT("gaps")).IsEmpty());
+	}
 	auto* Instance = FindObject<UNiagaraParameterCollectionInstance>(nullptr, *(Saved[1] + TEXT(".NPC_Child")));
 	if (!TestNotNull(TEXT("Bound instance"), Instance) || !TestNotNull(TEXT("Real collection"), Instance->GetParent())) { return false; }
 	TestEqual(TEXT("Bound parent path"), Instance->GetParent()->GetOutermost()->GetName(), Saved[0]);

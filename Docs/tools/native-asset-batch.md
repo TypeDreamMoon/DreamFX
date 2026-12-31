@@ -60,5 +60,5 @@ A failed save or verification stops all later packages. Earlier saves remain in 
 Run the `DreamFX.Native.AssetBatch` automation group in an isolated host.
 
 - `Preview` checks shared dependencies, cycles, duplicates and prospective values without package allocation.
-- `Create` observes native save events to check ordering and the bound parent hash, stale review rejection and replay refusal.
+- `Create` observes native save events to check ordering and the bound parent hash, stale review rejection and replay refusal. It unloads the three fixtures and reads the instance first to verify that Niagara resolves its saved collection reference.
 - `StopAndRecover` edits an external fixture parent from a package-save callback. It checks partial success, preserved dirty data, skipped packages and a separately reviewed recovery.
