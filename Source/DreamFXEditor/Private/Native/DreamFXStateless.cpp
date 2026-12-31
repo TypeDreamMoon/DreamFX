@@ -1,4 +1,5 @@
 #include "Native/DreamFXStateless.h"
+#include "Native/DreamFXStatelessCreate.h"
 
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
@@ -74,7 +75,7 @@ namespace UE::DreamFX::Editor::Stateless
 		}
 		Result->SetObjectField(TEXT("types"), Classes);
 		Result->SetBoolField(TEXT("inspect"), EmitterClass() != nullptr);
-		Result->SetBoolField(TEXT("create"), false);
+		CreationSchema(Result);
 	}
 
 	// The engine's object model lives in Niagara/Internal. Inspect the persistent fields through
@@ -145,7 +146,7 @@ namespace UE::DreamFX::Editor::Stateless
 		}
 	}
 
-	static void DescribeSystem(UNiagaraSystem& System, const FObject& Result)
+	void DescribeSystem(UNiagaraSystem& System, const FObject& Result)
 	{
 		FValues Rows;
 		for (const FNiagaraEmitterHandle& Handle : System.GetEmitterHandles())
@@ -220,6 +221,10 @@ bool UE::DreamFX::Editor::RunStatelessAction(const TSharedRef<FJsonObject>& Requ
 	Request->TryGetStringField(TEXT("operation"), Operation);
 	if (Operation == TEXT("schema")) { Stateless::Schema(Result); return true; }
 	if (Operation == TEXT("inspect")) { return Stateless::Inspect(Request, Result, Error); }
+	if (Operation == TEXT("create") || Operation == TEXT("validate"))
+	{
+		return Stateless::Create(Request, Result, Operation == TEXT("create"), Error);
+	}
 	Error = TEXT("Unknown stateless operation.");
 	return false;
 }

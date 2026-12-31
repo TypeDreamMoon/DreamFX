@@ -24,3 +24,61 @@ Missing or malformed native members are listed in the row's `gaps`. A successful
 does not establish that a source can rebuild the system or that it renders.
 
 Run `DreamFX.Native.Stateless.Discovery` to check schema discovery and the missing-target guard.
+
+## Build a mixed spark system
+
+The UE 5.8 external-edit backend exposes `schema.example`, a complete parameter set for one
+standard CPU emitter named Core and one lightweight sprite emitter named Sparks.
+Use the returned object as `spec`. Set `operation` to `validate` to build and compile a transient system.
+Set it to `create` and provide a fresh package name to persist a validated copy. For example,
+
+```json
+{
+  "action": "stateless",
+  "operation": "create",
+  "target": "/Game/DreamFXStateless/NS_S08",
+  "spec": {
+    "duration": {"mode":"UniformConstant", "values":[1.5]},
+    "rate": {"mode":"UniformRange", "values":[12,20]},
+    "burst": {"mode":"UniformConstant", "values":[8]},
+    "lifetime": {"mode":"UniformRange", "values":[0.35,0.7]},
+    "size": {"mode":"UniformRange", "values":[2,5]},
+    "velocity": {"mode":"NonUniformRange", "values":[-65,-65,40,65,65,120]},
+    "color": {"mode":"NonUniformConstant", "values":[1,0.5,0.125,1]},
+    "burstTime": 0.125,
+    "qualityMask": -1,
+    "rateEnabled": true,
+    "burstEnabled": true,
+    "velocityEnabled": true,
+    "statelessFirst": false
+  }
+}
+```
+
+Use `UniformConstant` or `UniformRange` for the scalar fields. Size and linear RGBA color also
+accept `NonUniformConstant` and `NonUniformRange` for independent components. Velocity requires
+one of those nonuniform modes. Ranges list all minima followed by all maxima. Use these limits
+for this sample.
+
+| Field | Unit and range |
+| --- | --- |
+| duration | 0.1–60 seconds per loop |
+| rate | 0.1–512 particles per second |
+| burst | 1–512 particles, integers |
+| lifetime | 0.01–5 seconds |
+| size | 0.01–100 cm |
+| velocity | −500 to 500 cm/s |
+| color | 0–16 per component |
+
+The burst time is measured from loop start and must precede the shortest loop end.
+At least one spawn must be enabled. The quality mask accepts −1 or a positive signed 32-bit mask.
+`statelessFirst` chooses the order of the two handles. Niagara's default template fixes the module
+order. The sprite uses Niagara's DefaultSpriteMaterial. The returned `asset` path is suitable for
+`inspect` after a fresh load. The compile check covers the system and standard VM scripts.
+Render and compare frames separately on a graphics host.
+
+Creation is limited to new `/Game/DreamFXStateless/NS_<name>` packages. A loaded or saved target
+blocks the operation. Use a new name to try another complete spec. These packages have no source
+ownership stamp. No source changes or per-module edits are supported. Other templates, bindings,
+expressions, curves and unverified engine versions remain read-only. A missing engine capability
+refuses creation with `DFX8017`. Run `DreamFX.Native.Stateless.Validation` for rejection and recovery.
