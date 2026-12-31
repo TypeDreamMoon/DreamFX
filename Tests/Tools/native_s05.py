@@ -76,10 +76,65 @@ def measure(request, outline, scope, budget=BUDGET):
             "revision": revision, "nextOffset": page.get("nextOffset")}
 
 
+def audit_jobs(directory):
+    """Measure final HTTP response bodies before unwrapping the native result."""
+    ids, unique = set(), set()
+
+    def load_pair(stem, action):
+        query = json.loads((directory / f"{stem}.request.json").read_bytes())
+        raw = (directory / f"{stem}.response.json").read_bytes()
+        response = json.loads(raw)
+        reply = response["result"]
+        data = reply["data"]
+        if (response["state"] != "done" or reply["ok"] is not True or data["ok"] is not True
+                or not query["id"] or query["id"] in ids or query["id"] != data["requestId"]
+                or query["action"] != action or data["native"]["scope"] != "/"
+                or query["args"]["source"] != data["native"]["source"]):
+            raise ValueError(f"failed, repeated or mismatched {stem} request")
+        ids.add(query["id"])
+        return query["args"], data["native"], len(raw)
+
+    query, full, size = load_pair("full", "read-scope")
+    if (query.get("scope") != "/" or not full["revision"] or not full["source"].endswith("/NS_S05Child.dfs")
+            or expression() not in full["text"].replace("\r\n", "\n") or full.get("bufferOwned")):
+        raise ValueError("expected a complete S05 child from disk")
+    paths = sorted(directory.glob("outline*.response.json"))
+    if not paths:
+        raise ValueError("missing outline pages")
+    sizes = []
+    total = None
+    for index in range(len(paths)):
+        request, page, length = load_pair(f"outline{index}", "outline")
+        if (page["revision"] != full["revision"] or page["source"] != full["source"]
+                or page["offset"] != len(unique) or request.get("offset", 0) != len(unique)
+                or request.get("budgetBytes", BUDGET) != BUDGET or not page["scopes"]
+                or page.get("bufferOwned") or page.get("dirty") != full.get("dirty")):
+            raise ValueError(f"stale page or inconsistent request at {index}")
+        if total is None:
+            total = page["total"]
+        if type(total) is not int or total < 1 or page["total"] != total:
+            raise ValueError("invalid or unstable scope count")
+        for row in page["scopes"]:
+            if not row["scope"] or not row["revision"] or row["scope"] in unique:
+                raise ValueError("missing or repeated scope")
+            if row["scope"] == "/" and row["revision"] != full["revision"]:
+                raise ValueError("root revision mismatch")
+            unique.add(row["scope"])
+        last = index + 1 == len(paths)
+        if last != ("nextOffset" not in page) or (not last and page["nextOffset"] != len(unique)):
+            raise ValueError("missing or incorrect continuation")
+        sizes.append(length)
+    if len(unique) != total or "/" not in unique:
+        raise ValueError("incomplete scope list")
+    return dict(pageBytes=sizes, readScopeBytes=size, total=total, revision=full["revision"],
+                budget=BUDGET, withinBudget=max(sizes) <= BUDGET)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("generate").add_argument("directory", type=Path)
+    commands.add_parser("jobs").add_argument("directory", type=Path)
     check = commands.add_parser("measure")
     for name in ("request", "outline", "scope"):
         check.add_argument(name, type=Path)
@@ -88,9 +143,11 @@ def main():
     try:
         if args.command == "generate":
             result = generate(args.directory)
+        elif args.command == "jobs":
+            result = audit_jobs(args.directory)
         else:
             result = measure(args.request, args.outline, args.scope, args.budget)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
         parser.error(str(exc))
     print(json.dumps(result, indent=2))
     return 1 if result.get("withinBudget") is False else 0

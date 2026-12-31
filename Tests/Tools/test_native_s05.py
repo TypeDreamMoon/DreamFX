@@ -18,6 +18,29 @@ class SourceTests(unittest.TestCase):
         self.result = s05.generate(self.files)
         self.child = (self.files / "NS_S05Child.dfs").read_text(encoding="utf-8")
 
+    def test_http_budget_includes_the_envelope_and_all_continuations(self):
+        source = "DreamSource/FX/NativeS05/NS_S05Child.dfs"
+        def save(name, args, **values):
+            request = dict(id=name, action="read-scope" if name == "full" else "outline", args=dict(source=source, **args))
+            data = dict(ok=True, requestId=name, native=dict(revision="abc", scope="/", source=source, **values))
+            response = dict(state="done", result=dict(ok=True, data=data))
+            (self.root / f"{name}.request.json").write_text(json.dumps(request), encoding="utf8")
+            (self.root / f"{name}.response.json").write_text(json.dumps(response), encoding="utf8")
+        save("full", {"scope": "/"}, text=self.child)
+        row = dict(scope="/", revision="abc")
+        save("outline0", {}, offset=0, total=2, scopes=[row], nextOffset=1)
+        with self.assertRaises(ValueError):
+            s05.audit_jobs(self.root)
+        save("outline1", {"offset": 1}, offset=1, total=2, scopes=[row])
+        with self.assertRaises(ValueError):
+            s05.audit_jobs(self.root)
+        row["scope"] = "/emitter/A"
+        save("outline1", {"offset": 1}, offset=1, total=2, scopes=[row])
+        self.assertTrue(s05.audit_jobs(self.root)["withinBudget"])
+        path = self.root / "outline1.response.json"
+        path.write_bytes(path.read_bytes().ljust(s05.BUDGET + 1))
+        self.assertFalse(s05.audit_jobs(self.root)["withinBudget"])
+
     def test_reproducible_sources_and_no_overwrite(self):
         self.assertGreater(self.result["hlslBytes"], s05.BUDGET)
         self.assertIn('Parent="NS_S05Parent.dfs"', self.child)
