@@ -6240,7 +6240,8 @@ namespace UE::DreamFX::Editor
 	}
 
 	bool FNiagaraAdapter::WaitAndCollect(UNiagaraSystem* System, bool bIncludingGpuShaders,
-		FCompileStateInfo& OutState, TArray<FString>& OutErrors, bool bStrictGpu, double TimeoutSeconds)
+		FCompileStateInfo& OutState, TArray<FString>& OutErrors, bool bStrictGpu, double TimeoutSeconds,
+		const FCompileValidationReport* BeforeCompile)
 	{
 		FOpTimer OpTimer(TEXT("CompileAndWait"));
 		OutState = FCompileStateInfo();
@@ -6281,6 +6282,11 @@ namespace UE::DreamFX::Editor
 		TArray<FString> StaleScripts;
 		const bool bExecutableCurrent = VerifyCompiledStateCurrent(System, StaleScripts, &Report);
 		Report.Inspect(*System, bIncludingGpuShaders, ECompileCheck::Passed, OutErrors);
+		if (BeforeCompile && BeforeCompile->System == Report.System && BeforeCompile->Target == Report.Target
+			&& (bIncludingGpuShaders || bStrictGpu))
+		{
+			Report.AddedShaderErrors = Report.NewShaderErrors(*BeforeCompile);
+		}
 
 		FNiagaraExternalEditContext Context(System);
 		FNiagaraExt_SystemCompileState State;

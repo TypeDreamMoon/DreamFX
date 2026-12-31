@@ -964,7 +964,7 @@ namespace UE::DreamFX::Editor
 		/** Strict validation additionally requires at least one enabled, current compute ShaderMap. */
 		static bool WaitAndCollect(UNiagaraSystem* System, bool bIncludingGpuShaders,
 			FCompileStateInfo& OutState, TArray<FString>& OutErrors, bool bStrictGpu = false,
-			double TimeoutSeconds = 120.0);
+			double TimeoutSeconds = 120.0, const FCompileValidationReport* BeforeCompile = nullptr);
 
 		/**
 		 * Re-resolves renderer attribute bindings against the compiled emitter. Called by the two

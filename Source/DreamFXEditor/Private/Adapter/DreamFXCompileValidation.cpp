@@ -89,6 +89,20 @@ namespace UE::DreamFX::Editor
 #endif
 		}
 
+		void ReadDiagnostics(const FNiagaraShaderScript& Shader, FGpuScriptCheck& Row)
+		{
+			// Both successful jobs with warnings and failed jobs use GetCompileErrors().
+			// Niagara masks "error" as "err0r" in the stored text. Keep the raw strings.
+			const FNiagaraShaderMap* Map = Shader.GetGameThreadShaderMap();
+			const bool bValid = Map && Map->IsValid();
+			for (const FString& Line : Shader.GetCompileErrors())
+			{
+				const bool bError = !bValid || Line.Contains(TEXT("err0r"))
+					|| Line.Contains(TEXT("error:")) || Line.Contains(TEXT("error X"));
+				(bError ? Row.Errors : Row.Warnings).Add(Line);
+			}
+		}
+
 		void CheckShader(const UNiagaraScript* Script, bool bRendering, FGpuScriptCheck& Row)
 		{
 #if !UE_VERSION_OLDER_THAN(5, 8, 0)
@@ -110,14 +124,7 @@ namespace UE::DreamFX::Editor
 						&& Shader->MatchesScript(GMaxRHIFeatureLevel, GMaxRHIShaderPlatform,
 							Script->GetVMExecutableDataCompilationId());
 				}
-				// Both successful jobs with warnings and failed jobs use GetCompileErrors().
-				// Niagara masks "error" as "err0r" in the stored text. Keep the raw strings.
-				for (const FString& Line : Shader->GetCompileErrors())
-				{
-					const bool bError = !Row.bValid || Line.Contains(TEXT("err0r"))
-						|| Line.Contains(TEXT("error:")) || Line.Contains(TEXT("error X"));
-					(bError ? Row.Errors : Row.Warnings).Add(Line);
-				}
+				ReadDiagnostics(*Shader, Row);
 			}
 			if (!bRendering || !Script || !Script->ShouldCompile(GMaxRHIShaderPlatform))
 			{
@@ -268,6 +275,31 @@ namespace UE::DreamFX::Editor
 		OutErrors.Append(ExecutableErrors);
 	}
 
+	FCompileValidationReport FCompileValidationReport::CaptureShaderErrors(const UNiagaraSystem& InSystem)
+	{
+		FCompileValidationReport Before;
+		Before.System = InSystem.GetPathName();
+		if (FApp::CanEverRender() && !GUsingNullRHI && GDynamicRHI)
+		{
+			Before.Target = LegacyShaderPlatformToShaderFormat(GMaxRHIShaderPlatform).ToString();
+		}
+		for (const FNiagaraEmitterHandle& Handle : InSystem.GetEmitterHandles())
+		{
+			const FVersionedNiagaraEmitterData* Data = Handle.GetEmitterData();
+			if (!Handle.GetIsEnabled() || !CompileValidation::IsGpu(Data)) { continue; }
+			const UNiagaraScript* Script = Data->GetGPUComputeScript();
+			const FNiagaraShaderScript* Shader = Script ? Script->GetRenderThreadScript() : nullptr;
+			if (Shader && !Shader->GetCompileErrors().IsEmpty())
+			{
+				FGpuScriptCheck& Row = Before.GpuScripts.AddDefaulted_GetRef();
+				Row.Emitter = Handle.GetName().ToString();
+				Row.Script = Script->GetPathName();
+				CompileValidation::ReadDiagnostics(*Shader, Row);
+			}
+		}
+		return Before;
+	}
+
 	TArray<FString> FCompileValidationReport::NewShaderErrors(const FCompileValidationReport& Before) const
 	{
 		TArray<FString> Result;
@@ -281,9 +313,17 @@ namespace UE::DreamFX::Editor
 			TArray<FString> Remaining = Previous ? Previous->Errors : TArray<FString>();
 			for (const FString& Error : Row.Errors)
 			{
-				if (Remaining.RemoveSingle(Error) == 0)
+				const int32 Match = Remaining.IndexOfByPredicate([&](const FString& Old)
+				{
+					return Old.Equals(Error, ESearchCase::CaseSensitive);
+				});
+				if (Match == INDEX_NONE)
 				{
 					Result.Add(Row.Emitter + TEXT("/") + Row.Script + TEXT(": ") + Error);
+				}
+				else
+				{
+					Remaining.RemoveAtSwap(Match);
 				}
 			}
 		}
@@ -312,6 +352,10 @@ namespace UE::DreamFX::Editor
 		Json->SetArrayField(TEXT("unreadyMaterials"), JsonStrings(UnreadyMaterials));
 		Json->SetArrayField(TEXT("disabledGpuEmitters"), JsonStrings(DisabledGpuEmitters));
 		Json->SetArrayField(TEXT("executableErrors"), JsonStrings(ExecutableErrors));
+		if (AddedShaderErrors.IsSet())
+		{
+			Json->SetArrayField(TEXT("newShaderErrors"), JsonStrings(AddedShaderErrors.GetValue()));
+		}
 		TArray<TSharedPtr<FJsonValue>> Rows;
 		for (const FGpuScriptCheck& Row : GpuScripts)
 		{

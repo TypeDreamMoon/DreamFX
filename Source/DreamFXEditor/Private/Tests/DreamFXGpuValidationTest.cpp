@@ -88,15 +88,21 @@ bool FDreamFXGpuValidationTest::RunTest(const FString& Parameters)
 	const TArray<FString> Original = Resource->GetCompileErrors();
 	Resource->SetCompileErrors({ TEXT("err0r: DfxOldSymbol") });
 	TestFalse(TEXT("old diagnostic rejects strict mode"), Collect(true));
-	const FCompileValidationReport Before = State.Validation;
+	const FCompileValidationReport Before = FCompileValidationReport::CaptureShaderErrors(*System);
 	Resource->SetCompileErrors({ TEXT("err0r: DfxNewSymbol") });
-	TestFalse(TEXT("replacement rejects strict mode"), Collect(true));
-	const TArray<FString> Added = State.Validation.NewShaderErrors(Before);
+	Errors.Reset();
+	TestFalse(TEXT("replacement rejects strict mode"),
+		FNiagaraAdapter::WaitAndCollect(System, true, State, Errors, true, 120.0, &Before));
+	if (!TestTrue(TEXT("baseline compared"), State.Validation.AddedShaderErrors.IsSet())) { return false; }
+	const TArray<FString>& Added = State.Validation.AddedShaderErrors.GetValue();
 	TestTrue(TEXT("same count, new error includes its owner"), Added.Num() == 1
 		&& Added[0].Contains(TEXT("DfxNewSymbol")) && Added[0].Contains(Script->GetPathName()));
 	const FCompileValidationReport Replaced = State.Validation;
 	TestFalse(TEXT("identical error still fails"), Collect(true));
 	TestTrue(TEXT("repeated diagnostic is unchanged"), State.Validation.NewShaderErrors(Replaced).IsEmpty());
+	Resource->SetCompileErrors({ TEXT("err0r: dfxNewSymbol") });
+	TestFalse(TEXT("case-sensitive HLSL identifier fails"), Collect(true));
+	TestEqual(TEXT("case-only replacement is new"), State.Validation.NewShaderErrors(Replaced).Num(), 1);
 	Resource->SetCompileErrors(Original);
 	TestTrue(TEXT("restored resource passes ordinary check"), Collect(false));
 	TestEqual(TEXT("strict recovery rechecks the actual backend"), Collect(true), bCanCheck);

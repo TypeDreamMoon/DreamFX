@@ -46,9 +46,12 @@ namespace UE::DreamFX::Editor
 		TArray<FString> DisabledGpuEmitters;
 		TArray<FString> ExecutableErrors;
 		TArray<FGpuScriptCheck> GpuScripts;
+		TOptional<TArray<FString>> AddedShaderErrors;
 
 		TSharedRef<FJsonObject> ToJson() const;
 		FString ToString() const;
+
+		static FCompileValidationReport CaptureShaderErrors(const UNiagaraSystem& InSystem);
 
 		/** Multiset difference for the same asset. Repeated diagnostics still fail the gate. */
 		TArray<FString> NewShaderErrors(const FCompileValidationReport& Before) const;
