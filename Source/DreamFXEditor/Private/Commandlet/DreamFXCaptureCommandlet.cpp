@@ -57,6 +57,42 @@ namespace UE::DreamFX::Capture
 		return false;
 	}
 
+	bool CheckCaptureDiagnostics(int32 StartupErrors, int32 StartupWarnings, FJsonObject& Report, FString& Error)
+	{
+		Report.SetNumberField(TEXT("startupErrors"), StartupErrors);
+		TArray<FString> Errors;
+		GWarn->GetErrors(Errors);
+		const int32 Ignored = static_cast<int32>(Algo::CountIf(Errors, UE::DreamFX::Capture::IsDisabledAtlasDiagnostic));
+		Report.SetNumberField(TEXT("ignoredAtlasErrors"), Ignored);
+		if (Ignored > 0)
+		{
+			UE_LOG(LogDreamFXCapture, Warning, TEXT("Excluded %d missing MoonToon atlas error(s) for slots explicitly set to None."), Ignored);
+		}
+		const bool bDisabledOnly = Ignored > 0 && Ignored == Errors.Num();
+		if (Error.IsEmpty() && Errors.Num() > Ignored)
+		{
+			Error = TEXT("Engine errors occurred during startup or capture. Inspect the log.");
+		}
+		// Unreal reports some broken references and material substitutions as warnings.
+		// An image containing a fallback shader is not a valid visual baseline.
+		TArray<FString> Warnings;
+		GWarn->GetWarnings(Warnings);
+		for (int32 Index = StartupWarnings; Error.IsEmpty() && Index < Warnings.Num(); ++Index)
+		{
+			const FString& Warning = Warnings[Index];
+			if (Warning.Contains(TEXT("Default Material will be used"))
+				|| Warning.Contains(TEXT("will use the default material"))
+				|| Warning.Contains(TEXT("Failed to compile Material"))
+				|| Warning.Contains(TEXT("Failed to load"))
+				|| Warning.Contains(TEXT("Failed to find object"))
+				|| Warning.Contains(TEXT("Can't find file")))
+			{
+				Error = TEXT("A dependency failed to load or a material fell back to the default. Inspect the log.");
+			}
+		}
+		return bDisabledOnly;
+	}
+
 	static void Render(UWorld& World, FTextureRenderTargetResource& Target, const FSettings& Settings, int32 Tick)
 	{
 		// A scene capture view disables Niagara GPU updates. Use a regular perspective view
@@ -394,37 +430,7 @@ int32 UDreamFXCaptureCommandlet::Main(const FString& Params)
 		Settings.Describe(*Report);
 		Error = UE::DreamFX::Capture::Run(Settings, Directory, *Report, Frames);
 	}
-	Report->SetNumberField(TEXT("startupErrors"), StartupErrors);
-	TArray<FString> Errors;
-	GWarn->GetErrors(Errors);
-	const int32 Ignored = static_cast<int32>(Algo::CountIf(Errors, UE::DreamFX::Capture::IsDisabledAtlasDiagnostic));
-	Report->SetNumberField(TEXT("ignoredAtlasErrors"), Ignored);
-	if (Ignored > 0)
-	{
-		UE_LOG(LogDreamFXCapture, Warning, TEXT("Excluded %d missing MoonToon atlas error(s) for slots explicitly set to None."), Ignored);
-	}
-	UseCommandletResultAsExitCode = Ignored > 0 && Ignored == Errors.Num();
-	if (Error.IsEmpty() && Errors.Num() > Ignored)
-	{
-		Error = TEXT("Engine errors occurred during startup or capture. Inspect the log.");
-	}
-	// Unreal reports some broken references and material substitutions as warnings.
-	// An image containing a fallback shader is not a valid visual baseline.
-	TArray<FString> Warnings;
-	GWarn->GetWarnings(Warnings);
-	for (int32 Index = StartupWarnings; Error.IsEmpty() && Index < Warnings.Num(); ++Index)
-	{
-		const FString& Warning = Warnings[Index];
-		if (Warning.Contains(TEXT("Default Material will be used"))
-			|| Warning.Contains(TEXT("will use the default material"))
-			|| Warning.Contains(TEXT("Failed to compile Material"))
-			|| Warning.Contains(TEXT("Failed to load"))
-			|| Warning.Contains(TEXT("Failed to find object"))
-			|| Warning.Contains(TEXT("Can't find file")))
-		{
-			Error = TEXT("A dependency failed to load or a material fell back to the default. Inspect the log.");
-		}
-	}
+	UseCommandletResultAsExitCode = UE::DreamFX::Capture::CheckCaptureDiagnostics(StartupErrors, StartupWarnings, *Report, Error);
 	Report->SetBoolField(TEXT("ok"), Error.IsEmpty());
 	Report->SetStringField(TEXT("error"), Error);
 	Report->SetArrayField(TEXT("frames"), Frames);

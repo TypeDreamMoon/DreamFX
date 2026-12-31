@@ -1,6 +1,8 @@
 #include "Commandlet/DreamFXNativeCommandlet.h"
 
 #include "DreamFXModule.h"
+#include "Commandlet/DreamFXCapturePass.h"
+#include "Misc/FeedbackContext.h"
 #include "Dom/JsonObject.h"
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
@@ -24,6 +26,7 @@ UDreamFXNativeCommandlet::UDreamFXNativeCommandlet()
 int32 UDreamFXNativeCommandlet::Main(const FString& Params)
 {
 	using namespace UE::DreamFX::Editor;
+	const int32 StartupErrors = GWarn->GetNumErrors(), StartupWarnings = GWarn->GetNumWarnings();
 	FString Token, Input, Output;
 	int32 InputCount = 0, OutputCount = 0, ApplyCount = 0;
 	const TCHAR* Cursor = *Params;
@@ -79,6 +82,15 @@ int32 UDreamFXNativeCommandlet::Main(const FString& Params)
 	else
 	{
 		bOk = RunNativeAction(Request.ToSharedRef(), Result, Error);
+		if (Action == TEXT("preview") || Action == TEXT("visualDiff") || Action == TEXT("compile"))
+		{
+			UseCommandletResultAsExitCode = UE::DreamFX::Capture::CheckCaptureDiagnostics(StartupErrors, StartupWarnings, *Result, Error);
+			if (bOk && !Error.IsEmpty())
+			{
+				bOk = false;
+				Result->SetStringField(TEXT("verdict"), TEXT("inconclusive"));
+			}
+		}
 	}
 	Reply->SetBoolField(TEXT("ok"), bOk);
 	Reply->SetStringField(TEXT("error"), Error);
