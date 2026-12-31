@@ -5,6 +5,10 @@
 #include "Native/DreamFXGraphs.h"
 #include "DreamFXParser.h"
 #include "Misc/PackageName.h"
+#include "Adapter/DreamFXNiagaraAdapter.h"
+#include "NiagaraEmitter.h"
+#include "NiagaraEmitterHandle.h"
+#include "PackageTools.h"
 #include "Generation/DreamFXGenerator.h"
 #include "Generation/DreamFXGraphSurgeon.h"
 #include "Generation/DreamFXModuleGenerator.h"
@@ -254,6 +258,168 @@ bool FDreamFXScratchRecovery::RunTest(const FString& Parameters)
 	if (!RunGraphAction(Request, Result, Error)) { AddError(Error); return false; }
 	TestFalse(TEXT("transient by default"), Result->GetBoolField(TEXT("saved")));
 	TestNull(TEXT("preview does not allocate target"), FindPackage(nullptr, *Target));
+	return true;
+}
+
+namespace UE::DreamFX::Editor::ScratchTests
+{
+	static bool Unload(FAutomationTestBase& Test, const FString& Asset)
+	{
+		UNiagaraSystem* Loaded = FindObject<UNiagaraSystem>(nullptr, *Asset);
+		if (!Loaded) { Test.AddError(TEXT("No loaded target: ") + Asset); return false; }
+		TArray<UPackage*> Packages = { Loaded->GetOutermost() };
+		FText Error;
+		UPackageTools::UnloadPackages(Packages, Error);
+		CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+		if (FindObject<UNiagaraSystem>(nullptr, *Asset))
+		{
+			Test.AddError(TEXT("Cannot claim a cold reload, target still resident: ") + Asset + TEXT(" ") + Error.ToString());
+			return false;
+		}
+		return true;
+	}
+
+	static bool VerifyNative(FAutomationTestBase& Test, UNiagaraSystem& System)
+	{
+		TArray<FString> Errors;
+		FCompileStateInfo State;
+		if (!FNiagaraAdapter::CompileAndWait(&System, false, State, Errors) || State.bHasErrors || State.bIsStale)
+		{
+			Test.AddError(TEXT("Reloaded container failed to compile. ") + FString::Join(Errors, TEXT(" ")));
+			return false;
+		}
+		if (!Test.TestEqual(TEXT("system-owned Vortex and Gain"), System.ScratchPadScripts.Num(), 2)
+			|| !Test.TestEqual(TEXT("emitter owners"), System.GetEmitterHandles().Num(), 2)) { return false; }
+		TSet<UNiagaraScript*> Scripts;
+		for (UNiagaraScript* Script : System.ScratchPadScripts)
+		{
+			if (!Script || Script->GetOuter() != &System) { Test.AddError(TEXT("Bad system scope.")); return false; }
+			Scripts.Add(Script);
+		}
+		for (const auto& Handle : System.GetEmitterHandles())
+		{
+			const auto* Data = Handle.GetInstance().GetEmitterData();
+			if (!Data || !Data->ScratchPads || Data->ScratchPads->Scripts.Num() != 1)
+			{
+				Test.AddError(TEXT("Missing or extra emitter-private script."));
+				return false;
+			}
+			UNiagaraScript* Script = Data->ScratchPads->Scripts[0];
+			if (!Script || Script->GetOuter() != Data->ScratchPads.Get() || Script->GetName() != TEXT("Vortex"))
+			{
+				Test.AddError(TEXT("Emitter script alias or scope mismatch."));
+				return false;
+			}
+			Scripts.Add(Script);
+		}
+		if (!Test.TestEqual(TEXT("no merged private scopes"), Scripts.Num(), 4)) { return false; }
+		for (UNiagaraScript* Script : Scripts)
+		{
+			auto* Source = Cast<UNiagaraScriptSource>(Script->GetLatestSource());
+			if (!Source || !Source->NodeGraph || Source->NodeGraph->GetOutermost() != System.GetOutermost())
+			{
+				Test.AddError(TEXT("Foreign or missing private graph."));
+				return false;
+			}
+			for (const UEdGraphNode* Node : Source->NodeGraph->Nodes)
+			{
+				if (!Node || Node->GetOuter() != Source->NodeGraph.Get()) { Test.AddError(TEXT("Foreign node.")); return false; }
+				for (const UEdGraphPin* Pin : Node->Pins)
+				{
+					for (const UEdGraphPin* Other : Pin->LinkedTo)
+					{
+						if (!Other || Other->GetOwningNode()->GetOuter() != Node->GetOuter())
+						{
+							Test.AddError(TEXT("Foreign wire."));
+							return false;
+						}
+					}
+				}
+			}
+			Script->RequestCompile(FGuid(), true);
+			const auto Status = Script->GetLastCompileStatus();
+			if ((Status != ENiagaraScriptCompileStatus::NCS_UpToDate && Status != ENiagaraScriptCompileStatus::NCS_UpToDateWithWarnings)
+				|| !Script->AreScriptAndSourceSynchronized())
+			{
+				Test.AddError(TEXT("Stale or failed reloaded private VM: ") + Script->GetPathName());
+				return false;
+			}
+		}
+		return true;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXScratchColdGenerations,
+	"DreamFX.Native.Graphs.FourColdGenerations",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXScratchColdGenerations::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	const auto Module = MakeShared<FJsonObject>();
+	const auto Gain = MakeShared<FJsonObject>();
+	if (!ScratchTests::Vortex(*this, Module) || !ScratchTests::Vortex(*this, Gain, true)) { return false; }
+	const auto A = ScratchTests::Refetch(Module);
+	const auto B = ScratchTests::Refetch(Module);
+	if (!A || !B) { AddError(TEXT("Cannot reparse Vortex.")); return false; }
+	A->SetStringField(TEXT("owner"), TEXT("emitter:Left"));
+	B->SetStringField(TEXT("owner"), TEXT("emitter:Right"));
+	const auto Props = ScratchTests::HlslProperties(B.ToSharedRef());
+	if (!Props) { AddError(TEXT("Missing HLSL.")); return false; }
+	Props->SetStringField(TEXT("CustomHlsl"), Props->GetStringField(TEXT("CustomHlsl")) + TEXT("\n// only Right"));
+	auto Input = ScratchTests::Catalog({ MakeShared<FJsonValueObject>(Module), MakeShared<FJsonValueObject>(Gain),
+		MakeShared<FJsonValueObject>(A), MakeShared<FJsonValueObject>(B) });
+	const FString Prefix = TEXT("/Game/DreamFXAutomation/NS_ScratchCold_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	FString Error, Baseline;
+	for (int32 Round = 1; Round <= 4; ++Round)
+	{
+		const FString Target = Prefix + TEXT("_") + FString::FromInt(Round);
+		auto Request = MakeShared<FJsonObject>();
+		Request->SetStringField(TEXT("action"), TEXT("restoreGraphs"));
+		Request->SetObjectField(TEXT("catalog"), Input);
+		Request->SetStringField(TEXT("target"), Target);
+		Request->SetBoolField(TEXT("save"), true);
+		const auto Result = MakeShared<FJsonObject>();
+		if (!RunGraphAction(Request, Result, Error)) { AddError(Error); return false; }
+		if (!TestTrue(TEXT("new file saved"), Result->GetBoolField(TEXT("saved")) && FPackageName::DoesPackageExist(Target))) { return false; }
+		TestFalse(TEXT("same path cannot be overwritten"), RunGraphAction(Request, MakeShared<FJsonObject>(), Error));
+		const FString Asset = Result->GetStringField(TEXT("asset"));
+		if (!ScratchTests::Unload(*this, Asset)) { return false; }
+		UNiagaraSystem* Reloaded = LoadObject<UNiagaraSystem>(nullptr, *Asset);
+		if (!TestNotNull(TEXT("disk reload"), Reloaded) || !ScratchTests::VerifyNative(*this, *Reloaded)) { return false; }
+		const auto Read = MakeShared<FJsonObject>();
+		if (!ReadScratchGraphs(*Reloaded, Read, Error)) { AddError(Error); return false; }
+		if (!TestTrue(TEXT("catalog clean"), Read->GetArrayField(TEXT("gaps")).IsEmpty())
+			|| !TestEqual(TEXT("four scopes and usages"), Read->GetArrayField(TEXT("graphs")).Num(), 4)) { return false; }
+		const auto& Before = Result->GetArrayField(TEXT("graphs"));
+		const auto& After = Read->GetArrayField(TEXT("graphs"));
+		for (int32 Index = 0; Index < After.Num(); ++Index)
+		{
+			const auto& Row = After[Index]->AsObject();
+			if (!TestTrue(TEXT("no semantic loss"), FJsonValue::CompareEqual(*Before[Index], *After[Index]))) { return false; }
+			if (!TestEqual(TEXT("only right graph was edited"), ScratchTests::Text(Row.ToSharedRef()).Contains(TEXT("only Right")),
+				Row->GetStringField(TEXT("owner")) == TEXT("emitter:Right"))) { return false; }
+		}
+		const auto Lookup = MakeShared<FJsonObject>();
+		Lookup->SetStringField(TEXT("action"), TEXT("readGraph"));
+		Lookup->SetStringField(TEXT("asset"), Asset);
+		Lookup->SetStringField(TEXT("name"), TEXT("Vortex"));
+		const auto Choices = MakeShared<FJsonObject>();
+		TestFalse(TEXT("ambiguous short name"), RunGraphAction(Lookup, Choices, Error));
+		TestEqual(TEXT("three candidates"), Choices->GetArrayField(TEXT("graphs")).Num(), 3);
+		Lookup->SetStringField(TEXT("owner"), TEXT("emitter:Right"));
+		const auto One = MakeShared<FJsonObject>();
+		if (!RunGraphAction(Lookup, One, Error)) { AddError(Error); return false; }
+		TestEqual(TEXT("exact owner"), One->GetArrayField(TEXT("graphs")).Num(), 1);
+		const FString Canonical = ScratchTests::Text(Read);
+		if (Round == 1) { Baseline = Canonical; }
+		if (Canonical != Baseline) { AddError(TEXT("Canonical export drift in generation ") + FString::FromInt(Round)); return false; }
+		if (!ScratchTests::Unload(*this, Asset)) { return false; }
+		const auto Reparsed = ScratchTests::Refetch(Read);
+		if (!Reparsed) { AddError(TEXT("Cold input failed to parse.")); return false; }
+		Input = Reparsed.ToSharedRef();
+		AddInfo(FString::Printf(TEXT("Generation %d: %s, four private scripts, %d canonical characters"), Round, *Asset, Canonical.Len()));
+	}
 	return true;
 }
 

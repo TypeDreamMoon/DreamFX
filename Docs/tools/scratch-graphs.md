@@ -58,3 +58,13 @@ compilation. Invalid input and translation errors create no target package. If s
 itself fails, the error identifies the new in-memory container for inspection.
 `DreamFX.Native.Graphs.CompileRecovery` verifies two translation failures followed
 by a clean transient compile.
+
+## Four-generation regression
+
+`DreamFX.Native.Graphs.FourColdGenerations` makes a Vortex module at system scope,
+same-named modules in Left and Right, plus a Gain dynamic input. It changes only
+Right. Each generation gets a new package, refuses a second write, unloads, verifies
+the object is gone, reloads, recompiles and checks native owners, links and source
+synchronization. The next generation receives reparsed JSON after unloading the last
+target. This is a cold **package** test within one editor process. It does not claim
+a separate process per generation or particle trajectory and image equivalence.
