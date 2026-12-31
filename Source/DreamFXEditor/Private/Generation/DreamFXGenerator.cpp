@@ -5478,6 +5478,21 @@ namespace UE::DreamFX::Editor
 			ReportAdapterErrors(Errors, TEXT("DFX5000"), Document.HeaderLocation, Diagnostics);
 			return Result;
 		}
+		// A regular source owns standard stacks only. Reject before any cache hit, handle
+		// removal or inherited-emitter reset can claim a mixed asset.
+		if (!bCreated && !Options.bVerifyOnly)
+		{
+			for (const FNiagaraEmitterHandle& Handle : System->GetEmitterHandles())
+			{
+				if (Handle.GetEmitterMode() != ENiagaraEmitterMode::Standard)
+				{
+					Diagnostics.Error(TEXT("DFX8017"), Document.HeaderLocation, FString::Printf(
+						TEXT("Cannot rebuild '%s' from a regular system source. Emitter '%s' is not a standard stack. Use the stateless inspector and a new target."),
+						*Result.AssetPath, *Handle.GetName().ToString()));
+					return Result;
+				}
+			}
+		}
 		Result.System = System;
 
 		const bool bUpToDate = FProvenance::IsUpToDate(System, Plan.EffectiveSourceHash)

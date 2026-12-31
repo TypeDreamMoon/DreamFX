@@ -8,6 +8,8 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "DynamicRHI.h"
+#include "DreamFXParser.h"
+#include "Generation/DreamFXGenerator.h"
 #include "Engine/World.h"
 #include "FXSystem.h"
 #include "Misc/App.h"
@@ -243,6 +245,28 @@ bool FDreamFXStatelessReloadTest::RunTest(const FString& Parameters)
 	UNiagaraSystem* After = FindObject<UNiagaraSystem>(nullptr, *Path);
 	if (!TestNotNull(TEXT("cold reload"), After) || !Fixture.TrackReload(After)) { return false; }
 	TestFalse(TEXT("read leaves package clean"), After->GetOutermost()->IsDirty());
+	if (Parameters == TEXT("Constant"))
+	{
+		using namespace UE::DreamFX;
+		FDocument Doc;
+		FDiagnosticSink Sink;
+		const FString Source = FString::Printf(
+			TEXT("System(Name=\"DreamFXStateless/%s\", Root=\"Game\") { Emitter Replacement {} }"), *Fixture.Name);
+		if (!FParser::ParseText(Source, TEXT("MixedCollision.dfs"), Doc, Sink)) { AddError(Sink.FormatAll()); return false; }
+		for (bool bForce : { false, true })
+		{
+			Sink.Reset();
+			FGenerateOptions Options;
+			Options.bForce = bForce;
+			Options.bSave = true;
+			const FGenerateResult Collision = FGenerator::Generate(Doc, Options, Sink);
+			if (!TestFalse(TEXT("normal source cannot take over a mixed asset"), Collision.bSucceeded)) { return false; }
+			TestTrue(TEXT("refusal identifies the incompatible mode"), Sink.FormatAll().Contains(TEXT("DFX8017")));
+			TestNull(TEXT("no mutable target exposed"), Collision.System);
+			TestFalse(TEXT("no dirty package on refusal"), After->GetOutermost()->IsDirty());
+			TestEqual(TEXT("both emitters kept"), After->GetEmitterHandles().Num(), 2);
+		}
+	}
 	TArray<FString> Errors;
 	FCompileStateInfo State;
 	if (!FNiagaraAdapter::CompileAndWait(After, false, State, Errors))
