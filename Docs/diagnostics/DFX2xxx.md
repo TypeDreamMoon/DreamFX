@@ -14,7 +14,7 @@
 Unknown document type '%s'. Expected System, Emitter, Module or DynamicInput.
 ```
 
-**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:2163`
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:2199`
 <!-- generated:end DFX2000 -->
 
 **Cause.** The first word of the file is not one of the four document kinds.
@@ -104,7 +104,7 @@ Expected a value but found %s.
 '#EndRegion' has no matching '#Region'.
 ```
 
-**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:943`
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:944`
 <!-- generated:end DFX2005 -->
 
 **Cause.** `#EndRegion` appeared with no open `#Region`.
@@ -122,7 +122,7 @@ Expected a value but found %s.
 Unknown directive '#%s'. Expected Region or EndRegion.
 ```
 
-**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:953`
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:954`
 <!-- generated:end DFX2006 -->
 
 **Cause.** The only directives are `#Region` and `#EndRegion`.
@@ -140,7 +140,7 @@ Unknown directive '#%s'. Expected Region or EndRegion.
 Expected a version after '@'.
 ```
 
-**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1012`, `Source/DreamFX/Private/Parser/DreamFXParser.cpp:493`, `Source/DreamFX/Private/Parser/DreamFXParser.cpp:514`
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1013`, `Source/DreamFX/Private/Parser/DreamFXParser.cpp:493`, `Source/DreamFX/Private/Parser/DreamFXParser.cpp:514`
 <!-- generated:end DFX2007 -->
 
 **Cause.** `@` introduces an R7 version pin and must be followed by a version.
@@ -158,7 +158,7 @@ Expected a version after '@'.
 Module '%s' was given a positional argument. Module inputs must be written as 'Name = Value'.
 ```
 
-**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1031`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1246`
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1032`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1134`
 <!-- generated:end DFX2008 -->
 
 **Cause.** A module call was given a bare value. Niagara addresses module inputs by name, and the order they appear in the stack UI is not the order they are declared in.
@@ -176,7 +176,7 @@ Module '%s' was given a positional argument. Module inputs must be written as 'N
 '#Region \"%s\"' was never closed with '#EndRegion'.
 ```
 
-**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1106`
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1107`
 <!-- generated:end DFX2010 -->
 
 **Cause.** A `#Region` ran to the end of the block without an `#EndRegion`. Harmless -- regions are text -- but usually means a section was moved and its closer left behind.
@@ -194,7 +194,7 @@ Module '%s' was given a positional argument. Module inputs must be written as 'N
 '%s' is a system-scope stack and must be written at the top level of a .dfs, not inside an emitter.
 ```
 
-**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1312`
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1327`
 <!-- generated:end DFX2013 -->
 
 **Cause.** `SystemSpawn` and `SystemUpdate` belong to the system, not to an emitter (L1).
@@ -212,7 +212,7 @@ Module '%s' was given a positional argument. Module inputs must be written as 'N
 'from' must be followed by a quoted path to a .dfe source file.
 ```
 
-**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1728`
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1762`
 <!-- generated:end DFX2015 -->
 
 **Cause.** `from` takes a quoted path to a `.dfe`.
@@ -230,7 +230,7 @@ Module '%s' was given a positional argument. Module inputs must be written as 'N
 (built at runtime)
 ```
 
-**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1256`
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1259`
 <!-- generated:end DFX2016 -->
 
 **Cause.** A `Defaults = { … }` block contained something other than an assignment. A default says what reading a parameter produces when nothing set it, so a module call has nothing to mean there.
@@ -248,7 +248,7 @@ Module '%s' was given a positional argument. Module inputs must be written as 'N
 A Module or DynamicInput must declare a 'Body = { }' block.
 ```
 
-**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:2061`
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:2097`
 <!-- generated:end DFX2018 -->
 
 **Cause.** A `.dfm` with no `Body` declares inputs and generates a module that does nothing.
@@ -266,7 +266,7 @@ A Module or DynamicInput must declare a 'Body = { }' block.
 Header argument '%s' must be a quoted string.
 ```
 
-**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:2089`, `Source/DreamFX/Private/Parser/DreamFXParser.cpp:2108`, `Source/DreamFX/Private/Parser/DreamFXParser.cpp:2117`, `Source/DreamFX/Private/Parser/DreamFXParser.cpp:2125`
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:2125`, `Source/DreamFX/Private/Parser/DreamFXParser.cpp:2144`, `Source/DreamFX/Private/Parser/DreamFXParser.cpp:2153`, `Source/DreamFX/Private/Parser/DreamFXParser.cpp:2161`
 <!-- generated:end DFX2019 -->
 
 **Cause.** Header arguments (`Name=`, `Root=`) are quoted strings.
@@ -302,7 +302,7 @@ Unknown curve key attribute '%s'. Expected Interp, Tangent, Arrive or Leave.
 File declares '%s' but its extension is '%s'. Rename the file to '%s' or change the declaration.
 ```
 
-**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:2177`
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:2213`
 <!-- generated:end DFX2021 -->
 
 **Cause.** The declared document kind and the file extension disagree.
@@ -320,7 +320,7 @@ File declares '%s' but its extension is '%s'. Rename the file to '%s' or change 
 Unexpected '%s' after the end of the document. A DreamFX file declares exactly one top-level object.
 ```
 
-**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:2206`
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:2242`
 <!-- generated:end DFX2022 -->
 
 **Cause.** Content followed the closing brace of the top-level object. Usually a duplicated block or one brace too few somewhere above.
@@ -338,7 +338,7 @@ Unexpected '%s' after the end of the document. A DreamFX file declares exactly o
 '%s' is a module call, so it cannot be given a type. Types are written only on assignments.
 ```
 
-**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1072`
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1073`
 <!-- generated:end DFX2023 -->
 
 **Cause.** A type was written in front of a module call. Types annotate assignments, where L2 has to know what a new attribute is; a module call's types come from its schema.
@@ -356,7 +356,7 @@ Unexpected '%s' after the end of the document. A DreamFX file declares exactly o
 A Defaults declaration cannot be disabled; defaults are not executed stack nodes.
 ```
 
-**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1250`
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1253`
 <!-- generated:end DFX2024 -->
 
 **Cause.** `disabled` was applied to a declaration inside `Defaults`. Defaults register parameter values; they are not executed stack nodes. Executable stack assignments and module calls do support `disabled`.
@@ -371,10 +371,10 @@ A Defaults declaration cannot be disabled; defaults are not executed stack nodes
 **Message**
 
 ```
-Unknown OnEvent argument '%s'. Expected Source, Event, Mode, SpawnNumber, MaxEventsPerFrame, UpdateAttributeInitialValues, RandomSpawnNumber or MinSpawnNumber.
+OnEvent Id expects one identifier or a quoted nonzero 32-digit GUID.
 ```
 
-**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1470`, `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1478`, `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1493`
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1450`, `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1504`, `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1512`, `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1527`
 <!-- generated:end DFX2025 -->
 
 **Cause.** An `OnEvent(...)` header carries an argument the parser does not know, an argument is missing its value, or a required argument (`Source`, `Event`) was left out entirely.
@@ -400,7 +400,7 @@ OnEvent(Source = Sparks, Event = "LocationEvent", Mode = SpawnedParticles, Spawn
 Unknown Stage argument '%s'. Expected a stage iteration, enabled, dispatch or particle-state option; see the Stage language reference.
 ```
 
-**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1692`, `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1700`
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1726`, `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1734`
 <!-- generated:end DFX2026 -->
 
 **Cause.** A `Stage name(...)` header contains an unknown argument or an argument whose value has the wrong type. Stage options cover iteration, enablement, execution behavior, direct dispatch, thread groups and particle-state filtering.
@@ -418,7 +418,7 @@ Unknown Stage argument '%s'. Expected a stage iteration, enabled, dispatch or pa
 Group(...) takes a quoted name: Group(\"Name\") { ... }.
 ```
 
-**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:841`
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:842`
 <!-- generated:end DFX2027 -->
 
 **Cause.** A `Group(...)` declaration has an unquoted or missing name.
@@ -436,7 +436,7 @@ Group(...) takes a quoted name: Group(\"Name\") { ... }.
 Group(...) requires a non-empty name.
 ```
 
-**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:849`
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:850`
 <!-- generated:end DFX2028 -->
 
 **Cause.** A `Group(...)` declaration uses an empty name.
@@ -454,7 +454,7 @@ Group(...) requires a non-empty name.
 Patch '%s' needs a topology call such as Grid(33, 9) or Tube(65, 17, Copies = 3), followed by its HLSL body in braces.
 ```
 
-**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1780`
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1814`
 <!-- generated:end DFX2030 -->
 
 **Cause.** A `DynamicMesh` block holds `Settings`, `Inputs`, `Renderer`, `Draw` and `Patch` entries and nothing else; a `Patch` is `Patch <Name> = <Topology>(...)` followed by its HLSL body in braces. A second `Draw` block is reported too.

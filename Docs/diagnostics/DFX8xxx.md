@@ -14,7 +14,7 @@
 Cannot decompile a null system.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2321`
+**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2235`
 <!-- generated:end DFX8000 -->
 
 **Cause.** The asset path resolved to nothing, or to something that is not a Niagara System.
@@ -32,7 +32,7 @@ Cannot decompile a null system.
 Could not read emitters: %s
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2518`
+**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2452`
 <!-- generated:end DFX8001 -->
 
 **Cause.** The system's emitters could not be read.
@@ -50,7 +50,7 @@ Could not read emitters: %s
 Skipping emitter '%s': %s
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2547`
+**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2481`
 <!-- generated:end DFX8002 -->
 
 **Cause.** One emitter could not be exported; the rest of the system still was.
@@ -68,7 +68,7 @@ Skipping emitter '%s': %s
 Cannot decompile a null emitter.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2692`
+**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2577`
 <!-- generated:end DFX8003 -->
 
 **Cause.** The Export .dfe entry point was reached with nothing selected, or the selected asset failed to load.
@@ -86,7 +86,7 @@ Cannot decompile a null emitter.
 Could not create a host system to read the emitter through: %s
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2704`
+**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2598`
 <!-- generated:end DFX8004 -->
 
 **Cause.** Reading an emitter needs an owning system: every reader in the Niagara external edit API addresses through one. The throwaway host under `/Temp/DreamFX` could not be created.
@@ -104,7 +104,7 @@ Could not create a host system to read the emitter through: %s
 Could not copy emitter '%s' into a host system: %s
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2731`
+**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2625`
 <!-- generated:end DFX8005 -->
 
 **Cause.** The emitter could not be copied into the host system. Niagara's `AddEmitter` rejected it as a template.
@@ -122,7 +122,7 @@ Could not copy emitter '%s' into a host system: %s
 Could not read emitter '%s': %s
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2752`
+**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2646`
 <!-- generated:end DFX8006 -->
 
 **Cause.** The emitter was copied into the host, but its topology could not be read back.
@@ -200,7 +200,7 @@ Because DFX8010 already ruled out every *known* gap, a mismatch here is a real d
 This file sits in the decompiled output directory but Name=\"%s\" builds '%s', outside the '%s/' namespace. That would overwrite the asset it was exported from. Re-export it, or move the file out of the decompiled tree to keep this name.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4859`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4948`
 <!-- generated:end DFX8013 -->
 
 **Cause.** The file lives under the *Decompiled Output Directory* (`Decompiled/` inside the source directory, `DreamSource/FX/Decompiled`, by default), but its
@@ -231,7 +231,7 @@ yet (DFX8010).
 Emitter '%s' inherits from '%s'. The export flattens the inheritance: the merged stack is carried in full, but the rebuilt emitter no longer follows the parent, so later parent edits will change the original and not the mirror.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:1082`, `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:1681`, `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2178`
+**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:1551`, `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2092`, `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:982`
 <!-- generated:end DFX8014 -->
 
 **Cause.** Export cannot preserve every aspect of the emitter's native inheritance. System `.dfs` export now retains `inherits "<parent asset>" version "<GUID>"` and omits supported content identical to the selected parent version. This warning identifies a remaining limitation: changed stacks or renderer groups are complete overrides; event handlers and stages are snapshots; inherited defaults, handlers or entire renderer/stage groups cannot be removed in source; or a parent association, version or baseline could not be read reliably. It also reports a parent that is no longer an inheritable standalone asset, an invalid parent chain, and unmerged changes on the parent or child. Standalone `.dfe` export still flattens the parent relationship into a snapshot.
@@ -246,10 +246,10 @@ Emitter '%s' inherits from '%s'. The export flattens the inheritance: the merged
 **Message**
 
 ```
-Emitter '%s' carries %d event handler(s) this export cannot represent%s. The rebuilt emitter will receive no events -- an event-spawned emitter comes back permanently empty. The gap header names each handler's source emitter and event.
+(built at runtime)
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:1130`
+**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:1005`, `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:1565`, `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2533`
 <!-- generated:end DFX8015 -->
 
 **Cause.** The emitter carries event handlers the export has no text form for. Event handlers themselves ARE supported --- they export as `OnEvent(...)` blocks --- so this now fires in two narrower cases only:
@@ -270,7 +270,7 @@ Emitter '%s' carries %d event handler(s) this export cannot represent%s. The reb
 Emitter '%s' carries %d simulation stage(s) this export cannot represent (custom stage class or missing script). The gap header names each one.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:1177`
+**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:1047`
 <!-- generated:end DFX8016 -->
 
 **Cause.** The emitter carries a simulation stage the export has no text form for. Ordinary stages
@@ -293,7 +293,7 @@ keep authoring that emitter in the Niagara editor; a rebuilt mirror will not run
 emitter '%s' uses unsupported Lightweight/Stateless mode. Keep this emitter in Niagara; DreamFX cannot rebuild its stateless modules and renderers.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2534`
+**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2468`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5601`
 <!-- generated:end DFX8017 -->
 
 **Cause.** An emitter handle uses Niagara's Lightweight/Stateless mode. DreamFX does not yet represent its stateless modules and renderers. Export records a coverage gap and omits that emitter instead of presenting an empty standard emitter as a complete export. Adopt rejects exports with this gap before rebuilding the asset.
@@ -311,7 +311,7 @@ emitter '%s' uses unsupported Lightweight/Stateless mode. Keep this emitter in N
 '%s' was not saved. Rebuilding would drop %d undeclared fact(s). LossId=%s. %sReview the list above and %s. -Force alone never permits loss.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:437`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:446`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:514`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:538`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:602`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:611`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5063`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5217`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5235`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5302`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5404`
+**Raised by** `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:437`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:446`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:514`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:538`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:602`, `Source/DreamFXEditor/Private/Diff/DreamFXBuildSafetyGate.cpp:611`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5170`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5327`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5368`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5455`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5557`
 <!-- generated:end DFX8018 -->
 
 **Cause.** A rebuild would lose facts on the original asset. The console truncates long values.

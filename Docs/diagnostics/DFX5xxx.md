@@ -14,7 +14,7 @@
 Stack '%s' has no Niagara script usage mapping.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1368`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1256`
 <!-- generated:end DFX5001 -->
 
 **Cause.** A stack kind with no Niagara script usage behind it. Every kind the parser can produce
@@ -35,7 +35,7 @@ was added to the enum without extending `ScriptUsageForStack`.
 This system declares no emitters, so it will produce nothing.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2554`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2473`
 <!-- generated:end DFX5002 -->
 
 **Cause.** A system with no emitters compiles and produces nothing.
@@ -53,7 +53,7 @@ This system declares no emitters, so it will produce nothing.
 '%s' is not declared in this source, so its existing modules are left as-is: %s
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4144`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4198`
 <!-- generated:end DFX5003 -->
 
 **Cause.** Declaring a stack means taking it over; a stack this source never mentions keeps whatever it had. `CreateNiagaraSystem` puts a `SystemState` in `SystemUpdate`, and clearing it wholesale would make every `.dfs` without an explicit `SystemUpdate` produce a system that never runs. Informational so the difference is visible rather than silent.
@@ -71,7 +71,7 @@ This system declares no emitters, so it will produce nothing.
 No Material was set, so the engine default was applied: %s. Write 'Material = \"...\";' to choose your own.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4403`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4478`
 <!-- generated:end DFX5004 -->
 
 **Cause.** A renderer with no `Material` gets the engine default, which is why an untextured effect still draws.
@@ -89,12 +89,12 @@ No Material was set, so the engine default was applied: %s. Write 'Material = \"
 Emitter '%s' has no record in the last build's plan.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4186`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4240`
 <!-- generated:end DFX5015 -->
 
-**Cause.** _Not written yet._
+**Cause.** The previous incremental snapshot has no matching emitter. It cannot identify a safe set of existing stack nodes.
 
-**Fix.** _Not written yet._
+**Fix.** Allow the normal full rebuild fallback. If that fails, verify the emitter alias and review the previous build stamp.
 
 ## DFX5020
 
@@ -107,12 +107,12 @@ Emitter '%s' has no record in the last build's plan.
 The last build of this stack recorded %d module node(s) for %d module(s), so its nodes cannot be addressed.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2999`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2918`
 <!-- generated:end DFX5020 -->
 
-**Cause.** _Not written yet._
+**Cause.** The old plan and its stored node list disagree. An incremental edit cannot unambiguously select modules.
 
-**Fix.** _Not written yet._
+**Fix.** Check the stack in Niagara, preserve unsaved edits and rebuild the reviewed source in full to refresh its plan.
 
 ## DFX5027
 
@@ -125,7 +125,7 @@ The last build of this stack recorded %d module node(s) for %d module(s), so its
 Could not read native parent defaults: %s.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2330`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2409`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2226`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2306`
 <!-- generated:end DFX5027 -->
 
 **Cause.** An explicit default changes a native parent's parameter type, or Niagara could not apply the emitter's declared or inherited defaults.
@@ -140,10 +140,10 @@ Could not read native parent defaults: %s.
 **Message**
 
 ```
-SavePackage failed for '%s'.
+Disk revision changed. Preserve both versions and review before saving. %s
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXModuleGenerator.cpp:1436`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5160`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5337`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5342`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5572`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5784`, `Source/DreamFXEditor/Private/Generation/DreamFXModuleGenerator.cpp:1436`
 <!-- generated:end DFX5030 -->
 
 **Cause.** Writing the package failed -- read-only file, source control lock, or a path the process cannot write.
@@ -158,10 +158,10 @@ SavePackage failed for '%s'.
 **Message**
 
 ```
-Emitter '%s' declares more than one OnEvent block. Only one event handler per emitter is representable; split the extra handlers into their own emitters.
+Missing previous event stack identity or module names.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2479`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4582`
 <!-- generated:end DFX5031 -->
 
 **Cause.** An emitter block declares two or more `OnEvent` blocks.
@@ -181,7 +181,7 @@ DreamFX reaches event stacks through the external edit API's ordinary stack rail
 Emitter '%s' declares two Stage blocks named '%s'. Stages are identified by name; rename one.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2457`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2354`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4662`
 <!-- generated:end DFX5032 -->
 
 **Cause.** One emitter declares two `Stage` blocks with the same name. The write side
@@ -204,7 +204,7 @@ its own.
 Emitter '%s' declares Stage blocks but simulates on the CPU. Simulation stages are a GPU feature: set `SimTarget = GPU` in the emitter's Settings.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4597`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4694`
 <!-- generated:end DFX5033 -->
 
 **Cause.** An emitter declares `Stage` blocks while simulating on the CPU. Simulation stages are a
@@ -226,7 +226,7 @@ emitters cannot compute for themselves), or delete the `Stage` blocks.
 Emitter '%s' uses 'as %s' on two module calls. Node names are unique per emitter; rename one.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2534`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2433`
 <!-- generated:end DFX5034 -->
 
 **Cause.** Two module calls in one emitter carry the same `as <name>` suffix. The suffix names the
@@ -266,7 +266,7 @@ are unique by construction, so this fires on hand-edited sources.
 OnEvent source '%s' is an id no emitter in this system answers to, so this handler never fires. Point it at the emitter that raises the event, or delete the handler.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4506`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4600`
 <!-- generated:end DFX5036 -->
 
 **Cause.** An `OnEvent` header's `Source` is an id no emitter in this system answers to, written the
@@ -316,7 +316,7 @@ The module DreamFX generated for this DynamicMesh did not parse (%s is the text)
 'MaterialParam' is reserved syntax and is not implemented in v1 (plan section 7).
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1790`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1678`
 <!-- generated:end DFX5093 -->
 
 **Cause.** `MaterialParam` is reserved syntax (L8) with no implementation in v1.
@@ -334,7 +334,7 @@ The module DreamFX generated for this DynamicMesh did not parse (%s is the text)
 A template preview requires a standalone system and a synchronous, unsaved build.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5292`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5352`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5445`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:5505`
 <!-- generated:end DFX5097 -->
 
 **Cause.** Only `.dfs` and `.dfm` produce assets. A `.dfe` is merged into its host by copy (R3) and has nothing of its own to generate.
@@ -352,7 +352,7 @@ A template preview requires a standalone system and a synchronous, unsaved build
 Data interface parameter '%s' takes its configuration as a quoted JSON object, the form the decompiler writes.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2108`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1996`
 <!-- generated:end DFX5098 -->
 
 **Cause.** A `DI<T>` user parameter's configuration is a quoted JSON object — the same verbatim form a module's data interface input takes, and the form the exporter writes. Anything else here is a value the applier cannot read. The code also reports under DFX5098 when the configuration was well-formed but the engine refused to apply it, which usually means a property name in the blob no longer exists on that interface class.
@@ -516,10 +516,100 @@ Could not wire the module graph. The Niagara schema rejected a parameter map con
 '%s' references '%s', which does not exist. Create the asset before building (a renderer built against a missing asset renders nothing), or fix the path.
 ```
 
-**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1899`
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:1787`
 <!-- generated:end DFX5109 -->
 
-**Cause.** _Not written yet._
+**Cause.** The renderer references an asset that cannot be resolved in this project.
 
-**Fix.** _Not written yet._
+**Fix.** Check the mount point and object name. Build any dependent material or mesh before the system.
+
+## DFX5200
+
+<!-- generated:begin DFX5200 -->
+**Severity** error
+
+**Message**
+
+```
+Multiple OnEvent blocks in '%s' need distinct nonzero Id values. Check the handler at line %d.
+```
+
+**Raised by** `Source/DreamFX/Private/Parser/DreamFXParser.cpp:1311`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2379`
+<!-- generated:end DFX5200 -->
+
+**Cause.** Two or more handlers on one emitter lack distinct, nonzero identities.
+
+**Fix.** Give each OnEvent block an explicit stable Id. Preserve existing exported IDs when editing an asset.
+
+## DFX5201
+
+<!-- generated:begin DFX5201 -->
+**Severity** error
+
+**Message**
+
+```
+Emitter '%s' cannot receive event '%s' from undeclared emitter '%s'.
+```
+
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2460`
+<!-- generated:end DFX5201 -->
+
+**Cause.** An event names an emitter that does not exist after source composition.
+
+**Fix.** Use the exact final emitter alias. Update event sources when renaming a producer. Export the whole system when the emitter depends on a sibling.
+
+## DFX5202
+
+<!-- generated:begin DFX5202 -->
+**Severity** error
+
+**Message**
+
+```
+Cannot reuse the module order in '%s'. %s
+```
+
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:4404`
+<!-- generated:end DFX5202 -->
+
+**Cause.** The requested module order cannot be applied safely to the current stack. The aliases, scripts, versions or parameter-map links have changed.
+
+**Fix.** Inspect the named call and its connections. Use a distinct alias per call and allow the normal full rebuild fallback when reuse is unavailable.
+
+## DFX5203
+
+<!-- generated:begin DFX5203 -->
+**Severity** error
+
+**Message**
+
+```
+Emitter '%s' contains event '%s' with id %s not owned by this source. Review the original source and export the owning system before replacing its event group.
+```
+
+**Raised by** `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:3370`
+<!-- generated:end DFX5203 -->
+
+**Cause.** Replacing this event group would remove a handler that the source and its previous plan do not own.
+
+**Fix.** Export and review the existing system. Keep the original handler ID on its corresponding declaration. Resolve native changes before attempting the rebuild again.
+
+## DFX5204
+
+<!-- generated:begin DFX5204 -->
+**Severity** error
+
+**Message**
+
+```
+(built at runtime)
+```
+
+**Raised by** `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2254`, `Source/DreamFXEditor/Private/Decompiler/DreamFXDecompiler.cpp:2586`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:2183`, `Source/DreamFXEditor/Private/Generation/DreamFXGenerator.cpp:3322`
+<!-- generated:end DFX5204 -->
+
+**Cause.** An event script or its output graph cannot be matched to a unique usage ID on its owning emitter.
+
+**Fix.** Inspect the named handler, its script and the matching output node in Niagara. Repair missing or duplicate identities before exporting or rebuilding.
 
