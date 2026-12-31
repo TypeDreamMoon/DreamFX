@@ -233,10 +233,22 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 			FString Owner, Name;
 			if (!Pair.Key.RightChop(8).Split(TEXT("/"), &Owner, &Name)) { Error = TEXT("Invalid identity: ") + Pair.Key; return false; }
 			UObject* Outer = OwnerObject(System, Owner);
-			if (!Outer || FindObject<UObject>(Outer, *Name) || Pair.Value->GetOutermost() != GetTransientPackage()
+			auto* OldSystem = Cast<UNiagaraSystem>(Pair.Value->GetOuter());
+			auto* OldContainer = Cast<UNiagaraScratchPadContainer>(Pair.Value->GetOuter());
+			if (!Outer || Outer == Pair.Value->GetOuter() || (!OldSystem && !OldContainer)
+				|| FindObject<UObject>(Outer, *Name) || Pair.Value->GetOutermost() != GetTransientPackage()
 				|| !Pair.Value->Rename(*Name, Outer, REN_DontCreateRedirectors | REN_NonTransactional | REN_DoNotDirty))
 			{
 				Error = TEXT("Missing owner or private script collision: ") + Pair.Key;
+				return false;
+			}
+			// Rename changes the UObject outer, but neither of the old owner's
+			// reflected arrays. Keep a single owner even before the shell is collected.
+			const int32 Removed = OldContainer ? OldContainer->Scripts.Remove(Pair.Value)
+				: OldSystem->ScratchPadScripts.Remove(Pair.Value);
+			if (Removed != 1)
+			{
+				Error = TEXT("Expected one original private script declaration for ") + Pair.Key;
 				return false;
 			}
 			if (auto* Container = Cast<UNiagaraScratchPadContainer>(Outer)) { Container->Scripts.Add(Pair.Value); }
