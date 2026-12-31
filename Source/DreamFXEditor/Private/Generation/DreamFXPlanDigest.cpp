@@ -51,6 +51,7 @@ namespace UE::DreamFX::Editor
 			Object->SetStringField(TEXT("switches"), Stack.Switches);
 			Object->SetArrayField(TEXT("nodes"), ToJsonArray(Stack.NodeNames));
 			Object->SetArrayField(TEXT("bases"), ToJsonArray(Stack.ModuleBases));
+			if (!Stack.AliasedCalls.IsEmpty()) { Object->SetArrayField(TEXT("calls"), ToJsonArray(Stack.AliasedCalls)); }
 			TSharedPtr<FJsonObject> Inputs = MakeShared<FJsonObject>();
 			for (const TPair<FString, FString>& Input : Stack.Inputs)
 			{
@@ -67,6 +68,7 @@ namespace UE::DreamFX::Editor
 			Stack.Switches = GetString(Object, TEXT("switches"));
 			Stack.NodeNames = FromJsonArray(Object, TEXT("nodes"));
 			Stack.ModuleBases = FromJsonArray(Object, TEXT("bases"));
+			Stack.AliasedCalls = FromJsonArray(Object, TEXT("calls"));
 			const TSharedPtr<FJsonObject>* Inputs = nullptr;
 			if (Object.IsValid() && Object->TryGetObjectField(TEXT("inputs"), Inputs))
 			{
@@ -164,6 +166,23 @@ namespace UE::DreamFX::Editor
 				: EStackAction::Keep;
 		}
 
+		bool IsPureReorder(const FStackDigest& Old, const FStackDigest& New)
+		{
+			if (Old.AliasedCalls.Num() < 2 || Old.AliasedCalls.Num() != Old.NodeNames.Num()
+				|| Old.AliasedCalls.Num() != Old.ModuleBases.Num() || New.AliasedCalls.Num() != New.ModuleBases.Num()
+				|| Old.AliasedCalls.Num() != New.AliasedCalls.Num() || Old.AliasedCalls == New.AliasedCalls)
+			{
+				return false;
+			}
+			TSet<FString> Remaining;
+			for (const FString& Key : Old.AliasedCalls) { Remaining.Add(Key); }
+			for (const FString& Key : New.AliasedCalls)
+			{
+				if (!Remaining.Remove(Key)) { return false; }
+			}
+			return Remaining.IsEmpty();
+		}
+
 		bool SameStructure(const FStackDigest& Old, const FStackDigest& New)
 		{
 			return Old.Structure == New.Structure && Old.Switches == New.Switches
@@ -212,7 +231,7 @@ namespace UE::DreamFX::Editor
 
 		/** Decides one set of stacks that share a graph. Returns false if the whole graph must be rebuilt. */
 		bool DecideStacks(const TMap<FString, FStackDigest>& OldStacks, const TMap<FString, FStackDigest>& NewStacks,
-			bool bUndeclaredStacksKeepContents, TMap<FString, FStackChange>& OutChanges, FString& OutWhyWhole)
+			bool bUndeclaredStacksKeepContents, bool bAllowReorder, TMap<FString, FStackChange>& OutChanges, FString& OutWhyWhole)
 		{
 			TSet<FString> Keys;
 			for (const TPair<FString, FStackDigest>& Stack : OldStacks) { Keys.Add(Stack.Key); }
@@ -233,6 +252,10 @@ namespace UE::DreamFX::Editor
 					// The full rebuild leaves an undeclared system stack alone and empties an undeclared
 					// emitter stack, and the incremental build has to do the same.
 					Change.Action = bUndeclaredStacksKeepContents ? EStackAction::Keep : EStackAction::Clear;
+				}
+				else if (bAllowReorder && IsPureReorder(*Old, *New))
+				{
+					Change.Action = EStackAction::Reorder;
 				}
 				else if (!SameStructure(*Old, *New))
 				{
@@ -268,6 +291,7 @@ namespace UE::DreamFX::Editor
 			switch (Action)
 			{
 			case EStackAction::Values:  return TEXT("values");
+			case EStackAction::Reorder: return TEXT("reorder");
 			case EStackAction::Rebuild: return TEXT("rebuild");
 			case EStackAction::Clear:   return TEXT("clear");
 			default:                    return TEXT("keep");
@@ -445,7 +469,7 @@ namespace UE::DreamFX::Editor
 
 		FString WhyWhole;
 		const bool bSystemStacksDecided = DecideStacks(Old.SystemStacks, New.SystemStacks,
-			/*bUndeclaredStacksKeepContents=*/true, OutScope.SystemStacks, WhyWhole);
+			/*bUndeclaredStacksKeepContents=*/true, /*bAllowReorder=*/false, OutScope.SystemStacks, WhyWhole);
 		bool bSystemStackRebuilt = false;
 		for (const TPair<FString, FStackChange>& Stack : OutScope.SystemStacks)
 		{
@@ -493,7 +517,7 @@ namespace UE::DreamFX::Editor
 			if (!bWhole)
 			{
 				if (!DecideStacks(OldEmitter->Stacks, NewEmitter.Stacks, /*bUndeclaredStacksKeepContents=*/false,
-					Change.Stacks, WhyWhole))
+					/*bAllowReorder=*/!bHasParent, Change.Stacks, WhyWhole))
 				{
 					bWhole = true;
 				}

@@ -613,6 +613,18 @@ namespace UE::DreamFX::Editor
 		 */
 		static bool ClearScriptStack(const FStackAddress& ScriptAddress, TArray<FString>& OutErrors);
 
+		struct FModuleMove
+		{
+			FName Name;
+			UNiagaraScript* Script;
+			FGuid PinnedVersion;
+			bool bEnabled;
+		};
+
+		/** Refuse before rewiring if the old chain or any of the named calls cannot be verified. */
+		static bool ReorderModules(const FStackAddress& Address, const TArray<FString>& Previous,
+			const TArray<FModuleMove>& Requested, TArray<FString>& OutErrors);
+
 		/**
 		 * Renames a freshly added module's function call node -- `Output.<node>.<value>` links
 		 * resolve by this name, so a rebuild must land each referenced node on the name the source

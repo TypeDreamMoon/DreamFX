@@ -28,6 +28,9 @@ namespace UE::DreamFX::Editor
 		/** The module asset names, for the node-name collision check across stacks of one graph. */
 		TArray<FString> ModuleBases;
 
+		/** One content fingerprint per explicitly aliased ordinary call in source order. */
+		TArray<FString> AliasedCalls;
+
 		TMap<FString, FString> Inputs;
 	};
 
@@ -90,6 +93,8 @@ namespace UE::DreamFX::Editor
 		Keep,
 		/** Only argument values changed: write those, reset what the source no longer sets. */
 		Values,
+		/** Same complete set of explicitly named calls, only their order differs. */
+		Reorder,
 		/** Clear the stack and build it again from the plan. */
 		Rebuild,
 		/** The source stopped declaring the stack: clear it and leave it empty. */

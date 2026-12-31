@@ -5516,6 +5516,132 @@ namespace UE::DreamFX::Editor
 		}
 	}
 
+	bool FNiagaraAdapter::ReorderModules(const FStackAddress& Address, const TArray<FString>& Previous,
+		const TArray<FModuleMove>& Requested, TArray<FString>& OutErrors)
+	{
+		auto Refuse = [&OutErrors](const FString& Why)
+		{
+			OutErrors.Add(TEXT("Module reorder requires a full rebuild. ") + Why);
+			return false;
+		};
+		ENiagaraScriptUsage Usage;
+		UNiagaraGraph* Graph = GraphForAddress(Address);
+		if (!Graph || Address.EmitterName.IsNone() || Requested.Num() != Previous.Num() || Previous.Num() < 2
+			|| !StackLookup::ScriptUsageFromName(Address.ScriptName, Usage)
+			|| Usage == ENiagaraScriptUsage::ParticleEventScript || Usage == ENiagaraScriptUsage::ParticleSimulationStageScript)
+		{
+			return Refuse(TEXT("Expected a complete ordinary emitter stack."));
+		}
+		UNiagaraNodeOutput* Output = nullptr;
+		for (UEdGraphNode* Node : Graph->Nodes)
+		{
+			UNiagaraNodeOutput* Candidate = Cast<UNiagaraNodeOutput>(Node);
+			if (!Candidate || !UNiagaraScript::IsEquivalentUsage(Candidate->GetUsage(), Usage)) { continue; }
+			if (Output || Candidate->GetUsageId().IsValid()) { return Refuse(TEXT("Ambiguous stack output.")); }
+			Output = Candidate;
+		}
+		if (!Output) { return Refuse(TEXT("Missing stack output.")); }
+		FScriptStackInfo Live;
+		if (!GetScriptStackInfo(Address, Live, OutErrors) || Live.Modules.Num() != Previous.Num())
+		{
+			return Refuse(TEXT("The live call count changed."));
+		}
+
+		// A group is a call and, optionally, the private map-set node containing its
+		// literal overrides. Shared map edges or connected input subgraphs are not
+		// movable here. No links are changed until the entire chain is accounted for.
+		struct FGroup { UEdGraphPin* In; UEdGraphPin* Out; };
+		TMap<FName, FGroup> Groups;
+		auto Upstream = [](UEdGraphPin* Pin) -> UEdGraphPin*
+		{
+			if (!Pin || Pin->LinkedTo.Num() != 1) { return nullptr; }
+			UEdGraphPin* Peer = Pin->LinkedTo[0];
+			return Peer && Peer->LinkedTo.Num() == 1 && Peer->LinkedTo[0] == Pin ? Peer : nullptr;
+		};
+		auto IsLinear = [](UNiagaraNode& Node, UEdGraphPin* In, UEdGraphPin* Out)
+		{
+			if (!In || !Out || Out != FindParameterMapPin(Node, EGPD_Output)) { return false; }
+			for (UEdGraphPin* Pin : Node.Pins)
+			{
+				if (Pin && Pin != In && Pin != Out && !Pin->LinkedTo.IsEmpty()) { return false; }
+			}
+			return true;
+		};
+
+		UEdGraphPin* End = FindParameterMapPin(*Output, EGPD_Input);
+		UEdGraphPin* Cursor = End;
+		for (int32 Index = Previous.Num() - 1; Index >= 0; --Index)
+		{
+			UEdGraphPin* Out = Upstream(Cursor);
+			auto* Call = Out ? Cast<UNiagaraNodeFunctionCall>(Out->GetOwningNode()) : nullptr;
+			const FName Name(*Previous[Index]);
+			const FModuleMove* Target = Requested.FindByPredicate([Name](const FModuleMove& Move) { return Move.Name == Name; });
+			if (!Call || Call->GetGraph() != Graph || !Target || !Target->Script || Groups.Contains(Name)
+				|| Call->GetFunctionName() != Previous[Index] || Call->FunctionScript != Target->Script
+				|| Live.Modules[Index].ModuleName != Name || Live.Modules[Index].bEnabled != Target->bEnabled)
+			{
+				return Refuse(TEXT("The live call or its enabled state no longer matches ") + Previous[Index]);
+			}
+			if (Target->Script->IsVersioningEnabled())
+			{
+				const auto* Latest = Target->Script->GetLatestScriptData();
+				if (!Latest || Call->SelectedScriptVersion != (Target->PinnedVersion.IsValid()
+					? Target->PinnedVersion : Latest->Version.VersionGuid))
+				{
+					return Refuse(TEXT("The script version changed on ") + Previous[Index]);
+				}
+			}
+			UEdGraphPin* In = FindParameterMapPin(*Call, EGPD_Input);
+			if (!IsLinear(*Call, In, Out)) { return Refuse(TEXT("A module has shared or linked inputs.")); }
+			UEdGraphPin* Link = Upstream(In);
+			auto* Overrides = Link ? Cast<UNiagaraNode>(Link->GetOwningNode()) : nullptr;
+			if (Overrides && Overrides->GetClass()->GetFName() == TEXT("NiagaraNodeParameterMapSet"))
+			{
+				In = FindParameterMapPin(*Overrides, EGPD_Input);
+				if (Overrides->GetGraph() != Graph || !IsLinear(*Overrides, In, Link))
+				{
+					return Refuse(TEXT("A module override has shared or linked inputs."));
+				}
+			}
+			Groups.Add(Name, FGroup{ In, Out });
+			Cursor = In;
+		}
+		UEdGraphPin* Start = Upstream(Cursor);
+		if (!Start || !Cast<UNiagaraNodeInput>(Start->GetOwningNode()) || Start->GetOwningNode()->GetGraph() != Graph)
+		{
+			return Refuse(TEXT("The parameter map is not a single private chain."));
+		}
+
+		FEpochGuard Epoch(Address.System);
+		DropSharedContext(Address.System);
+		Address.System->Modify();
+		Graph->Modify();
+		for (const auto& Pair : Groups)
+		{
+			UEdGraphPin* In = Pair.Value.In;
+			In->BreakLinkTo(In->LinkedTo[0]);
+		}
+		End->BreakLinkTo(End->LinkedTo[0]);
+		UEdGraphPin* Tail = Start;
+		for (const FModuleMove& Move : Requested)
+		{
+			const FGroup& Group = Groups.FindChecked(Move.Name);
+			Tail->MakeLinkTo(Group.In);
+			Tail = Group.Out;
+		}
+		Tail->MakeLinkTo(End);
+		Tail = Start;
+		for (const FModuleMove& Move : Requested)
+		{
+			const FGroup& Group = Groups.FindChecked(Move.Name);
+			if (Upstream(Group.In) != Tail) { return Refuse(TEXT("The new module chain did not connect.")); }
+			Tail = Group.Out;
+		}
+		if (Upstream(End) != Tail) { return Refuse(TEXT("The new module chain did not reach its output.")); }
+		Output->MarkNodeRequiresSynchronization(TEXT("DreamFX module order"), true);
+		return true;
+	}
+
 	bool FNiagaraAdapter::AddEventHandler(const FStackAddress& EmitterAddress,
 		const FEventHandlerSpec& Spec, TArray<FString>& OutErrors)
 	{

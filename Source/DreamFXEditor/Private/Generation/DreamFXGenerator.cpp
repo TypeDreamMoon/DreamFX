@@ -3137,12 +3137,18 @@ namespace UE::DreamFX::Editor
 							*DigestValue(Nested.Value, Nested.DynamicInputVersion, Dependencies));
 					}
 				}
+				const bool bNamed = !Module.InstanceName.IsEmpty() && Module.Asset && !Module.bIsSetParameters;
+				FString Call = bNamed ? Entry : FString();
 				Structure.Add(MoveTemp(Entry));
 
 				for (const FPlannedInput& Input : Module.Inputs)
 				{
 					const FString Key = InputDigestKey(Index, Input.Path);
 					const FString Value = DigestValue(Input.Value, Input.DynamicInputVersion, Dependencies);
+					if (bNamed)
+					{
+						Call += TEXT("|") + InputPathString(Input.Path) + TEXT("=") + Value;
+					}
 					if (IsStructuralInput(Input))
 					{
 						Switches.Add(Key + TEXT("=") + Value);
@@ -3152,6 +3158,7 @@ namespace UE::DreamFX::Editor
 						Digest.Inputs.Add(Key, Value);
 					}
 				}
+				if (bNamed) { Digest.AliasedCalls.Add(HashSourceText(Call)); }
 			}
 			Digest.Structure = HashSourceText(FString::Join(Structure, TEXT("\n")));
 			Digest.Switches = HashSourceText(FString::Join(Switches, TEXT("\n")));
@@ -4239,6 +4246,25 @@ namespace UE::DreamFX::Editor
 					}
 
 					const FStackDigest* OldStack = OldEmitter->Stacks.Find(Stack.ScriptName.ToString());
+					FStackDigest Reordered;
+					if (Action == EStackAction::Reorder && OldStack)
+					{
+						TArray<FNiagaraAdapter::FModuleMove> Moves;
+						for (const FPlannedModule& Module : Stack.Modules)
+						{
+							Moves.Add(FNiagaraAdapter::FModuleMove{ FName(*Module.InstanceName), Module.Asset,
+								Module.VersionGuid, !Module.bDisabled });
+							Reordered.NodeNames.Add(Module.InstanceName);
+						}
+						Errors.Reset();
+						if (!FNiagaraAdapter::ReorderModules(EmitterAddress.WithScript(Stack.ScriptName),
+							OldStack->NodeNames, Moves, Errors))
+						{
+							ReportAdapterErrors(Errors, TEXT("DFX5202"), Stack.Location, Diagnostics);
+							return false;
+						}
+						OldStack = &Reordered;
+					}
 					if (OldStack == nullptr || !ApplyKeptStack(EmitterAddress, Stack, *OldStack, ValueWork.Find(Key), Diagnostics,
 						OutModuleLocations, &DeferredSelfRefs, OutDeclared, OutNodeNames.Add(Key), Report))
 					{
