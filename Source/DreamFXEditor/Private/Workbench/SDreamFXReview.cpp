@@ -8,6 +8,7 @@
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Native/DreamFXNativeService.h"
+#include "Native/DreamFXObservation.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #include "Widgets/Input/SMultiLineEditableTextBox.h"
@@ -103,25 +104,7 @@ namespace UE::DreamFX::Editor
 		}
 		Copy->ClearFlags(RF_Public | RF_Standalone);
 		Copy->SetFlags(RF_Transient);
-		FCompileStateInfo State;
-		TArray<FString> Errors;
-		for (int32 Pass = 0; Pass < 2; ++Pass)
-		{
-			FNiagaraAdapter::RequestCompileAsync(Copy.Get(), true);
-			if (!FNiagaraAdapter::WaitAndCollect(Copy.Get(), true, State, Errors, bStrictGpu)) { break; }
-			TArray<FString> Stale;
-			if (FNiagaraAdapter::VerifyCompiledStateCurrent(Copy.Get(), Stale)) { break; }
-			// Give bindings the same second chance to converge as a source build.
-			if (Pass == 1)
-			{
-				State.Validation.bSucceeded = false;
-				State.Validation.CpuVm = ECompileCheck::Failed;
-				Errors.Add(TEXT("Stale after renderer binding refresh: ") + FString::Join(Stale, TEXT(", ")));
-			}
-		}
-		Report = State.Validation.ToJson();
-		Report->SetStringField(TEXT("status"), State.StatusName);
-		Report->SetStringField(TEXT("diagnostics"), FString::Join(Errors, TEXT("\n")));
+		Report = InspectCompile(Copy.Get(), bStrictGpu);
 		Layout();
 	}
 

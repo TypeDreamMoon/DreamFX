@@ -7,6 +7,7 @@
 #include "Native/DreamFXGraphs.h"
 #include "Native/DreamFXNativeScopes.h"
 #include "Native/DreamFXReviewMirror.h"
+#include "Native/DreamFXObservation.h"
 #include "Native/DreamFXScopes.h"
 #include "Native/DreamFXScopeSchema.h"
 #include "Native/DreamFXStandalone.h"
@@ -23,7 +24,7 @@ namespace UE::DreamFX::Editor
 	namespace NativeDispatch
 	{
 		using FHandler = bool (*)(const TSharedRef<FJsonObject>&, const TSharedRef<FJsonObject>&, FString&);
-		enum class EMode { Read, Write, Stateless };
+		enum class EMode { Read, Write, Stateless, Capture };
 		struct FEntry { const TCHAR* Name; FHandler Handler; EMode Mode = EMode::Read; };
 
 		bool Scope(const TSharedRef<FJsonObject>& Request, const TSharedRef<FJsonObject>& Result, FString& Error)
@@ -88,6 +89,9 @@ namespace UE::DreamFX::Editor
 				{ TEXT("outline"), &Scope },
 				{ TEXT("readScope"), &Scope },
 				{ TEXT("schema"), &Scope },
+				{ TEXT("compile"), &RunObservationAction },
+				{ TEXT("preview"), &RunObservationAction, EMode::Capture },
+				{ TEXT("visualDiff"), &RunObservationAction, EMode::Capture },
 				{ TEXT("previewEdit"), &Scope },
 				{ TEXT("applyEdit"), &Scope, EMode::Write },
 				{ TEXT("undoEdit"), &Scope, EMode::Write },
@@ -204,6 +208,11 @@ namespace UE::DreamFX::Editor
 		if (!Request->TryGetStringField(TEXT("action"), Action)) { return true; }
 		const NativeDispatch::FEntry* Entry = NativeDispatch::Find(Action);
 		if (!Entry) { return true; }
+		if (Entry->Mode == NativeDispatch::EMode::Capture)
+		{
+			return Request->HasField(TEXT("saveFrames")) && (!Request->HasTypedField<EJson::Boolean>(TEXT("saveFrames"))
+				|| Request->GetBoolField(TEXT("saveFrames")));
+		}
 		if (Entry->Mode == NativeDispatch::EMode::Stateless)
 		{
 			FString Op;
