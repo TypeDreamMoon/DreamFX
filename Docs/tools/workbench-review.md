@@ -82,4 +82,4 @@ disables realtime for the test viewport, seeks backward and checks both Niagara 
 bright particle pixels. This simulates reduced viewport rendering without changing editor preferences
 or moving focus to another application. The source build test also changes the destination after
 review, introduces an unsaved edit and verifies that a pending bulk batch stays deferred when the
-author builds a different system.
+author builds a different system from **Review** or **Apply to source**.

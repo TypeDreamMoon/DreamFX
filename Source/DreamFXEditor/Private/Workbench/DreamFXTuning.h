@@ -29,6 +29,7 @@ namespace UE::DreamFX::Editor
 
 		int32 CountChanges() const;
 		bool Rewrite(FString& Text, FString& Error) const;
+		/** Recheck the preview baseline, save the literal edits and rebuild just this system. */
 		bool Apply(UNiagaraSystem* System, FString& Backup, FString& Error) const;
 
 		/** One synchronous protected build. Never authorize or drain the file watcher's pending batch. */

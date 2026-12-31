@@ -368,6 +368,8 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 				FString Backup, Error;
 				if (!Session.Apply(Original.Get(), Backup, Error)) { return Fail(Error); }
 				Test.TestTrue(TEXT("backup exists"), FPaths::FileExists(Backup));
+				Test.TestTrue(TEXT("parameter apply rebuilt the reviewed system"), !Original->GetOutermost()->IsDirty()
+					&& Original->GetExposedParameters().GetParameterValue<float>(Size) == 9.f && FSourceWatcher::IsOwnWrite(Session.Source.Path));
 				Test.TestFalse(TEXT("same preview cannot overwrite newer source"), Session.Apply(Original.Get(), Backup, Error));
 			}
 			if (Index == 1 && !CheckReviewedBuild()) { return Fail(TEXT("single-file review build failed")); }
@@ -471,11 +473,11 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 			Test.AddExpectedMessagePlain(TEXT("source file(s) changed at once. Not building automatically"), ELogVerbosity::Display,
 				EAutomationExpectedMessageFlags::Contains, 0);
 			const bool bBuilt = Build();
-			Test.TestTrue(TEXT("explicit build saved only the selected package immediately"), SelectedSaves == 1 && OtherSaves == 0);
+			Test.TestTrue(TEXT("both explicit builds saved only the selected package immediately"), SelectedSaves == 2 && OtherSaves == 0);
 			// A first pass can observe new directory events and restart the debounce interval.
 			FSourceWatcher::FlushPending();
 			FSourceWatcher::FlushPending();
-			return bBuilt && SelectedSaves == 1 && OtherSaves == 0;
+			return bBuilt && SelectedSaves == 2 && OtherSaves == 0;
 		}
 
 		bool CheckReviewedBuild()
@@ -521,14 +523,25 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 			if (!ReplaceFixture(Edited, Session.Source.Text) || !Publish()) { return false; }
 			const FString Other = FDreamFXPaths::GetProjectSourceDirectory() / TEXT("Effects") /
 				(FWorkbenchTemplates::All()[0].Name + TEXT("_") + RunId + TEXT(".dfs"));
-			if (!CheckBuildIsolation(Other, [&]{ return Click(TEXT("BuildSource")) && Shown(TEXT("BuildComplete")); }))
+			const auto Size = FNiagaraVariable(FNiagaraTypeDefinition::GetFloatDef(), TEXT("User.Size"));
+			if (!CheckBuildIsolation(Other, [&]
+			{
+				if (!Click(TEXT("BuildSource")) || !Shown(TEXT("BuildComplete"))
+					|| Original->GetExposedParameters().GetParameterValue<float>(Size) != 9.25f) { return false; }
+				Session.Read(Original.Get());
+				FTuningParameter* Row = Session.Parameters.FindByPredicate([](const FTuningParameter& P) { return P.Name == TEXT("User.Size"); });
+				if (!Row || Row->Value.Num() != 1) { return false; }
+				Row->Value[0] = 9.75;
+				FString Backup;
+				if (!Session.Apply(Original.Get(), Backup, Error)) { Test.AddError(Error); return false; }
+				return FPaths::FileExists(Backup) && FSourceWatcher::IsOwnWrite(Session.Source.Path);
+			}))
 			{
 				const auto Details = StaticCastSharedPtr<SMultiLineEditableTextBox>(Find(Window, TEXT("ScopeDetails"), true));
 				if (Details) { Test.AddError(Details->GetText().ToString()); }
 				return false;
 			}
-			const auto Size = FNiagaraVariable(FNiagaraTypeDefinition::GetFloatDef(), TEXT("User.Size"));
-			return !Package->IsDirty() && Original->GetExposedParameters().GetParameterValue<float>(Size) == 9.25f
+			return !Package->IsDirty() && Original->GetExposedParameters().GetParameterValue<float>(Size) == 9.75f
 				&& Click(TEXT("Reload")) && Click(TEXT("CloseReview"));
 		}
 

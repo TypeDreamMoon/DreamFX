@@ -65,8 +65,9 @@ inherited from another source, an expression or a differing asset default blocks
 Reset that control to apply the remaining ones. A dirty asset, changed source bytes, stale dependency,
 missing baseline or mismatched asset facts also block the write. Resolve the edits and reload.
 
-The previous file is backed up under `Saved/DreamFX/Workbench/`. The workbench then queues a normal
-[source rebuild](incremental-builds.md). Wait for its result and **Reload** to see the built defaults.
+The previous file is backed up under `Saved/DreamFX/Workbench/`. The workbench runs a
+[protected rebuild](build-safety.md) of the reviewed source and waits for its result. Other pending
+files keep their normal watcher policy. **Reload** after a successful save to see the built defaults.
 The backup remains if the build fails. As with other rebuilds, despawn any live level instances first.
 The preview itself uses a transient copy. The editor checks on-disk changes and cannot detect unsaved
 text in an external editor.
