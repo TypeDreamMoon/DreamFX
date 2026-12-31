@@ -17,7 +17,12 @@
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #if !UE_VERSION_OLDER_THAN(5, 8, 0)
+#include "Misc/ScopeExit.h"
+#include "NiagaraModule.h"
 #include "NiagaraShaderCompilationManager.h"
+#include "RenderingThread.h"
+#include "ShaderCompiler.h"
+#include "ShaderCompilerCore.h"
 #endif
 
 namespace UE::DreamFX::Editor
@@ -285,6 +290,94 @@ namespace UE::DreamFX::Editor
 		OutErrors.Append(ExecutableErrors);
 	}
 
+	void FCompileValidationReport::RecoverMissingDiagnostics(UNiagaraSystem& InSystem, double Deadline,
+		TArray<FString>& OutErrors)
+	{
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+		// The system compiler can deliver valid translated HLSL but neither a usable
+		// map nor the original job errors on a repeat compile. Compile the identical
+		// translation on a separate shader resource. Its results are diagnostic only.
+		if (!bStrictGpu || !AllowShaderCompiling() || !GShaderCompilingManager || !FApp::CanEverRender()
+			|| !GDynamicRHI || GUsingNullRHI || !FModuleManager::Get().IsModuleLoaded(TEXT("NiagaraEditor")))
+		{
+			return;
+		}
+
+		for (FGpuScriptCheck& Row : GpuScripts)
+		{
+			if (Row.ShaderMap != ECompileCheck::Failed || !Row.bFinished || Row.bValid || !Row.Errors.IsEmpty()
+				|| Row.Translation != ECompileCheck::Passed || InSystem.HasOutstandingCompilationRequests(false))
+			{
+				continue;
+			}
+
+			const FNiagaraEmitterHandle* Handle = InSystem.GetEmitterHandles().FindByPredicate(
+				[&](const FNiagaraEmitterHandle& Entry) { return Entry.GetName().ToString() == Row.Emitter; });
+			FVersionedNiagaraEmitterData* Data = Handle && Handle->GetIsEnabled() ? Handle->GetEmitterData() : nullptr;
+			UNiagaraScript* Script = CompileValidation::IsGpu(Data) ? Data->GetGPUComputeScript() : nullptr;
+			if (!Script || Script->GetPathName() != Row.Script || !Script->CanBeRunOnGpu()) { continue; }
+			const FNiagaraVMExecutableDataId Id = Script->GetVMExecutableDataCompilationId();
+			const FString Hlsl = Script->GetVMExecutableData().LastHlslTranslationGPU;
+			if (!Id.IsValid() || !Id.BaseScriptCompileHash.IsValid() || Hlsl.IsEmpty()
+				|| Script->GetVMExecutableData().SimulationStageMetaData.IsEmpty()) { continue; }
+			if (FPlatformTime::Seconds() >= Deadline)
+			{
+				Row.DiagnosticRetry = TEXT("TimedOut");
+				continue;
+			}
+
+			FNiagaraShaderScript Probe;
+			ON_SCOPE_EXIT
+			{
+				// The shader queue and enqueued render commands refer to the resource
+				// by address. Neither may outlive this temporary game-thread object.
+				if (!Probe.IsCompilationFinished()) { Probe.CancelCompilation(); }
+				FlushRenderingCommands();
+			};
+			Probe.SetScript(Script, GMaxRHIFeatureLevel, GMaxRHIShaderPlatform, Id.CompilerVersionID,
+				Id.AdditionalDefines, Id.GetAdditionalVariableStrings(), Id.BaseScriptCompileHash,
+				Id.ReferencedCompileHashes, Id.bUsesRapidIterationParams, Script->GetName());
+			Row.DiagnosticRetry = TEXT("NoDiagnostics");
+			if (!Probe.CacheShaders(/*bApplyCompletedShaderMapForRendering=*/false, /*bForceRecompile=*/true,
+				/*bSynchronous=*/false)) { continue; }
+			INiagaraModule::Get().ProcessShaderCompilationQueue();
+			while (!Probe.IsCompilationFinished() && FPlatformTime::Seconds() < Deadline)
+			{
+				GShaderCompilingManager->ProcessAsyncResults(true, false);
+				GNiagaraShaderCompilationManager.ProcessAsyncResults();
+				FPlatformProcess::Sleep(0.001f);
+			}
+			if (!Probe.IsCompilationFinished())
+			{
+				Row.DiagnosticRetry = TEXT("TimedOut");
+				continue;
+			}
+
+			FString CompiledHlsl;
+			Probe.GetScriptHLSLSource(CompiledHlsl);
+			if (!CompiledHlsl.Equals(Hlsl, ESearchCase::CaseSensitive) || Script->GetPathName() != Row.Script
+				|| !Script->GetVMExecutableData().LastHlslTranslationGPU.Equals(Hlsl, ESearchCase::CaseSensitive)
+				|| Script->GetVMExecutableDataCompilationId() != Id || !Script->AreScriptAndSourceSynchronized()
+				|| !Probe.MatchesScript(GMaxRHIFeatureLevel, GMaxRHIShaderPlatform, Id))
+			{
+				Row.DiagnosticRetry = TEXT("Unmatched");
+				continue;
+			}
+			if (Probe.GetGameThreadShaderMap() && Probe.GetGameThreadShaderMap()->IsValid())
+			{
+				Row.DiagnosticRetry = TEXT("NotReproduced");
+				continue;
+			}
+			CompileValidation::ReadDiagnostics(Probe, Row);
+			if (!Row.Errors.IsEmpty())
+			{
+				Row.DiagnosticRetry = TEXT("RecoveredErrors");
+				for (const FString& Error : Row.Errors) { OutErrors.Add(Row.Emitter + TEXT("/") + Row.Script + TEXT(": ") + Error); }
+			}
+		}
+#endif
+	}
+
 	FCompileValidationReport FCompileValidationReport::CaptureShaderErrors(const UNiagaraSystem& InSystem)
 	{
 		FCompileValidationReport Before;
@@ -376,6 +469,7 @@ namespace UE::DreamFX::Editor
 			Item->SetNumberField(TEXT("hlslChars"), Row.HlslChars);
 			Item->SetStringField(TEXT("shaderMap"), CompileValidation::Name(Row.ShaderMap));
 			Item->SetStringField(TEXT("platform"), Row.Platform);
+			Item->SetStringField(TEXT("diagnosticRetry"), Row.DiagnosticRetry);
 			Item->SetBoolField(TEXT("finished"), Row.bFinished);
 			Item->SetBoolField(TEXT("valid"), Row.bValid);
 			Item->SetBoolField(TEXT("complete"), Row.bComplete);

@@ -6254,6 +6254,7 @@ namespace UE::DreamFX::Editor
 		}
 
 		UE_LOG(LogDreamFX, Verbose, TEXT("PHASE WaitForCompilationComplete begin '%s'"), *System->GetName());
+		const double Deadline = FPlatformTime::Seconds() + TimeoutSeconds;
 		const bool bTimedOut = bStrictGpu && !WaitForStrictCompile(*System, TimeoutSeconds);
 		if (!bStrictGpu)
 		{
@@ -6282,6 +6283,10 @@ namespace UE::DreamFX::Editor
 		TArray<FString> StaleScripts;
 		const bool bExecutableCurrent = VerifyCompiledStateCurrent(System, StaleScripts, &Report);
 		Report.Inspect(*System, bIncludingGpuShaders, ECompileCheck::Passed, OutErrors);
+		if (bStrictGpu && bExecutableCurrent && Report.ShaderMap == ECompileCheck::Failed)
+		{
+			Report.RecoverMissingDiagnostics(*System, Deadline, OutErrors);
+		}
 		if (BeforeCompile && BeforeCompile->System == Report.System && BeforeCompile->Target == Report.Target
 			&& (bIncludingGpuShaders || bStrictGpu))
 		{
