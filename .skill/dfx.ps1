@@ -97,6 +97,9 @@ param(
     # Require a current GPU ShaderMap for one .dfs on a D3D12 worker.
     [switch]$StrictGpu,
 
+    # Online-quality D3D12 validation or capture for a native request in a closed project.
+    [switch]$RenderNative,
+
     # Single .dfs build only, after a human reviewed DFX8018's report.
     [string]$AllowLossyRebuild,
 
@@ -271,9 +274,10 @@ if ($StrictGpu) {
 }
 
 $nativeMode = $Command -eq 'native'
+if ($RenderNative -and !$nativeMode) { throw 'Use -RenderNative only with native.' }
 if ($nativeMode) {
     foreach ($key in $PSBoundParameters.Keys) {
-        if ($key -notin 'Command','Target','Out','Apply','Project','Engine','Raw') {
+        if ($key -notin 'Command','Target','Out','Apply','Project','Engine','Raw','RenderNative') {
             throw "Unexpected option -$key for native."
         }
     }
@@ -658,7 +662,7 @@ switch ($Command) {
 }
 
 $arguments += @('-unattended', '-nopause', '-nosplash')
-if ($StrictGpu) {
+if ($StrictGpu -or $RenderNative) {
     $arguments += @('-AllowCommandletRendering', '-RenderOffscreen', '-d3d12')
 } else {
     $arguments += '-nullrhi'

@@ -23,6 +23,10 @@ against the current directory and starts a single Null RHI commandlet with
 `-run=DreamFXNative -RequestFile=<absolute-path> -ResultFile=<absolute-path>`.
 A missing entry point fails the request. There is no automatic retry.
 
+For a graphics request, add `-RenderNative`. It replaces Null RHI with D3D12 and enables
+offscreen commandlet rendering. It does not authorize saving files or editing assets. Use
+an active graphics session on a machine with a supported GPU.
+
 ## Write permission
 
 Each invocation defaults to read-only. Only add `-Apply` for an explicitly authorized write.

@@ -137,6 +137,12 @@ try {
     foreach ($flag in '-run=DreamFXNative',"-RequestFile=$request","-ResultFile=$result",'-nullrhi') {
         Assert-Check ($state.arguments -contains $flag) "Missing argument $flag"
     }
+    Test-Invocation @('native',$request,'-Out',(Join-Path $fixture 'graphics.json'),'-RenderNative')
+    foreach ($flag in '-AllowCommandletRendering','-RenderOffscreen','-d3d12') {
+        Assert-Check ($state.arguments -contains $flag) "Missing native rendering flag $flag"
+    }
+    Assert-Check ($state.arguments -notcontains '-nullrhi' -and $state.arguments -notcontains '-NativeApply') 'Rendering changed permissions or selected NullRHI'
+    Test-Invocation @('build',$source,'-RenderNative') -ErrorText 'only with native'
     Test-Invocation ($native + '-Apply') -ErrorText 'Choose a new result'
     Assert-Check ($state.calls -eq 0) 'Existing output reached the commandlet'
     foreach ($reply in '', 'bad JSON', '{"ok":"true","result":{}}', '{"ok":false,"ok":true,"result":{}}',

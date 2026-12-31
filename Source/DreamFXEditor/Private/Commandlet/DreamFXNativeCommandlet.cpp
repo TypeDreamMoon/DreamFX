@@ -13,7 +13,8 @@
 
 UDreamFXNativeCommandlet::UDreamFXNativeCommandlet()
 {
-	IsClient = false;
+	// Rendering still requires an explicit graphics RHI and -AllowCommandletRendering.
+	IsClient = true;
 	IsServer = false;
 	IsEditor = true;
 	LogToConsole = true;
