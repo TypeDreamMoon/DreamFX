@@ -17,6 +17,7 @@
 #include "Generation/DreamFXGraphSurgeon.h"
 #include "Generation/DreamFXModuleGenerator.h"
 #include "EdGraph/EdGraphPin.h"
+#include "EdGraphNode_Comment.h"
 #include "NiagaraGraph.h"
 #include "NiagaraNodeCustomHlsl.h"
 #include "NiagaraNodeInput.h"
@@ -200,6 +201,27 @@ bool FDreamFXRestoreScratchVortex::RunTest(const FString& Parameters)
 		}
 	}
 	TestEqual(TEXT("native wires agree"), Inputs, Original->GetIntegerField(TEXT("edgeCount")));
+	FGraphNodeCreator<UEdGraphNode_Comment> CommentCreator(Graph);
+	auto* Comment = CommentCreator.CreateNode();
+	CommentCreator.Finalize();
+	Comment->NodeComment = TEXT("Vortex note");
+	Comment->NodeWidth = 430;
+	Comment->NodeHeight = 240;
+	Comment->FontSize = 21;
+	const auto Layout = MakeShared<FJsonObject>();
+	if (!ReadScratchGraphs(*System, Layout, Error, false, true)) { AddError(Error); return false; }
+	const auto LayoutDocument = Layout->GetArrayField(TEXT("graphs"))[0]->AsObject().ToSharedRef();
+	TestEqual(TEXT("comment excluded from revision"), LayoutDocument->GetStringField(TEXT("revision")),
+		Original->GetStringField(TEXT("revision")));
+	auto* Copy = NewObject<UNiagaraScript>();
+	FGCObjectScopeGuard CopyGuard(Copy);
+	if (!RestoreScriptGraph(*Copy, LayoutDocument, Error)) { AddError(Error); return false; }
+	const auto* CopySource = Cast<UNiagaraScriptSource>(Copy->GetLatestSource());
+	const auto* RestoredComment = CopySource && CopySource->NodeGraph
+		? Cast<UEdGraphNode_Comment>(CopySource->NodeGraph->Nodes.Last()) : nullptr;
+	if (!TestNotNull(TEXT("restored comment box"), RestoredComment)) { return false; }
+	TestEqual(TEXT("comment style"), RestoredComment->FontSize, 21);
+	TestEqual(TEXT("comment text"), RestoredComment->NodeComment, FString(TEXT("Vortex note")));
 	auto* Existing = DuplicateObject<UNiagaraScript>(Candidate, System, TEXT("PreviousExtraction"));
 	if (!Existing || !CompareMaterializedScript(*Candidate, *Existing, Error)) { AddError(Error); return false; }
 	auto Surgeon = FGraphSurgeon::Create(Error);

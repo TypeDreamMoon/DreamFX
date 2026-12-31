@@ -1,6 +1,7 @@
 #include "Native/DreamFXGraphsInternal.h"
 
 #include "EdGraph/EdGraphPin.h"
+#include "EdGraphNode_Comment.h"
 #include "EdGraphSchema_Niagara.h"
 #include "Generation/DreamFXGraphSurgeon.h"
 #include "NiagaraGraph.h"
@@ -584,6 +585,40 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 				Graph->Nodes[I]->NodePosX = X;
 				Graph->Nodes[I]->NodePosY = Y;
 				Graph->Nodes[I]->NodeComment = Comment;
+			}
+		}
+		const FArray* Comments = nullptr;
+		if (Document->HasField(TEXT("comments")))
+		{
+			if (!Document->TryGetArrayField(TEXT("comments"), Comments) || Comments->Num() > 1024)
+			{
+				return Fail(TEXT("Invalid comment layout."));
+			}
+			for (const auto& Record : *Comments)
+			{
+				int32 X = 0, Y = 0, Width = 0, Height = 0;
+				FString Text;
+				const TSharedPtr<FJsonObject>* Style = nullptr;
+				if (!Record || Record->Type != EJson::Object || !Record->AsObject()->TryGetStringField(TEXT("comment"), Text)
+					|| !Record->AsObject()->TryGetNumberField(TEXT("x"), X) || !Record->AsObject()->TryGetNumberField(TEXT("y"), Y)
+					|| !Record->AsObject()->TryGetNumberField(TEXT("width"), Width) || !Record->AsObject()->TryGetNumberField(TEXT("height"), Height)
+					|| Width < 0 || Height < 0 || !Record->AsObject()->TryGetObjectField(TEXT("style"), Style))
+				{
+					return Fail(TEXT("Invalid comment box."));
+				}
+				auto* Box = NewObject<UEdGraphNode_Comment>(Graph, NAME_None, RF_Transactional);
+				Graph->AddNode(Box, false, false);
+				Box->CreateNewGuid();
+				Box->PostPlacedNewNode();
+				Box->NodePosX = X;
+				Box->NodePosY = Y;
+				Box->NodeWidth = Width;
+				Box->NodeHeight = Height;
+				Box->NodeComment = Text;
+				if (!Fields(*Box->GetClass(), Box, Style->ToSharedRef()) || Box->FontSize < 1 || Box->FontSize > 1000)
+				{
+					return Fail(TEXT("Invalid comment style."));
+				}
 			}
 		}
 		Graph->NotifyGraphChanged();

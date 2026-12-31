@@ -2,6 +2,7 @@
 
 #include "Native/DreamFXGraphsInternal.h"
 #include "EdGraph/EdGraphPin.h"
+#include "EdGraphNode_Comment.h"
 #include "Misc/PackageName.h"
 #include "Misc/SecureHash.h"
 #include "NiagaraEmitter.h"
@@ -254,7 +255,24 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		Semantic->SetArrayField(TEXT("nodes"), NodeRows);
 		Result->SetNumberField(TEXT("nodeCount"), NodeRows.Num());
 		Result->SetNumberField(TEXT("edgeCount"), Edges);
-		if (bLayout) { Result->SetArrayField(TEXT("layout"), Layout); }
+		if (bLayout)
+		{
+			Result->SetArrayField(TEXT("layout"), Layout);
+			FArray Comments;
+			for (const UEdGraphNode* Node : Graph.Nodes)
+			{
+				if (!Node || Node->GetClass() != UEdGraphNode_Comment::StaticClass()) { continue; }
+				const FObject Box = MakeShared<FJsonObject>();
+				Box->SetStringField(TEXT("comment"), Node->NodeComment);
+				Box->SetNumberField(TEXT("x"), Node->GetNodePosX());
+				Box->SetNumberField(TEXT("y"), Node->GetNodePosY());
+				Box->SetNumberField(TEXT("width"), Node->GetWidth());
+				Box->SetNumberField(TEXT("height"), Node->GetHeight());
+				Box->SetObjectField(TEXT("style"), Context.Fields(*Node->GetClass(), Node));
+				Comments.Add(Json(Box));
+			}
+			Result->SetArrayField(TEXT("comments"), Comments);
+		}
 	}
 
 	static void Finish(const FObject& Result, const FObject& Semantic, const FReadContext& Context, bool bOutline)

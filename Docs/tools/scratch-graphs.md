@@ -202,3 +202,7 @@ Restoration resolves ordinary pin and variable types against the running Niagara
 type registry. Loading a UObject with the same path does not establish that it is
 a valid Niagara type. Malformed enum and dynamic-add pins are rejected before
 Niagara can substitute another type.
+
+With `layout: true`, standalone comment boxes travel in `comments` alongside
+the per-node layout. Bounds, text and style are restored outside the semantic
+graph. Moving a note or changing its type size leaves graph revisions unchanged.
