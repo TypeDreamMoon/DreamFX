@@ -178,7 +178,7 @@ namespace UE::DreamFX::Editor::Stateless
 			Error = TEXT("DFX8017: A change must supply the entire spark spec.");
 			return false;
 		}
-		const auto Next = Proposed ? (*Proposed)->ToSharedRef() : Before.ToSharedRef();
+		const auto Next = Proposed ? Proposed->ToSharedRef() : Before.ToSharedRef();
 		const FString Review = HashSourceText(Revision + TEXT("\n") + Target + TEXT("\n") + PrintSpec(Next));
 		FString Supplied;
 		if (bSave && (!Request->TryGetStringField(TEXT("review"), Supplied) || Supplied != Review))
