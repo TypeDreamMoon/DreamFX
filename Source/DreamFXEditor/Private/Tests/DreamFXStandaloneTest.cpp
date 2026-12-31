@@ -5,6 +5,9 @@
 #include "Dom/JsonObject.h"
 #include "DreamFXParser.h"
 #include "EdGraph/EdGraphPin.h"
+#include "EdGraph/EdGraphSchema.h"
+#include "Native/DreamFXGraphs.h"
+#include "UObject/StrongObjectPtr.h"
 #include "Generation/DreamFXGenerator.h"
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
@@ -338,6 +341,65 @@ bool FDreamFXStandaloneSourceTest::RunTest(const FString& Parameters)
 	const FVersionedNiagaraEmitterData* Data = System->GetEmitterHandles()[0].GetEmitterData();
 	TestTrue(TEXT("copy preserves source setting without inheritance"), Data && Data->bLocalSpace && !Data->GetParent().Emitter);
 	return Fixture.Fresh(Package);
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXStandaloneGraphTest, "DreamFX.Native.Standalone.FunctionGraph",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXStandaloneGraphTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	using namespace UE::DreamFX::Editor::StandaloneTests;
+	FFixture Fixture(*this);
+	const FString Package = Fixture.Root / TEXT("NF_Identity");
+	const FGuid Version = FGuid::NewGuid();
+	TSharedRef<FJsonObject> Document = MakeShared<FJsonObject>();
+	FString Error;
+	{
+		TStrongObjectPtr<UNiagaraScript> Script(NewObject<UNiagaraScript>());
+		Script->Usage = ENiagaraScriptUsage::Function;
+		Script->CheckVersionDataAvailable();
+		auto* Source = NewObject<UNiagaraScriptSource>(Script.Get());
+		auto* Graph = NewObject<UNiagaraGraph>(Source);
+		Source->NodeGraph = Graph;
+		FGraphNodeCreator<UNiagaraNodeInput> InputCreator(*Graph);
+		auto* Input = InputCreator.CreateNode();
+		Input->Usage = ENiagaraInputNodeUsage::Parameter;
+		Input->Input = FNiagaraVariable(FNiagaraTypeDefinition::GetFloatDef(), TEXT("Value"));
+		Input->Input.AllocateData();
+		InputCreator.Finalize();
+		FGraphNodeCreator<UNiagaraNodeOutput> OutputCreator(*Graph);
+		auto* Output = OutputCreator.CreateNode();
+		Output->SetUsage(ENiagaraScriptUsage::Function);
+		Output->Outputs.Add(FNiagaraVariable(FNiagaraTypeDefinition::GetFloatDef(), TEXT("Result")));
+		OutputCreator.Finalize();
+		if (!TestTrue(TEXT("identity link"), Graph->GetSchema()->TryCreateConnection(Input->GetOutputPin(0),
+			Output->GetInputPin(0)))) { return false; }
+		Graph->NotifyGraphChanged();
+		Script->SetLatestSource(Source);
+		if (!ReadScriptGraph(*Script, TEXT("standalone"), Document, Error)) { AddError(Error); return false; }
+	}
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	const auto Declaration = MakeShared<FJsonObject>();
+	Declaration->SetObjectField(TEXT("scriptGraph"), Document);
+	Document->SetStringField(TEXT("owner"), TEXT("emitter:Wrong"));
+	if (!Fixture.Create(Package, TEXT("Function"), Version, Declaration, TEXT("standalone Function graph"))) { return false; }
+	Document->SetStringField(TEXT("owner"), TEXT("standalone"));
+	Declaration->SetStringField(TEXT("operation"), TEXT("Add"));
+	if (!Fixture.Create(Package, TEXT("Function"), Version, Declaration, TEXT("operation"))) { return false; }
+	Declaration->RemoveField(TEXT("operation"));
+	if (!Fixture.Create(Package, TEXT("Function"), Version, Declaration)
+		|| !Fixture.DropAll() || !Fixture.Read(Package, TEXT("Function"), Version)) { return false; }
+
+	UNiagaraScript* Reloaded = FindObject<UNiagaraScript>(nullptr, *ObjectPath(Package));
+	if (!TestNotNull(TEXT("restored function loaded"), Reloaded)) { return false; }
+	const auto Actual = MakeShared<FJsonObject>();
+	if (!ReadScriptGraph(*Reloaded, TEXT("standalone"), Actual, Error)) { AddError(Error); return false; }
+	TestEqual(TEXT("same semantic graph after saving and reloading"), Actual->GetStringField(TEXT("revision")),
+		Document->GetStringField(TEXT("revision")));
+	TestEqual(TEXT("exactly two nodes"), Actual->GetIntegerField(TEXT("nodeCount")), 2);
+	TestEqual(TEXT("one wire"), Actual->GetIntegerField(TEXT("edgeCount")), 1);
+	return true;
 }
 
 #endif

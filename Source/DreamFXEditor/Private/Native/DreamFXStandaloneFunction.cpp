@@ -2,6 +2,7 @@
 
 #include "DreamFXTypes.h"
 #include "EdGraph/EdGraphSchema.h"
+#include "Native/DreamFXGraphs.h"
 #include "NiagaraGraph.h"
 #include "NiagaraNodeInput.h"
 #include "NiagaraNodeOp.h"
@@ -26,8 +27,71 @@ namespace UE::DreamFX::Editor::Standalone
 		{ TEXT("Multiply"), TEXT("Numeric::Mul") }
 	};
 
+	// The standalone graph form is closed over native types. Reject private tokens and
+	// content paths before decoding, including nested node, variable and pin metadata.
+	static bool LocalGraph(const TSharedPtr<FJsonValue>& Value, int32 Depth = 0)
+	{
+		if (!Value || Depth > 64) { return false; }
+		if (Value->Type == EJson::Object)
+		{
+			for (const auto& Pair : Value->AsObject()->Values)
+			{
+				if (!LocalGraph(Pair.Value, Depth + 1)) { return false; }
+			}
+		}
+		else if (Value->Type == EJson::Array)
+		{
+			for (const auto& Item : Value->AsArray())
+			{
+				if (!LocalGraph(Item, Depth + 1)) { return false; }
+			}
+		}
+		else if (Value->Type == EJson::String)
+		{
+			const FString Text = Value->AsString().TrimStartAndEnd();
+			if (Text.StartsWith(TEXT("private:")) || (Text.StartsWith(TEXT("/"))
+				&& !Text.StartsWith(TEXT("/Script/")) && !Text.StartsWith(TEXT("//"))
+				&& !Text.StartsWith(TEXT("/*")))) { return false; }
+		}
+		return true;
+	}
+
+	static bool BuildGraph(const FJsonObject& Declaration, FBuild& Build, FString& Error)
+	{
+		if (!CheckKeys(Declaration, {TEXT("scriptGraph")}, Error)) { return false; }
+		const TSharedPtr<FJsonObject>* Document = nullptr;
+		FString Owner, Usage;
+		bool bRestorable = false;
+		if (!Declaration.TryGetObjectField(TEXT("scriptGraph"), Document) || !Document || !Document->IsValid()
+			|| !(*Document)->TryGetStringField(TEXT("owner"), Owner) || Owner != TEXT("standalone")
+			|| !(*Document)->TryGetStringField(TEXT("usage"), Usage) || Usage != TEXT("Function")
+			|| !(*Document)->TryGetBoolField(TEXT("canRestore"), bRestorable) || !bRestorable
+			|| !LocalGraph((*Document)->TryGetField(TEXT("graph"))))
+		{
+			Error = TEXT("Expected a complete self-contained standalone Function graph without private or external references.");
+			return false;
+		}
+		UNiagaraScript* Script = NewObject<UNiagaraScript>(GetTransientPackage(), NAME_None, RF_Transactional);
+		Build.Candidate.Reset(Script);
+		Script->Usage = ENiagaraScriptUsage::Function;
+		Script->CheckVersionDataAvailable();
+		FVersionedNiagaraScriptData* Data = Script->GetLatestScriptData();
+		if (!Data) { Error = TEXT("No native function version."); return false; }
+		Data->Version.VersionGuid = Build.Version;
+		Script->ExposeVersion(Build.Version);
+		if (!RestoreScriptGraph(*Script, Document->ToSharedRef(), Error)) { return false; }
+
+		// Hash what Niagara actually received. A stale or forged revision in a request
+		// must never stand in for the restored graph.
+		const auto Actual = MakeShared<FJsonObject>();
+		if (!ReadScriptGraph(*Script, TEXT("standalone"), Actual, Error)) { return false; }
+		Build.SourceDigest = Actual->GetStringField(TEXT("revision"));
+		return true;
+	}
+
 	bool BuildFunction(const FJsonObject& Declaration, FBuild& Build, FString& Error)
 	{
+		if (Declaration.HasField(TEXT("scriptGraph"))) { return BuildGraph(Declaration, Build, Error); }
 		if (!CheckKeys(Declaration, {TEXT("operation"), TEXT("type")}, Error)) { return false; }
 		FString Operation;
 		FString Type;
@@ -101,8 +165,9 @@ namespace UE::DreamFX::Editor::Standalone
 		Script->SetLatestSource(Source);
 		Script->RequestCompile(Build.Version, true);
 		const ENiagaraScriptCompileStatus Status = Script->GetLastCompileStatus();
-		if (Status != ENiagaraScriptCompileStatus::NCS_UpToDate
+		if ((Status != ENiagaraScriptCompileStatus::NCS_UpToDate
 			&& Status != ENiagaraScriptCompileStatus::NCS_UpToDateWithWarnings)
+			|| !Script->AreScriptAndSourceSynchronized(Build.Version))
 		{
 			Error = FString::Printf(TEXT("Function compilation did not finish successfully (%d). %s"),
 				static_cast<int32>(Status), *Script->GetVMExecutableData().ErrorMsg);
@@ -140,6 +205,9 @@ namespace UE::DreamFX::Editor::Standalone
 			}
 		}
 		Result->SetArrayField(TEXT("operations"), Ops);
+		const auto Document = MakeShared<FJsonObject>();
+		if (!ReadScriptGraph(*Script, TEXT("standalone"), Document, Error)) { return false; }
+		Result->SetObjectField(TEXT("scriptGraph"), Document);
 		return true;
 	}
 }

@@ -41,7 +41,15 @@ namespace UE::DreamFX::Editor::Standalone
 		// An asset summary is not a lossless source export or a hand-edit baseline.
 		Result->SetBoolField(TEXT("canReplace"), false);
 		Result->SetBoolField(TEXT("canRebuildFromSummary"), false);
-		return Kind == TEXT("Emitter") ? DescribeEmitter(Object, Result, Error) : DescribeFunction(Object, Result, Error);
+		const bool bRead = Kind == TEXT("Emitter")
+			? DescribeEmitter(Object, Result, Error)
+			: DescribeFunction(Object, Result, Error);
+		if (Result->GetBoolField(TEXT("dirty")) != Object->GetOutermost()->IsDirty())
+		{
+			Error = TEXT("The package dirty state changed during inspection: ") + ExpectedPath;
+			return false;
+		}
+		return bRead;
 	}
 
 	static bool Available(const FString& Package, const FString& File, FString& Error)

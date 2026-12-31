@@ -4,6 +4,7 @@
 #include "Generation/DreamFXGenerator.h"
 #include "Misc/PackageName.h"
 #include "Misc/SecureHash.h"
+#include "Native/DreamFXGraphs.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraGraph.h"
 #include "NiagaraNodeFunctionCall.h"
@@ -327,6 +328,9 @@ namespace UE::DreamFX::Editor::Standalone
 		Result->SetNumberField(TEXT("randomSeed"), Data->RandomSeed);
 		Result->SetNumberField(TEXT("renderers"), Data->GetRenderers().Num());
 		Result->SetNumberField(TEXT("nodeCount"), Source->NodeGraph->Nodes.Num());
+		const auto Graph = MakeShared<FJsonObject>();
+		if (!SerializeGraph(*Source->NodeGraph, Graph, Error)) { return false; }
+		Result->SetObjectField(TEXT("stackGraph"), Graph);
 		const FVersionedNiagaraEmitter Parent = Data->GetParent();
 		if (Parent.Emitter)
 		{
