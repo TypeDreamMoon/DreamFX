@@ -43,6 +43,16 @@ source, send both `buffer` (the complete text) and `bufferRevision` on every req
 The Bridge preserves scope addresses, revisions, buffers and structured errors in full.
 Native results leave the build diagnostic table alone.
 
+## Request compiler evidence
+
+A single `build` request takes `sourceFile`, the path to a .dfs file. It can save the
+generated package. To require real GPU validation, include `"strictGpu": true`.
+Strict mode rejects `verify`, batch scope and other file kinds. It requires a rendering
+RHI and at least one enabled GPU emitter. Inspect the response's `compile` object for
+`cpuVm`, `gpuTranslation`, `shaderMap`, `rhi`, `target` and individual script results.
+A missing report or a stage marked `NotRun` provides no evidence for that stage.
+A successful compile still requires a separate frame capture for visual validation.
+
 ## Review and commit one change
 
 1. Read the exact input. Pass its `scope`, `revision`, the same target and a string

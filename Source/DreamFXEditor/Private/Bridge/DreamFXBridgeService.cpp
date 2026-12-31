@@ -1,5 +1,6 @@
 #include "Bridge/DreamFXBridgeService.h"
 
+#include "Adapter/DreamFXCompileValidation.h"
 #include "Database/DreamFXDatabase.h"
 #include "Policies/CondensedJsonPrintPolicy.h"
 #include "DreamFXDiagnostics.h"
@@ -195,7 +196,7 @@ namespace UE::DreamFX::Editor
 			return Result;
 		}
 
-		FActionResult RunGenerate(const FString& SourceFile, bool bVerifyOnly)
+		FActionResult RunGenerate(const FString& SourceFile, bool bVerifyOnly, bool bStrictGpu)
 		{
 			if (SourceFile.IsEmpty() || !FPaths::FileExists(SourceFile))
 			{
@@ -227,7 +228,18 @@ namespace UE::DreamFX::Editor
 				return Result;
 			}
 
+			if (Kind == EDocumentKind::System && !bVerifyOnly)
+			{
+				Options.bStrictGpu = bStrictGpu;
+				Options.CompileReport = MakeShared<FCompileValidationReport>();
+				Options.CompileReport->bStrictGpu = bStrictGpu;
+			}
 			const FGenerateResult Generated = FEditorGeneration::GenerateFromFile(SourceFile, Options, Result.Diagnostics);
+			if (Options.CompileReport)
+			{
+				Result.PayloadField = TEXT("compile");
+				Result.Payload = Options.CompileReport->ToJson();
+			}
 			Result.bOk = Generated.bSucceeded;
 			Result.Message = Generated.bSkipped ? TEXT("Already up to date.")
 				: Generated.bDrifted ? TEXT("The asset has drifted from its source.")
@@ -406,6 +418,10 @@ namespace UE::DreamFX::Editor
 			// request (including unsaved buffers and review identities) to the native service.
 			if (IsNativeAction(Action))
 			{
+				if (Request->HasField(TEXT("strictGpu")))
+				{
+					return Fail(TEXT("strictGpu requires a single .dfs build with a rendering RHI."));
+				}
 				const TSharedRef<FJsonObject> NativeRequest = Request.ToSharedRef();
 				if (Request->HasField(TEXT("nativeApply")) && !Request->HasTypedField<EJson::Boolean>(TEXT("nativeApply")))
 				{
@@ -435,6 +451,21 @@ namespace UE::DreamFX::Editor
 			Request->TryGetStringField(TEXT("sourceFile"), SourceFile);
 			Request->TryGetStringField(TEXT("assetPath"), AssetPath);
 			Request->TryGetStringField(TEXT("scope"), Scope);
+
+			bool bStrictGpu = false;
+			if (Request->HasField(TEXT("strictGpu")))
+			{
+				if (!Request->HasTypedField<EJson::Boolean>(TEXT("strictGpu")))
+				{
+					return Fail(TEXT("strictGpu must be a JSON boolean."));
+				}
+				bStrictGpu = Request->GetBoolField(TEXT("strictGpu"));
+				if (bStrictGpu && (Action != TEXT("build") || Scope == TEXT("all")
+					|| !FPaths::GetExtension(SourceFile).Equals(TEXT("dfs"), ESearchCase::IgnoreCase)))
+				{
+					return Fail(TEXT("strictGpu requires a single .dfs build with a rendering RHI."));
+				}
+			}
 
 			if (Action == TEXT("ping"))
 			{
@@ -466,7 +497,7 @@ namespace UE::DreamFX::Editor
 					return Succeed(FString::Printf(
 						TEXT("Queued %d source file(s); the editor reports the result when the batch drains."), Queued));
 				}
-				return RunGenerate(SourceFile, bVerifyOnly);
+				return RunGenerate(SourceFile, bVerifyOnly, bStrictGpu);
 			}
 
 			if (Action == TEXT("decompile"))

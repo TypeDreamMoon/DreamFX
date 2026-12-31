@@ -94,4 +94,43 @@ bool FDreamFXBridgeNativeRequest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXBridgeGpuRequests,
+	"DreamFX.Bridge.StrictGpu.Requests",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXBridgeGpuRequests::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	const auto Request = MakeShared<FJsonObject>();
+	auto Check = [&](bool bExpected, const FString& Message)
+	{
+		TSharedPtr<FJsonObject> Response;
+		const FString Json = FBridgeService::ExecuteRequest(Request);
+		if (!TestTrue(TEXT("valid JSON response"), FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Response)
+			&& Response.IsValid())) { return; }
+		TestEqual(TEXT("request verdict"), Response->GetBoolField(TEXT("ok")), bExpected);
+		TestTrue(TEXT("explains the verdict"), Response->GetStringField(TEXT("message")).Contains(Message));
+		TestFalse(TEXT("did not claim compiler evidence"), Response->HasField(TEXT("compile")));
+	};
+	Request->SetStringField(TEXT("action"), TEXT("build"));
+	Request->SetStringField(TEXT("strictGpu"), TEXT("true"));
+	Check(false, TEXT("boolean"));
+	Request->SetBoolField(TEXT("strictGpu"), true);
+	Request->SetStringField(TEXT("scope"), TEXT("all"));
+	Check(false, TEXT("single .dfs"));
+	Request->RemoveField(TEXT("scope"));
+	for (const TCHAR* File : {TEXT("module.dfm"), TEXT("emitter.dfe")})
+	{
+		Request->SetStringField(TEXT("sourceFile"), File);
+		Check(false, TEXT("single .dfs"));
+	}
+	Request->SetStringField(TEXT("sourceFile"), TEXT("system.dfs"));
+	Request->SetStringField(TEXT("action"), TEXT("verify"));
+	Check(false, TEXT("single .dfs"));
+	Request->SetStringField(TEXT("action"), TEXT("ping"));
+	Request->RemoveField(TEXT("strictGpu"));
+	Check(true, TEXT("alive"));
+	return true;
+}
+
 #endif
