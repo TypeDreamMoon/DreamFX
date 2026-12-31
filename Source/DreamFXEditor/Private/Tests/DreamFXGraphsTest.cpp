@@ -3,7 +3,10 @@
 #if WITH_AUTOMATION_TESTS
 
 #include "Native/DreamFXGraphs.h"
+#include "DreamFXParser.h"
+#include "Generation/DreamFXGenerator.h"
 #include "Generation/DreamFXGraphSurgeon.h"
+#include "Generation/DreamFXModuleGenerator.h"
 #include "EdGraph/EdGraphPin.h"
 #include "NiagaraGraph.h"
 #include "NiagaraNodeCustomHlsl.h"
@@ -11,6 +14,7 @@
 #include "NiagaraNodeOutput.h"
 #include "NiagaraScript.h"
 #include "NiagaraScriptSource.h"
+#include "NiagaraScriptVariable.h"
 #include "NiagaraSystem.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/GCObjectScopeGuard.h"
@@ -80,6 +84,99 @@ bool FDreamFXReadScratchGraph::RunTest(const FString& Parameters)
 	const auto Duplicate = MakeShared<FJsonObject>();
 	if (!ReadScratchGraphs(*System, Duplicate, Error)) { AddError(Error); return false; }
 	TestEqual(TEXT("duplicate owner reports ambiguity"), Duplicate->GetArrayField(TEXT("gaps")).Num(), 1);
+	return true;
+}
+
+namespace UE::DreamFX::Editor::ScratchTests
+{
+	static bool Vortex(FAutomationTestBase& Test, const TSharedRef<FJsonObject>& Document, bool bDynamic = false)
+	{
+		const FString Name = TEXT("DreamFXAutomation/M_Vortex_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+		const FString Source = FString::Printf(
+			TEXT("%s(Name=\"%s\",Root=\"Game\"){ Settings={Usage=%s;} Inputs={float Strength=2.5;} Body={\n%s\n}}"),
+			bDynamic ? TEXT("DynamicInput") : TEXT("Module"), *Name,
+			bDynamic ? TEXT("DynamicInput; Output=float") : TEXT("[ParticleUpdate]"),
+			bDynamic ? TEXT("return Strength * 2.0;") :
+				TEXT("float3 V = Particles.Velocity;\nParticles.Velocity = V + float3(-V.y, V.x, 0.0) * Strength;"));
+		FDiagnosticSink Diagnostics;
+		FDocument Parsed;
+		if (!FParser::ParseText(Source, TEXT("ScratchVortex.dfm"), Parsed, Diagnostics))
+		{
+			Test.AddError(Diagnostics.FormatAll());
+			return false;
+		}
+		FGenerateOptions Options;
+		Options.bSave = false;
+		const auto Built = FModuleGenerator::Generate(Parsed, Options, Diagnostics);
+		if (!Built.bSucceeded || !Built.Script) { Test.AddError(Diagnostics.FormatAll()); return false; }
+		FString Error;
+		if (!ReadScriptGraph(*Built.Script, TEXT("system"), Document, Error)) { Test.AddError(Error); return false; }
+		if (!Document->GetBoolField(TEXT("canRestore")))
+		{
+			for (const auto& Gap : Document->GetArrayField(TEXT("gaps"))) { Test.AddError(Gap->AsString()); }
+			return false;
+		}
+		Document->SetStringField(TEXT("name"), bDynamic ? TEXT("Gain") : TEXT("Vortex"));
+		return true;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXRestoreScratchVortex,
+	"DreamFX.Native.Graphs.Vortex",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXRestoreScratchVortex::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	FString Error;
+	const auto Original = MakeShared<FJsonObject>();
+	if (!ScratchTests::Vortex(*this, Original)) { return false; }
+	TestEqual(TEXT("Input, MapGet, CustomHlsl, MapSet, Output"), Original->GetIntegerField(TEXT("nodeCount")), 5);
+	const auto& Nodes = Original->GetObjectField(TEXT("graph"))->GetArrayField(TEXT("nodes"));
+	if (Nodes.IsEmpty()) { AddError(TEXT("Vortex is empty.")); return false; }
+	const auto& Root = Nodes[0]->AsObject();
+	TestTrue(TEXT("output starts semantic traversal"), Root->GetStringField(TEXT("class")).EndsWith(TEXT("NiagaraNodeOutput")));
+	const FString OutputClass = Root->GetStringField(TEXT("class"));
+	Root->SetStringField(TEXT("class"), TEXT("/Script/NiagaraEditor.NiagaraNode_UNKNOWN"));
+	TestFalse(TEXT("unknown node blocked"), RestoreScriptGraph(*NewObject<UNiagaraScript>(), Original, Error));
+	TestTrue(TEXT("unknown node located"), Error.Contains(TEXT("n0")));
+	Root->SetStringField(TEXT("class"), OutputClass);
+	const auto& Ports = Root->GetArrayField(TEXT("pins"));
+	if (Ports.IsEmpty()) { AddError(TEXT("Missing output ports.")); return false; }
+	const auto Wire = Ports[0]->AsObject()->GetArrayField(TEXT("links"));
+	Ports[0]->AsObject()->SetArrayField(TEXT("links"), {});
+	TestFalse(TEXT("asymmetric link rejected"), RestoreScriptGraph(*NewObject<UNiagaraScript>(), Original, Error));
+	TestTrue(TEXT("link error is specific"), Error.Contains(TEXT("wire")));
+	Ports[0]->AsObject()->SetArrayField(TEXT("links"), Wire);
+	Original->SetStringField(TEXT("Body"), TEXT("ambiguous"));
+	TestFalse(TEXT("graph and Body are exclusive"), RestoreScriptGraph(*NewObject<UNiagaraScript>(), Original, Error));
+	Original->RemoveField(TEXT("Body"));
+
+	UNiagaraSystem* System = NewObject<UNiagaraSystem>();
+	FGCObjectScopeGuard Guard(System);
+	UNiagaraScript* Candidate = NewObject<UNiagaraScript>(System, TEXT("Vortex"));
+	System->ScratchPadScripts.Add(Candidate);
+	if (!RestoreScriptGraph(*Candidate, Original, Error)) { AddError(Error); return false; }
+	TestFalse(TEXT("existing graph protected"), RestoreScriptGraph(*Candidate, Original, Error));
+	auto* ScriptSource = Cast<UNiagaraScriptSource>(Candidate->GetLatestSource());
+	if (!ScriptSource || !ScriptSource->NodeGraph) { AddError(TEXT("No restored source.")); return false; }
+	UNiagaraGraph& Graph = *ScriptSource->NodeGraph;
+	TestEqual(TEXT("independent native node count"), Graph.Nodes.Num(), 5);
+	const FNiagaraVariable Strength(FNiagaraTypeDefinition::GetFloatDef(), TEXT("Module.Strength"));
+	const auto* Meta = Graph.GetAllMetaData().FindRef(Strength).Get();
+	if (!Meta || !Meta->GetDefaultValueData()) { AddError(TEXT("No Strength default.")); return false; }
+	float Default = 0.0f;
+	FMemory::Memcpy(&Default, Meta->GetDefaultValueData(), sizeof(Default));
+	TestEqual(TEXT("independent native default"), Default, 2.5f);
+	int32 Inputs = 0;
+	for (const UEdGraphNode* Node : Graph.Nodes)
+	{
+		for (const UEdGraphPin* Pin : Node->Pins)
+		{
+			if (Pin->Direction == EGPD_Input) { Inputs += Pin->LinkedTo.Num(); }
+		}
+	}
+	TestEqual(TEXT("native wires agree"), Inputs, Original->GetIntegerField(TEXT("edgeCount")));
 	return true;
 }
 

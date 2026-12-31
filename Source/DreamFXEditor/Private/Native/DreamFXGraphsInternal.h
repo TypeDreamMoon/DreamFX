@@ -32,5 +32,23 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		FObject Fields(const UStruct& Schema, const void* Data);
 	};
 
+	bool Inspect(UNiagaraScript& Script, const FString& Owner, FReadContext& Context,
+		const FObject& Result, FString& Error, bool bOutline, bool bLayout);
+
+	struct FWriteContext
+	{
+		TMap<FString, FGuid> Tokens;
+		TMap<FString, UNiagaraScript*> Scripts;
+		FString Error;
+
+		bool Fail(const FString& Reason);
+		bool Guid(const FString& Token, FGuid& Value);
+		bool Reference(const FString& Path, UObject*& Value);
+		bool Field(const FProperty& Property, void* Data, const FValue& Value);
+		bool Fields(const UStruct& Schema, void* Data, const FObject& Object);
+		bool Populate(UNiagaraScript& Script, const FObject& Document);
+		bool Check(UNiagaraScript& Script, const FObject& Document);
+	};
+
 	bool RestoreGraphs(const FObject& Request, const FObject& Result, FString& Error);
 }

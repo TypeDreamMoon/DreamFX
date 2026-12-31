@@ -25,3 +25,16 @@ returns an error with matching candidates.
   stack into a private module. `ReadScriptGraph` inspects a single script with an explicit owner.
 
 The inspection regression is `DreamFX.Native.Graphs.InspectOriginal`.
+
+## Restoring a single fresh script
+
+The C++ entry `RestoreScriptGraph` takes an empty `UNiagaraScript` and a full script document.
+A graph and a high-level `Body` are mutually exclusive. The v1 reader reconstructs Input,
+Parameter Map Get, Custom HLSL, Parameter Map Set and Output nodes. `canRestore` states
+eligibility for an attempted restore only. The command still validates the schema and
+wire symmetry, checks Niagara's connection rules, compiles, verifies synchronization and
+compares the graph after compilation. A failed candidate must be discarded. No package
+is saved by this entry point. Ordinary module generation remains unchanged.
+
+`DreamFX.Native.Graphs.Vortex` checks unknown nodes, a broken wire, conflicting source
+forms, recovery, the native input default and native wire counts.

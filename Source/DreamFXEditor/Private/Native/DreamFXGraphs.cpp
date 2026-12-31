@@ -21,7 +21,7 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		FString Key = Node.GetClass()->GetPathName();
 		if (const UNiagaraNodeOutput* Out = Cast<UNiagaraNodeOutput>(&Node))
 		{
-			Key = FString::Printf(TEXT("%03d/"), int32(Out->GetUsage())) + Key;
+			Key = FString::Printf(TEXT("!%03d/"), int32(Out->GetUsage())) + Key;
 		}
 		for (const UEdGraphPin* Pin : Node.Pins)
 		{
@@ -216,11 +216,11 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		const FTCHARToUTF8 Utf8(*Canonical);
 		Result->SetStringField(TEXT("revision"), FSHA1::HashBuffer(Utf8.Get(), Utf8.Length()).ToString());
 		Result->SetArrayField(TEXT("gaps"), Context.Gaps);
-		Result->SetBoolField(TEXT("canRestore"), false); // read-only until the restoring backend is available
+		Result->SetBoolField(TEXT("canRestore"), Context.Gaps.IsEmpty());
 		if (!bOutline) { Result->SetObjectField(TEXT("graph"), Semantic); }
 	}
 
-	static bool Inspect(UNiagaraScript& Script, const FString& Owner, FReadContext& Context,
+	bool Inspect(UNiagaraScript& Script, const FString& Owner, FReadContext& Context,
 		const FObject& Result, FString& Error, bool bOutline, bool bLayout)
 	{
 		const FVersionedNiagaraScriptData* Data = Script.GetLatestScriptData();
@@ -233,6 +233,8 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		}
 		const FString Usage = StaticEnum<ENiagaraScriptUsage>()->GetNameStringByValue(int64(Script.GetUsage()));
 		Context.Location = Owner + TEXT("/") + Script.GetName() + TEXT("/") + Usage;
+		if (Owner.StartsWith(TEXT("parent:"))) { Context.Gap(TEXT("inherited scripts need the original emitter parent")); }
+		if (!UNiagaraScript::IsStandaloneScript(Script.GetUsage())) { Context.Gap(TEXT("not a standalone script usage")); }
 		if (Script.IsVersioningEnabled()) { Context.Gap(TEXT("only the exposed version was read, keep the version history")); }
 		if (Data->ParameterDefinitionsSubscriptions.Num() || Data->bUsePythonScriptConversion
 			|| !Data->PythonConversionScript.IsEmpty() || !Data->PythonUpdateScript.IsEmpty()
@@ -250,6 +252,13 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		Result->SetStringField(TEXT("name"), Script.GetName());
 		Result->SetStringField(TEXT("usage"), Usage);
 		Describe(*Source->NodeGraph, Context, Semantic, Result, bLayout);
+		int32 Outputs = 0;
+		for (const UEdGraphNode* Node : Source->NodeGraph->Nodes)
+		{
+			const auto* Output = Cast<UNiagaraNodeOutput>(Node);
+			if (Output && Output->GetUsage() == Script.GetUsage()) { ++Outputs; }
+		}
+		if (Outputs != 1) { Context.Gap(TEXT("expected one matching script output, repair in Niagara")); }
 		Finish(Result, Semantic, Context, bOutline);
 		return true;
 	}

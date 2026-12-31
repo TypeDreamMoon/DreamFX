@@ -1,0 +1,199 @@
+#include "Native/DreamFXGraphsInternal.h"
+
+#include "Misc/PackageName.h"
+#include "NiagaraScript.h"
+#include "UObject/UnrealType.h"
+
+namespace UE::DreamFX::Editor::ScratchGraphs
+{
+	bool FWriteContext::Fail(const FString& Reason)
+	{
+		if (Error.IsEmpty()) { Error = Reason; }
+		return false;
+	}
+
+	bool FWriteContext::Guid(const FString& Token, FGuid& Value)
+	{
+		if (Token.IsEmpty()) { Value.Invalidate(); return true; }
+		if (Token.StartsWith(TEXT("@")))
+		{
+			FGuid& Local = Tokens.FindOrAdd(Token);
+			if (!Local.IsValid()) { Local = FGuid::NewGuid(); }
+			Value = Local;
+			return true;
+		}
+		return FGuid::ParseExact(Token, EGuidFormats::Digits, Value) || Fail(TEXT("Malformed graph identifier."));
+	}
+
+	bool FWriteContext::Reference(const FString& Path, UObject*& Value)
+	{
+		Value = nullptr;
+		if (Path.IsEmpty()) { return true; }
+		if (Path.StartsWith(TEXT("private:")))
+		{
+			Value = Scripts.FindRef(Path);
+			return Value != nullptr || Fail(TEXT("Missing or out-of-scope script ") + Path);
+		}
+		if (Path.Contains(TEXT(":")) || !FPackageName::IsValidObjectPath(Path))
+		{
+			return Fail(TEXT("Expected a mounted asset or script class, found ") + Path);
+		}
+		if (Path.StartsWith(TEXT("/Script/")))
+		{
+			Value = FindObject<UObject>(nullptr, *Path);
+		}
+		else
+		{
+			Value = LoadObject<UObject>(nullptr, *Path);
+			if (Value && !Value->IsAsset()) { Value = nullptr; }
+		}
+		return (Value && Value->GetPathName() == Path) || Fail(TEXT("Cannot resolve exact dependency ") + Path);
+	}
+
+	// Rebuild only reflected fields of a specifically admitted node, script settings, pin type or
+	// variable. Do not import object text or dynamically choose a class from arbitrary input.
+	bool FWriteContext::Fields(const UStruct& Schema, void* Data, const FObject& Object)
+	{
+		int32 Count = 0;
+		for (TFieldIterator<FProperty> It(&Schema); It; ++It)
+		{
+			if (!Include(**It)) { continue; }
+			const FValue* Value = Object->Values.Find(It->GetName());
+			if (!Value || It->ArrayDim != 1 || !Field(**It, It->ContainerPtrToValuePtr<void>(Data), *Value))
+			{
+				Error = Schema.GetName() + TEXT(".") + It->GetName() + TEXT(": ")
+					+ (Error.IsEmpty() ? FString(TEXT("missing or invalid property")) : Error);
+				return false;
+			}
+			++Count;
+		}
+		return Count == Object->Values.Num() || Fail(TEXT("Unexpected fields on ") + Schema.GetName());
+	}
+
+	bool FWriteContext::Field(const FProperty& Property, void* Data, const FValue& Value)
+	{
+		if (!Value) { return false; }
+		if (const FStructProperty* Struct = CastField<FStructProperty>(&Property))
+		{
+			const FName Type = Struct->Struct->GetFName();
+			if (Type == TEXT("Guid"))
+			{
+				return Value->Type == EJson::String && Guid(Value->AsString(), *static_cast<FGuid*>(Data));
+			}
+			if (Value->Type != EJson::Object) { return false; }
+			const FObject Object = Value->AsObject().ToSharedRef();
+			if (Type == TEXT("NiagaraTypeDefinitionHandle") || Type == TEXT("NiagaraTypeDefinition"))
+			{
+				FString Path;
+				uint8 Flags = 0;
+				UObject* Definition = nullptr;
+				if (!Object->TryGetStringField(TEXT("path"), Path) || !Object->TryGetNumberField(TEXT("flags"), Flags)
+					|| Flags > 3 || !Reference(Path, Definition))
+				{
+					return Fail(TEXT("Invalid Niagara type or flags."));
+				}
+				FNiagaraTypeDefinition Def;
+				if (UScriptStruct* ScriptStruct = Cast<UScriptStruct>(Definition))
+				{
+					Def = FNiagaraTypeDefinition(ScriptStruct, FNiagaraTypeDefinition::EAllowUnfriendlyStruct::Allow);
+				}
+				else if (UEnum* Enum = Cast<UEnum>(Definition)) { Def = FNiagaraTypeDefinition(Enum); }
+				else if (UClass* Class = Cast<UClass>(Definition)) { Def = FNiagaraTypeDefinition(Class); }
+				else if (Definition || Flags) { return Fail(TEXT("Expected a struct, enum or class.")); }
+				Def.SetFlags(static_cast<FNiagaraTypeDefinition::FTypeFlags>(Flags));
+				if (Type == TEXT("NiagaraTypeDefinitionHandle"))
+				{
+					*static_cast<FNiagaraTypeDefinitionHandle*>(Data) = FNiagaraTypeDefinitionHandle(Def);
+				}
+				else { *static_cast<FNiagaraTypeDefinition*>(Data) = Def; }
+				return true;
+			}
+			if (!Fields(*Struct->Struct, Data, Object)) { return false; }
+			if (Type == TEXT("NiagaraVariable"))
+			{
+				const auto& Variable = *static_cast<const FNiagaraVariable*>(Data);
+				const FArray* Bytes = nullptr;
+				if (!Object->TryGetArrayField(TEXT("VarData"), Bytes) || (Bytes->Num()
+					&& (!Variable.GetType().IsValid() || Bytes->Num() != Variable.GetSizeInBytes())))
+				{
+					return Fail(TEXT("Variable data does not match the declared type."));
+				}
+			}
+			return true;
+		}
+		if (const FObjectPropertyBase* Object = CastField<FObjectPropertyBase>(&Property))
+		{
+			UObject* Resolved = nullptr;
+			if (Value->Type != EJson::String || !Reference(Value->AsString(), Resolved)) { return false; }
+			if (Resolved && (!Resolved->IsA(Object->PropertyClass)
+				|| (Property.HasAnyPropertyFlags(CPF_InstancedReference) && !Resolved->IsAsset())))
+			{
+				return Fail(TEXT("Mismatched or instanced object reference."));
+			}
+			Object->SetObjectPropertyValue(Data, Resolved);
+			return true;
+		}
+		if (const FArrayProperty* Array = CastField<FArrayProperty>(&Property))
+		{
+			if (Value->Type != EJson::Array || Value->AsArray().Num() > 65536) { return false; }
+			const FArray& Rows = Value->AsArray();
+			FScriptArrayHelper Items(Array, Data);
+			Items.Resize(Rows.Num());
+			for (int32 I = 0; I < Rows.Num(); ++I)
+			{
+				if (!Field(*Array->Inner, Items.GetRawPtr(I), Rows[I])) { return false; }
+			}
+			return true;
+		}
+		if (const FMapProperty* Map = CastField<FMapProperty>(&Property))
+		{
+			if (Value->Type != EJson::Array || Value->AsArray().Num() > 65536) { return false; }
+			FScriptMapHelper Items(Map, Data);
+			Items.EmptyValues();
+			for (const FValue& Row : Value->AsArray())
+			{
+				if (!Row || Row->Type != EJson::Object) { return false; }
+				const auto& Pair = Row->AsObject();
+				const int32 Index = Items.AddDefaultValue_Invalid_NeedsRehash();
+				if (!Field(*Map->KeyProp, Items.GetKeyPtr(Index), Pair->TryGetField(TEXT("key")))
+					|| !Field(*Map->ValueProp, Items.GetValuePtr(Index), Pair->TryGetField(TEXT("value"))))
+				{
+					Items.EmptyValues();
+					return false;
+				}
+			}
+			Items.Rehash();
+			return true;
+		}
+		if (const FBoolProperty* Flag = CastField<FBoolProperty>(&Property))
+		{
+			if (Value->Type != EJson::Boolean) { return false; }
+			Flag->SetPropertyValue(Data, Value->AsBool());
+			return true;
+		}
+		if (Value->Type != EJson::String) { return false; }
+		const FString Text = Value->AsString();
+		if (const FStrProperty* String = CastField<FStrProperty>(&Property))
+		{
+			String->SetPropertyValue(Data, Text);
+			return true;
+		}
+		if (const FNameProperty* Name = CastField<FNameProperty>(&Property))
+		{
+			if (Text.Len() >= NAME_SIZE) { return false; }
+			Name->SetPropertyValue(Data, FName(*Text));
+			return true;
+		}
+		if (CastField<FTextProperty>(&Property) && Text.IsEmpty())
+		{
+			*static_cast<FText*>(Data) = FText::GetEmpty();
+			return true;
+		}
+		if (CastField<FNumericProperty>(&Property) || CastField<FEnumProperty>(&Property) || CastField<FTextProperty>(&Property))
+		{
+			const TCHAR* End = Property.ImportText_Direct(*Text, Data, nullptr, PPF_DuplicateVerbatim);
+			return End && *End == 0;
+		}
+		return false;
+	}
+}
