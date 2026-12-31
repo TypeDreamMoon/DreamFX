@@ -20,5 +20,16 @@ requires an enabled GPU emitter and a current compute ShaderMap. A CPU-only effe
 ordinary compile and fail this strict check. Inspect the report for per-script diagnostics and the
 actual RHI. Frame validation stays unrun until you use a [rendered comparison](visual-regression.md).
 
+## Read a declaration
+
+On a selected project asset, **Asset outline** reads the live Niagara system, including unsaved
+changes. **Source outline** reads the on-disk file named by the system's DreamFX stamp. Neither
+action adopts the asset or opens an editor for it. A private template has no project outline.
+
+Use **Next** to page through the list. Hover a row for its full address and select it to retrieve
+the complete scope and its revision. A source scope includes the declaration text. The evidence
+below it identifies the owner, dependencies and consumers. The workbench rejects ambiguous paths
+and a declaration that changed since the list was read. Refresh the outline to review the new state.
+
 The opt-in [Workbench interaction test](workbench.md#verify-in-a-test-host) exercises these controls
 in a real Slate window.

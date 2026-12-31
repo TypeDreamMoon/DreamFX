@@ -2,6 +2,7 @@
 
 #include "Adapter/DreamFXNiagaraAdapter.h"
 #include "Dom/JsonObject.h"
+#include "Generation/DreamFXProvenance.h"
 #include "NiagaraSystem.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
@@ -36,22 +37,26 @@ namespace UE::DreamFX::Editor
 
 	void SDreamFXReview::Open()
 	{
-		if (!Report && Error.IsEmpty()) { Capabilities(); }
+		if (!bShowScopes && !Report && Error.IsEmpty()) { Capabilities(); }
 	}
 
-	void SDreamFXReview::SetTarget(UNiagaraSystem* System)
+	void SDreamFXReview::SetTarget(UNiagaraSystem* System, bool bTemplate)
 	{
 		Target = System;
-		if (!Report || Report->HasField(TEXT("cpuVm")))
-		{
-			Report.Reset();
-			Error.Reset();
-			Layout();
-		}
+		bProjectAsset = !bTemplate && Target.IsValid() && !System->HasAnyFlags(RF_Transient);
+		SourceFile.Reset();
+		FProvenanceStamp Stamp;
+		if (bProjectAsset && FProvenance::Read(System, Stamp)) { FProvenance::ResolveSourceFile(Stamp, SourceFile); }
+		Selection = {};
+		bShowScopes = false;
+		if (Report && Report->HasField(TEXT("cpuVm"))) { Report.Reset(); }
+		Error.Reset();
+		Layout();
 	}
 
 	void SDreamFXReview::Capabilities()
 	{
+		bShowScopes = false;
 		const auto Request = MakeShared<FJsonObject>();
 		Request->SetStringField(TEXT("action"), TEXT("capabilities"));
 		const auto Result = MakeShared<FJsonObject>();
@@ -63,6 +68,7 @@ namespace UE::DreamFX::Editor
 
 	void SDreamFXReview::Compile(bool bStrictGpu)
 	{
+		bShowScopes = false;
 		Report.Reset();
 		Error.Reset();
 		// Renderer binding refresh can dirty scripts. Never run it on the original or live viewport.
@@ -196,7 +202,15 @@ namespace UE::DreamFX::Editor
 					+ SHorizontalBox::Slot().AutoWidth()
 					[ Press("StrictGpu", NAME_None, WB("严格 GPU", "Strict GPU"), [this]{ Compile(true); }, T.Subtle, Target.IsValid()) ]
 				]
-				+ SVerticalBox::Slot().FillHeight(1)[ReportView()]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0,0,0,10)
+				[
+					SNew(SHorizontalBox).Visibility(bProjectAsset ? EVisibility::Visible : EVisibility::Collapsed)
+					+ SHorizontalBox::Slot().FillWidth(1).Padding(0,0,3,0)
+					[ Press("SourceOutline", "Source", WB("源码大纲", "Source outline"), [this]{ Outline(true); }, T.Subtle, !SourceFile.IsEmpty()) ]
+					+ SHorizontalBox::Slot().FillWidth(1).Padding(3,0,0,0)
+					[ Press("AssetOutline", "Layers", WB("资产大纲", "Asset outline"), [this]{ Outline(false); }, T.Subtle) ]
+				]
+				+ SVerticalBox::Slot().FillHeight(1)[bShowScopes ? ScopeView() : ReportView()]
 			]
 		];
 	}

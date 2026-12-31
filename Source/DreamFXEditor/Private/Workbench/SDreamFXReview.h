@@ -18,7 +18,7 @@ namespace UE::DreamFX::Editor
 
 		void Construct(const FArguments& Args);
 		void Open();
-		void SetTarget(UNiagaraSystem* System);
+		void SetTarget(UNiagaraSystem* System, bool bTemplate);
 		void SetLanguage(bool bInChinese);
 
 	private:
@@ -28,6 +28,27 @@ namespace UE::DreamFX::Editor
 		void Compile(bool bStrictGpu);
 		FString CompileSummary() const;
 		TSharedRef<SWidget> ReportView();
+
+		void Outline(bool bSource, int32 Offset = 0);
+		void ReadScope(const FString& Path, const FString& Revision);
+		bool SendScope(const TSharedRef<FJsonObject>& Request, const TSharedRef<FJsonObject>& Result);
+		TSharedRef<SWidget> ScopeView();
+		TSharedRef<SWidget> ScopeList();
+		TSharedRef<SWidget> ScopeDetails();
+
+		struct FSelection
+		{
+			bool bSource = false;
+			FString Location;
+			int32 Offset = 0;
+			TSharedPtr<FJsonObject> Page;
+			TSharedPtr<FJsonObject> Detail;
+			FString Problem;
+		};
+		FSelection Selection;
+		bool bShowScopes = false;
+		bool bProjectAsset = false;
+		FString SourceFile;
 
 		FSimpleDelegate OnClose;
 		bool bChinese = false;

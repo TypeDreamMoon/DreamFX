@@ -39,6 +39,23 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 		return {};
 	}
 
+	TSharedPtr<SButton> ScopeRow(const TSharedRef<SWidget>& Parent, const FString& Address)
+	{
+		if (!Parent->GetVisibility().IsVisible()) { return {}; }
+		if (Parent->GetTag() == TEXT("ScopeRow"))
+		{
+			const auto Text = StaticCastSharedPtr<STextBlock>(Find(Parent, TEXT("ScopePath")));
+			if (Text && Text->GetText().ToString() == Address) { return StaticCastSharedRef<SButton>(Parent); }
+			return {};
+		}
+		FChildren* Children = Parent->GetChildren();
+		for (int32 I = 0; Children && I < Children->Num(); ++I)
+		{
+			if (auto Match = ScopeRow(Children->GetChildAt(I), Address)) { return Match; }
+		}
+		return {};
+	}
+
 	FString Caption(const TSharedRef<SWidget>& Parent)
 	{
 		if (Parent->GetType() == TEXT("STextBlock")) { return StaticCastSharedRef<STextBlock>(Parent)->GetText().ToString(); }
@@ -248,7 +265,12 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 				{
 					UNiagaraSystem* Snapshot = Stage->Component()->GetAsset();
 					const bool bDirty = Original->GetOutermost()->IsDirty();
-					if (!Click(TEXT("Review")) || !CheckCompilation(true) || !CheckCompilation(false) || !Click(TEXT("CloseReview")))
+					if (!Click(TEXT("Review")) || !CheckScope(TEXT("AssetOutline"), TEXT("system"), TEXT("managed")) ||
+						!CheckScope(TEXT("SourceOutline"), TEXT("/user/Size"), TEXT("float Size = 7.0")))
+					{
+						return Fail(TEXT("failed to read asset and source scopes in the workbench"));
+					}
+					if (!CheckCompilation(true) || !CheckCompilation(false) || !Click(TEXT("CloseReview")))
 					{
 						return Fail(TEXT("compile panel did not report strict failure and ordinary recovery"));
 					}
@@ -288,6 +310,18 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 		}
 
 	private:
+		bool CheckScope(FName Button, const FString& Address, const FString& Expected)
+		{
+			if (!Click(Button)) { return false; }
+			const auto Row = ScopeRow(Window, Address);
+			if (Row) { Row->SimulateClick(); }
+			const auto Problem = StaticCastSharedPtr<SMultiLineEditableTextBox>(Find(Window, TEXT("ScopeProblem"), true));
+			if (Problem) { Test.AddError(Problem->GetText().ToString()); return false; }
+			const auto Details = StaticCastSharedPtr<SMultiLineEditableTextBox>(Find(Window, TEXT("ScopeDetails"), true));
+			return Row && Details && Details->GetText().ToString().Contains(Expected)
+				&& Details->GetText().ToString().Contains(TEXT("revision"));
+		}
+
 		bool CheckCompilation(bool bStrict)
 		{
 			if (!Click(bStrict ? TEXT("StrictGpu") : TEXT("CompileCopy"))) { return false; }
