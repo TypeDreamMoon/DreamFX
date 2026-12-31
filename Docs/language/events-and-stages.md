@@ -89,6 +89,11 @@ Write only what differs from a freshly added stage. An unknown or misshapen argu
 [DFX5032](../diagnostics/DFX5xxx.md#dfx5032) — stages are identified by name, and the build would
 otherwise quietly keep whichever stack ran last.
 
+An explicit `Iteration` takes precedence over the binding. For example,
+`Stage Query(DataInterface = "Emitter.Reader", Iteration = Particles)` runs once per particle
+and keeps the reader binding. The decompiler preserves `Iteration = Particles` here because
+omitting it would switch the rebuilt stage to data-interface iteration.
+
 ### `DataInterface` is a name, and the name is the whole contract
 
 The engine resolves the iteration grid **by name** at compile time and **never reads the binding's

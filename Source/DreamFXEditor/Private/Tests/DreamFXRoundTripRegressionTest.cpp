@@ -200,6 +200,54 @@ System(Name="Unused", Root="Game") { Emitter Motes { Settings = { Enabled = fals
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXStageIterationRoundTripTest,
+	"DreamFX.Regression.StageIterationRoundTrip",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXStageIterationRoundTripTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	using namespace UE::DreamFX::Editor::RoundTripRegression;
+	UNiagaraSystem* Original = Build(*this, TEXT(R"(
+System(Name="Probe/NS_Iteration", Root="Game") {
+    Emitter Motes {
+        Settings = { SimTarget = GPU; FixedBounds = box(-100,-100,-100,100,100,100); }
+        EmitterSpawn = {
+            DI<ParticleRead> Emitter.Reader = "{\"EmitterBinding\":{\"bindingMode\":\"Self\",\"emitterName\":\"None\"}}";
+        }
+        ParticleSpawn = { Spawn/Initialization/V2/InitializeParticle(); }
+        ParticleUpdate = { ParticleState(); }
+        Stage ByParticle(DataInterface = "Emitter.Reader", Iteration = Particles, NumIterations = 3) = { ScaleColor(); }
+        Stage ByInterface(DataInterface = "Emitter.Reader") = { }
+        Stage DefaultStage = { ScaleColor(); }
+    }
+}
+)"));
+	if (!TestNotNull(TEXT("original"), Original)) { return false; }
+	FGCObjectScopeGuard OriginalGuard(Original);
+	const FDecompileResult Exported = Export(*this, Original);
+	if (!Exported.bSucceeded) { return false; }
+
+	// A second export alone can be stable even after the first export lost the iteration source.
+	UNiagaraSystem* Mirror = Build(*this, Exported.Source);
+	if (!TestNotNull(TEXT("mirror"), Mirror)) { return false; }
+	FGCObjectScopeGuard MirrorGuard(Mirror);
+	for (UNiagaraSystem* System : { Original, Mirror })
+	{
+		TArray<FNiagaraAdapter::FSimulationStageSummary> Stages;
+		TArray<FString> Errors;
+		FNiagaraAdapter::GetEmitterSimulationStages(FStackAddress(System).WithEmitter(TEXT("Motes")), Stages, Errors);
+		if (!TestEqual(TEXT("three stages"), Stages.Num(), 3)) { return false; }
+		TestEqual(TEXT("explicit particles override the binding"), Stages[0].IterationSourceName, FString(TEXT("Particles")));
+		TestEqual(TEXT("reader retained"), Stages[0].DataInterfaceBindingName, FString(TEXT("Emitter.Reader")));
+		TestEqual(TEXT("binding implies interface iteration"), Stages[1].IterationSourceName, FString(TEXT("DataInterface")));
+		TestEqual(TEXT("iteration interface retained"), Stages[1].DataInterfaceBindingName, FString(TEXT("Emitter.Reader")));
+		TestEqual(TEXT("unbound default"), Stages[2].IterationSourceName, FString(TEXT("Particles")));
+		TestTrue(TEXT("default stays unbound"), Stages[2].DataInterfaceBindingName.IsEmpty());
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXStageExecutionRoundTripTest,
 	"DreamFX.Regression.StageExecutionRoundTrip",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
