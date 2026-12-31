@@ -75,6 +75,18 @@ It is safe to run again at any time. Exit codes: `0` the host matches the templa
 to do). The script is the DreamGUI host's script with the names changed; see DreamGUI's
 `Tools/TestHost/README.md` for the details of each check.
 
+## Selecting an engine for compatibility checks
+
+The host targets use the selected UnrealBuildTool's current build and include-order defaults.
+Run the editor build against the engine you intend to test, with `-NoEngineChanges` and
+the explicit project path. Pass the same engine to the driver. Keep a single writer per
+host. When changing versions, finish the previous editor session and build the editor
+target again. Do not save established samples from a newer engine into an older engine's
+test set. Use fresh package paths for a compatibility check.
+
+A successful build establishes that the module linked. Record the [capability report](../../Docs/tools/capabilities.md),
+the actual tests completed and graphics results separately.
+
 ## Building and running
 
 ```powershell
