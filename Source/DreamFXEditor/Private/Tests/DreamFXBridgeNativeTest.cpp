@@ -43,6 +43,12 @@ bool FDreamFXBridgeNativeRequest::RunTest(const FString& Parameters)
 		if (Response) { TestTrue(TEXT("refusal identifies the failure"), Response->GetStringField(TEXT("message")).Contains(Reason)); }
 	};
 	Reject(TEXT("{"), TEXT("JSON"));
+	Reject(TEXT("{\"action\":\"ping\",\"action\":\"capabilities\"}"), TEXT("JSON"));
+	Reject(TEXT("{\"action\":\"ping\",\"args\":[{\"x\":1,\"x\":2}]}"), TEXT("JSON"));
+	Reject(TEXT("{\"action\":\"applyEdit\",\"source\":\"Fixture.dfs\",\"target\":\"transient\",\"nativeApply\":true}"), TEXT("target"));
+	Reject(TEXT("{\"action\":\"saveSelected\",\"asset\":\"/Game/Test.Test\",\"target\":\"transient\",\"nativeApply\":true}"), TEXT("target"));
+	Reject(TEXT("{\"action\":\"applyEdit\",\"source\":\"Fixture.dfs\",\"text\":\"draft\",\"nativeApply\":true}"), TEXT("buffer"));
+	Reject(TEXT("{\"action\":\"previewEdit\",\"asset\":\"/Game/Test.Test\",\"target\":false}"), TEXT("target"));
 	Reject(TEXT("{\"action\":1}"), TEXT("action"));
 	Reject(TEXT("{\"protocol\":2,\"action\":\"ping\"}"), TEXT("protocol"));
 	Reject(TEXT("{\"action\":\"notAnAction\",\"scope\":\"all\"}"), TEXT("Unknown"));

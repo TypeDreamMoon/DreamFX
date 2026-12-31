@@ -43,7 +43,7 @@ namespace UE::DreamFX::Editor::SourceScopes
 	static bool UniqueSource(const FString& Name, const TArray<FString>& Paths, FString& Resolved, FString& Error)
 	{
 		if (Name.IsEmpty()) { Error = TEXT("Expected source file."); return false; }
-		const FString Full = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir(), Name);
+		const FString Full = FPaths::ConvertRelativePathToFull(FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()), Name);
 		const bool bShort = FPaths::GetCleanFilename(Name) == Name;
 		TArray<FString> Matches;
 		for (const FString& Candidate : Paths)

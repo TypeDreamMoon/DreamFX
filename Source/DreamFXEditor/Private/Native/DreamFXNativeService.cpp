@@ -11,6 +11,7 @@
 #include "Native/DreamFXStandalone.h"
 #include "Native/DreamFXStateless.h"
 #include "Native/DreamFXSupport.h"
+#include "Misc/PackageName.h"
 #include "Schema/DreamFXSettings.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
@@ -32,8 +33,32 @@ namespace UE::DreamFX::Editor
 				Error = TEXT("Specify exactly one target: source or asset.");
 				return false;
 			}
+			const FString Action = Request->GetStringField(TEXT("action"));
+			const bool bAssetEdit = !bSource && (Action == TEXT("previewEdit") || Action == TEXT("applyEdit"));
+			if (Request->HasField(TEXT("target")))
+			{
+				FString Target;
+				if (!bAssetEdit || !Request->HasTypedField<EJson::String>(TEXT("target"))
+					|| !Request->TryGetStringField(TEXT("target"), Target) || (Target != TEXT("native") && Target != TEXT("transient")))
+				{
+					Error = TEXT("target is reserved for native or transient asset edits.");
+					return false;
+				}
+			}
+			if (Request->HasField(TEXT("text")) || Request->HasField(TEXT("sourceFile"))
+				|| Request->HasField(TEXT("apply")) || Request->HasField(TEXT("allowLossyRebuild")))
+			{
+				Error = TEXT("Legacy fields cannot be mixed with native scopes. Use source with buffer and bufferRevision for unsaved text.");
+				return false;
+			}
+			if ((bSource && Action == TEXT("saveSelected")) || (!bSource && (Action == TEXT("undoEdit") || Action == TEXT("redoEdit"))))
+			{
+				Error = TEXT("saveSelected requires an asset. undoEdit and redoEdit require a source.");
+				return false;
+			}
 			FString Path;
-			if (!Request->TryGetStringField(bSource ? TEXT("source") : TEXT("asset"), Path) || Path.TrimStartAndEnd().IsEmpty())
+			const TCHAR* Field = bSource ? TEXT("source") : TEXT("asset");
+			if (!Request->HasTypedField<EJson::String>(Field) || !Request->TryGetStringField(Field, Path) || Path.TrimStartAndEnd().IsEmpty())
 			{
 				Error = TEXT("The target must be a non-empty path.");
 				return false;
@@ -42,6 +67,13 @@ namespace UE::DreamFX::Editor
 			{
 				Error = TEXT("A buffer belongs to a source, not an asset.");
 				return false;
+			}
+			// The public transport also accepts package-only addresses for reads. An edit
+			// and its selection must carry the full canonical object path returned by the read.
+			if (!bSource && (Action == TEXT("outline") || Action == TEXT("readScope"))
+				&& !Path.Contains(TEXT(".")) && FPackageName::IsValidLongPackageName(Path, true))
+			{
+				Request->SetStringField(Field, Path + TEXT(".") + FPackageName::GetShortName(Path));
 			}
 			return bSource ? RunSourceScope(Request, Result, Error) : RunNativeScope(Request, Result, Error);
 		}
