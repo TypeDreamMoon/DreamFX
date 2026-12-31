@@ -5,6 +5,9 @@
 
 #if !UE_VERSION_OLDER_THAN(5, 8, 0)
 #include "DreamFXSupportTestPackages.h"
+#include "Editor.h"
+#include "ScopedTransaction.h"
+#include "UObject/ReferenceChainSearch.h"
 #endif
 #include "Adapter/DreamFXNiagaraAdapter.h"
 #include "Decompiler/DreamFXDecompiler.h"
@@ -309,7 +312,17 @@ bool FDreamFXPersistEventPair::RunTest(const FString& Parameters)
 		Options.bIncremental = Step > 0;
 		Doc.SourceHash = HashSourceText(Source + FString::FromInt(Step));
 		Sink.Reset();
+		// Niagara's external setters open editor transactions. Contain them inside
+		// this fixture's own record so cold unload need not reset anyone's history.
+		if (!GEditor || GEditor->IsTransactionActive() || GUndo)
+		{
+			AddError(TEXT("A clean editor transaction boundary is required."));
+			return false;
+		}
+		FScopedTransaction FixtureRecord(FText::FromString(TEXT("DreamFX isolated event reload test")));
+		if (!FixtureRecord.IsOutstanding()) { AddError(TEXT("Could not isolate the event test.")); return false; }
 		const FGenerateResult Built = FGenerator::Generate(Doc, Options, Sink);
+		FixtureRecord.Cancel();
 		if (!Built.bSucceeded || !Built.System || Built.System->GetPathName() != Path)
 		{
 			AddError(Sink.FormatAll() + TEXT(" Intended target: ") + Path);
@@ -329,7 +342,15 @@ bool FDreamFXPersistEventPair::RunTest(const FString& Parameters)
 		};
 		PairFacts = EventFacts(Built.System);
 		TWeakObjectPtr<UNiagaraSystem> Old(Built.System);
-		if (!Owned.Unload({Target}) || !TestFalse(TEXT("prior system was released"), Old.IsValid())) { return false; }
+		if (!Owned.Unload({Target}) || !TestFalse(TEXT("prior system was released"), Old.IsValid()))
+		{
+			if (Old.IsValid())
+			{
+				FReferenceChainSearch Held(Old.Get(), EReferenceChainSearchMode::Shortest | EReferenceChainSearchMode::PrintResults);
+				AddError(FString::Printf(TEXT("Event fixture retained on pass %d."), Step));
+			}
+			return false;
+		}
 		auto* Reloaded = LoadObject<UNiagaraSystem>(nullptr, *Path, nullptr, LOAD_NoRedirects);
 		if (!TestNotNull(TEXT("read saved pair"), Reloaded)) { return false; }
 		Reloaded->WaitForCompilationComplete(false, false);
