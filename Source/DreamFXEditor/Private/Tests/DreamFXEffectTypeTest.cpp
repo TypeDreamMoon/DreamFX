@@ -5,6 +5,9 @@
 #include "Decompiler/DreamFXDecompiler.h"
 #include "Diff/DreamFXAssetFacts.h"
 #include "DreamFXParser.h"
+#include "DreamFXSupportTestPackages.h"
+#include "Editor.h"
+#include "ScopedTransaction.h"
 #include "Generation/DreamFXGenerator.h"
 #include "Generation/DreamFXProvenance.h"
 #include "UObject/MetaData.h"
@@ -22,21 +25,15 @@ namespace UE::DreamFX::Editor::EffectTypeTest
 	struct FCase
 	{
 		const FString Id = FGuid::NewGuid().ToString(EGuidFormats::Digits);
-		TArray<FString> Files;
+		SupportTests::FCreatedPackages Owned;
+
+		explicit FCase(FAutomationTestBase& Test) : Owned(Test, TEXT("/Game/DreamFXAutomation/")) {}
 
 		FString Name(const FString& Stem) const { return TEXT("DreamFXAutomation/") + Stem + TEXT("_") + Id; }
 		FString Package(const FString& Stem) const { return TEXT("/Game/") + Name(Stem); }
 		FString Filename(const FString& Stem) const
 		{
 			return FPackageName::LongPackageNameToFilename(Package(Stem), FPackageName::GetAssetPackageExtension());
-		}
-
-		~FCase()
-		{
-			for (const FString& File : Files)
-			{
-				if (File.Contains(Id)) { IFileManager::Get().Delete(*File, false, false, true); }
-			}
 		}
 
 		UNiagaraEffectType* Type()
@@ -48,8 +45,7 @@ namespace UE::DreamFX::Editor::EffectTypeTest
 				RF_Public | RF_Standalone | RF_Transactional);
 			FSavePackageArgs Args;
 			Args.TopLevelFlags = RF_Public | RF_Standalone;
-			Files.Add(File);
-			return UPackage::SavePackage(Pkg, TypeAsset, *File, Args) ? TypeAsset : nullptr;
+			return UPackage::SavePackage(Pkg, TypeAsset, *File, Args) && Owned.Record(Pkg->GetName()) ? TypeAsset : nullptr;
 		}
 
 		static FString Text(const FString& Settings)
@@ -58,7 +54,7 @@ namespace UE::DreamFX::Editor::EffectTypeTest
 				+ TEXT(" Emitter Motes { ParticleSpawn = { float Particles.Lifetime = 2.0; } SpriteRenderer R {} } }");
 		}
 
-		UNiagaraSystem* Build(FAutomationTestBase& Test, const FString& Source, const FString& Stem, bool bSave = false)
+		UNiagaraSystem* Build(FAutomationTestBase& Test, const FString& Source, const FString& Stem, bool bSave = false, bool bResave = false)
 		{
 			FDiagnosticSink Sink;
 			FDocument Doc;
@@ -74,11 +70,15 @@ namespace UE::DreamFX::Editor::EffectTypeTest
 			Options.bForce = true;
 			if (bSave)
 			{
-				if (IFileManager::Get().FileExists(*Filename(Stem))) { Test.AddError(TEXT("Test package exists")); return nullptr; }
-				Files.Add(Filename(Stem));
+				if (bResave ? !Owned.Unchanged(Package(Stem)) : IFileManager::Get().FileExists(*Filename(Stem)))
+				{
+					Test.AddError(TEXT("Test destination occupied or changed."));
+					return nullptr;
+				}
 			}
 			const FGenerateResult Built = FGenerator::Generate(Doc, Options, Sink);
 			if (!Built.bSucceeded) { Test.AddError(Sink.FormatAll()); return nullptr; }
+			if (bSave && !Owned.Record(Package(Stem), bResave)) { return nullptr; }
 			return Built.System;
 		}
 
@@ -111,7 +111,7 @@ bool FDreamFXEffectTypeRoundTrip::RunTest(const FString& Parameters)
 {
 	using namespace UE::DreamFX::Editor;
 	using namespace UE::DreamFX::Editor::EffectTypeTest;
-	FCase Fixture;
+	FCase Fixture(*this);
 	TStrongObjectPtr<UNiagaraEffectType> Type(Fixture.Type());
 	if (!TestNotNull(TEXT("saved Effect Type"), Type.Get())) { return false; }
 	TStrongObjectPtr<UNiagaraSystem> Original(Fixture.Build(*this, FCase::Text(TEXT("")), TEXT("NS_Source")));
@@ -121,12 +121,12 @@ bool FDreamFXEffectTypeRoundTrip::RunTest(const FString& Parameters)
 	const FString Path = Type->GetPathName();
 	const FString File = Fixture.Filename(TEXT("NS_Source"));
 	if (IFileManager::Get().FileExists(*File)) { return false; }
-	Fixture.Files.Add(File);
 	FSavePackageArgs Args;
 	Args.TopLevelFlags = RF_Public | RF_Standalone;
 	if (!TestTrue(TEXT("save original"), UPackage::SavePackage(Original->GetOutermost(), Original.Get(), *File, Args))) { return false; }
 	TArray<uint8> Before;
 	if (!FFileHelper::LoadFileToArray(Before, *File)) { return false; }
+	if (!Fixture.Owned.Record(Fixture.Package(TEXT("NS_Source")))) { return false; }
 	const bool bDirty = Original->GetOutermost()->IsDirty();
 	FString Json;
 	TArray<FString> Errors;
@@ -139,16 +139,15 @@ bool FDreamFXEffectTypeRoundTrip::RunTest(const FString& Parameters)
 	TestEqual(TEXT("second source export"), Fixture.Export(*this, Original.Get()), Source);
 
 	const FString Target = TEXT("NS_Cold");
+	if (!GEditor || GEditor->IsTransactionActive() || GUndo) { AddError(TEXT("Cannot isolate the mirror's undo record.")); return false; }
+	FScopedTransaction MirrorRecord(FText::FromString(TEXT("DreamFX isolated mirror build")));
 	UNiagaraSystem* Mirror = Fixture.Build(*this, Source, Target, true);
+	MirrorRecord.Cancel();
 	if (!TestNotNull(TEXT("cold target"), Mirror)) { return false; }
 	TestTrue(TEXT("new target resolves the reference"), Mirror->GetEffectType() == Type.Get());
 	const FString ObjectPath = Mirror->GetPathName();
 	TWeakObjectPtr<UNiagaraSystem> OldMirror(Mirror);
-	TArray<UPackage*> Packages{Mirror->GetOutermost()};
-	FText Error;
-	UPackageTools::UnloadPackages(Packages, Error);
-	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
-	if (!TestFalse(TEXT("old object was unloaded"), OldMirror.IsValid())) { AddError(Error.ToString()); return false; }
+	if (!Fixture.Owned.Unload({Fixture.Package(Target)}) || !TestFalse(TEXT("old object was unloaded"), OldMirror.IsValid())) { return false; }
 	TStrongObjectPtr<UNiagaraSystem> Reloaded(LoadObject<UNiagaraSystem>(nullptr, *ObjectPath));
 	if (!TestNotNull(TEXT("reload from disk"), Reloaded.Get())) { return false; }
 	TestTrue(TEXT("reference survived reload"), Reloaded->GetEffectType() == Type.Get());
@@ -176,7 +175,7 @@ bool FDreamFXEffectTypeOmission::RunTest(const FString& Parameters)
 	using namespace UE::DreamFX;
 	using namespace UE::DreamFX::Editor;
 	using namespace UE::DreamFX::Editor::EffectTypeTest;
-	FCase Fixture;
+	FCase Fixture(*this);
 	TStrongObjectPtr<UNiagaraEffectType> Type(Fixture.Type());
 	if (!TestNotNull(TEXT("saved Effect Type"), Type.Get())) { return false; }
 
@@ -209,6 +208,7 @@ bool FDreamFXEffectTypeOmission::RunTest(const FString& Parameters)
 	Sink.Reset();
 	const FGenerateResult Cleared = Rebuild(TEXT("Settings = { EffectType = None; }"), Sink);
 	if (!Cleared.bSucceeded || !Cleared.System) { AddError(Sink.FormatAll()); return false; }
+	if (!Fixture.Owned.Record(Fixture.Package(Stem), true)) { return false; }
 	TestNull(TEXT("explicitly approved None clears in place"), Cleared.System->GetEffectType());
 	TestTrue(TEXT("explicit change saved"), FFileHelper::LoadFileToArray(After, *File) && Before != After);
 	return true;
@@ -223,7 +223,7 @@ bool FDreamFXExistingPackageFailure::RunTest(const FString& Parameters)
 	using namespace UE::DreamFX;
 	using namespace UE::DreamFX::Editor;
 	using namespace UE::DreamFX::Editor::EffectTypeTest;
-	FCase Fixture;
+	FCase Fixture(*this);
 	const FString Stem = TEXT("NS_LiveRollback");
 	UNiagaraSystem* System = Fixture.Build(*this, FCase::Text(TEXT("")), Stem, true);
 	if (!System) { return false; }
@@ -281,6 +281,7 @@ bool FDreamFXExistingPackageFailure::RunTest(const FString& Parameters)
 	Options.bStrictGpu = false;
 	const FGenerateResult Recovered = FGenerator::Generate(Doc, Options, Sink);
 	if (!Recovered.bSucceeded || !Recovered.System) { AddError(Sink.FormatAll()); return false; }
+	if (!Fixture.Owned.Record(Fixture.Package(Stem), true)) { return false; }
 	TestEqual(TEXT("corrected request saved"), Recovered.System->GetRandomSeed(), 77813);
 	return true;
 }
@@ -290,7 +291,7 @@ bool FDreamFXEffectTypeInvalid::RunTest(const FString& Parameters)
 	using namespace UE::DreamFX;
 	using namespace UE::DreamFX::Editor;
 	using namespace UE::DreamFX::Editor::EffectTypeTest;
-	FCase Fixture;
+	FCase Fixture(*this);
 	TStrongObjectPtr<UNiagaraEffectType> Type(Fixture.Type());
 	if (!TestNotNull(TEXT("saved Effect Type"), Type.Get())) { return false; }
 	const FString UsingType = FCase::Text(FString::Printf(TEXT("Settings = { EffectType = \"%s\"; }"), *Type->GetPathName()));
@@ -325,7 +326,7 @@ bool FDreamFXEffectTypeInvalid::RunTest(const FString& Parameters)
 		TArray<uint8> After;
 		TestTrue(TEXT("no package or stamp change"), FFileHelper::LoadFileToArray(After, *File) && Before == After);
 	}
-	UNiagaraSystem* Cleared = Fixture.Build(*this, FCase::Text(TEXT("Settings = { EffectType = None; }")), TEXT("NS_Change"));
+	UNiagaraSystem* Cleared = Fixture.Build(*this, FCase::Text(TEXT("Settings = { EffectType = None; }")), TEXT("NS_Change"), true, true);
 	if (!TestNotNull(TEXT("explicit None allowed"), Cleared)) { return false; }
 	TestNull(TEXT("None clears old reference"), Cleared->GetEffectType());
 	TestFalse(TEXT("default omitted after clearing"), Fixture.Export(*this, Cleared).Contains(TEXT("EffectType =")));

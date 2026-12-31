@@ -20,7 +20,6 @@ namespace UE::DreamFX::Editor::SupportTests
 		FAutomationTestBase& Test;
 		const FString Root;
 		TMap<FString, FMD5Hash> Saved;
-		TSet<FString> Unloaded;
 
 		FCreatedPackages(FAutomationTestBase& InTest, const FString& InRoot) : Test(InTest), Root(InRoot) {}
 
@@ -69,7 +68,6 @@ namespace UE::DreamFX::Editor::SupportTests
 				const FString Object = Path + TEXT(".") + FPackageName::GetLongPackageAssetName(Path);
 				if (!Test.TestNull(TEXT("Unloaded fixture before reload: ") + Path + TEXT(" ") + Params.OutErrorMessage.ToString(),
 					FindObject<UObject>(nullptr, *Object))) { return false; }
-				Unloaded.Add(Path);
 			}
 			return true;
 		}
