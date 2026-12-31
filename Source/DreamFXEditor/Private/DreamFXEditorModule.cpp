@@ -2,6 +2,7 @@
 
 #include "Bridge/DreamFXBridgeService.h"
 #include "DreamFXModule.h"
+#include "Native/DreamFXReviewMirror.h"
 #include "Schema/DreamFXModuleLibraryCache.h"
 #include "UI/DreamFXGeneratedAssetGuard.h"
 #include "UI/DreamFXMenus.h"
@@ -54,6 +55,7 @@ void FDreamFXEditorModule::StartupModule()
 		UE::DreamFX::Editor::FDreamFXMenus::Register();
 		UE::DreamFX::Editor::FBridgeService::Register();
 		UE::DreamFX::Editor::FPullOnSave::Register();
+		UE::DreamFX::Editor::RegisterReviewMirror();
 	}
 
 	// The log line in every process; the notice with its Migrate button only where somebody can click it.
@@ -69,6 +71,7 @@ void FDreamFXEditorModule::ShutdownModule()
 
 	if (bInteractiveSurfaceEnabled)
 	{
+		UE::DreamFX::Editor::UnregisterReviewMirror();
 		UE::DreamFX::Editor::FPullOnSave::Unregister();
 		UE::DreamFX::Editor::FBridgeService::Unregister();
 		UE::DreamFX::Editor::FDreamFXMenus::Unregister();
