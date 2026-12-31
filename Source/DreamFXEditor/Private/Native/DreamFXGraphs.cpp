@@ -285,6 +285,74 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		if (!bOutline) { Result->SetObjectField(TEXT("graph"), Semantic); }
 	}
 
+	// Include unsupported non-default authoring state in the revision without exporting raw
+	// object text, machine paths or executable upgrade code. It is never an import format.
+	static FString GuardDigest(const FProperty& Property, const void* Address)
+	{
+		FString Text;
+		const auto* Array = CastField<FArrayProperty>(&Property);
+		const auto* Object = Array ? CastField<FObjectPropertyBase>(Array->Inner) : nullptr;
+		if (Object && Property.HasAnyPropertyFlags(CPF_ContainsInstancedReference | CPF_InstancedReference))
+		{
+			FScriptArrayHelper Items(Array, Address);
+			for (int32 I = 0; I < Items.Num(); ++I)
+			{
+				const UObject* Item = Object->GetObjectPropertyValue(Items.GetRawPtr(I));
+				if (!Item) { Text += TEXT("null|"); continue; }
+				Text += Item->GetClass()->GetPathName() + TEXT("{");
+				for (TFieldIterator<FProperty> Setting(Item->GetClass()); Setting; ++Setting)
+				{
+					if (!Setting->HasAnyPropertyFlags(CPF_Edit) || Setting->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated)) { continue; }
+					for (int32 Index = 0; Index < Setting->ArrayDim; ++Index)
+					{
+						FString Value;
+						Setting->ExportTextItem_Direct(Value, Setting->ContainerPtrToValuePtr<void>(Item, Index), nullptr, nullptr, PPF_None);
+						Text += Setting->GetName() + FString::Printf(TEXT("[%d]=%d:"), Index, Value.Len()) + Value;
+					}
+				}
+				Text += TEXT("}");
+			}
+		}
+		else { Property.ExportTextItem_Direct(Text, Address, nullptr, nullptr, PPF_None); }
+		const FTCHARToUTF8 Utf8(*Text);
+		return FSHA1::HashBuffer(Utf8.Get(), Utf8.Length()).ToString();
+	}
+
+	static void GuardSettings(const UNiagaraScript& Script, const UScriptStruct& Version,
+		const FVersionedNiagaraScriptData& Data, const FObject& Semantic, FReadContext& Context)
+	{
+		const FObject Blocked = MakeShared<FJsonObject>();
+		const UObject* Default = Script.GetClass()->GetDefaultObject();
+		const FVersionedNiagaraScriptData VersionDefault;
+		auto InspectFields = [&](const UStruct* Schema, const void* Owner, const void* Baseline, bool bVersion)
+		{
+			for (TFieldIterator<FProperty> It(Schema); It; ++It)
+			{
+				if (It->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated | CPF_SkipSerialization)
+					|| It->GetName().EndsWith(TEXT("_DEPRECATED"))) { continue; }
+				const bool bUpgrade = bVersion && (It->GetFName() == TEXT("UpdateScriptExecution")
+					|| It->GetFName() == TEXT("PythonUpdateScript") || It->GetFName() == TEXT("ScriptAsset")
+					|| It->GetFName() == TEXT("UpdateUtilityClass"));
+				if (!It->HasAnyPropertyFlags(CPF_Edit) && !bUpgrade) { continue; }
+				if (bVersion && Include(**It)) { continue; }
+				if (!bVersion && (It->GetFName() == TEXT("Usage") || It->GetFName() == TEXT("VersionData"))) { continue; }
+				for (int32 Index = 0; Index < It->ArrayDim; ++Index)
+				{
+					if (It->Identical_InContainer(Owner, Baseline, Index)) { continue; }
+					FString Name = (bVersion ? TEXT("settings.") : TEXT("script.")) + It->GetName();
+					if (It->ArrayDim > 1) { Name += FString::Printf(TEXT("[%d]"), Index); }
+					const void* Address = bVersion ? It->ContainerPtrToValuePtr<void>(Owner, Index)
+						: It->ContainerPtrToValuePtr<void>(&Script, Index);
+					Blocked->SetStringField(Name, GuardDigest(**It, Address));
+					Context.Gap(Name + TEXT(" is non-default and cannot be restored. Keep the original script."));
+				}
+			}
+		};
+		InspectFields(Script.GetClass(), &Script, Default, false);
+		InspectFields(&Version, &Data, &VersionDefault, true);
+		if (Blocked->Values.Num()) { Semantic->SetObjectField(TEXT("unrepresented"), Blocked); }
+	}
+
 	bool Inspect(UNiagaraScript& Script, const FString& Owner, FReadContext& Context,
 		const FObject& Result, FString& Error, bool bOutline, bool bLayout)
 	{
@@ -301,27 +369,16 @@ namespace UE::DreamFX::Editor::ScratchGraphs
 		if (Owner.StartsWith(TEXT("parent:"))) { Context.Gap(TEXT("inherited scripts need the original emitter parent")); }
 		if (!UNiagaraScript::IsStandaloneScript(Script.GetUsage())) { Context.Gap(TEXT("not a standalone script usage")); }
 		if (Script.IsVersioningEnabled()) { Context.Gap(TEXT("only the exposed version was read, keep the version history")); }
-		const auto HasUtility = [&](FName Name)
-		{
-			const auto* Utility = FindFProperty<FClassProperty>(Schema, Name);
-			return Utility && Utility->GetObjectPropertyValue_InContainer(Data) != nullptr;
-		};
 		for (const FParameterDefinitionsSubscription& Subscription : Data->ParameterDefinitionsSubscriptions)
 		{
 			if (!Subscription.Definitions) { Context.Gap(TEXT("missing parameter definitions asset")); }
-		}
-		if (Data->bUsePythonScriptConversion
-			|| !Data->PythonConversionScript.IsEmpty() || !Data->PythonUpdateScript.IsEmpty()
-			|| !Data->ScriptAsset.FilePath.IsEmpty() || !Data->ConversionScriptAsset.FilePath.IsEmpty()
-			|| HasUtility(TEXT("ConversionUtility")) || HasUtility(TEXT("UpdateUtilityClass")))
-		{
-			Context.Gap(TEXT("upgrade scripts require the original script"));
 		}
 		if (!Script.IsVersioningEnabled()) { Bind(Context, Data->Version.VersionGuid, TEXT("@version")); }
 		const FObject Semantic = MakeShared<FJsonObject>();
 		Semantic->SetNumberField(TEXT("schema"), 1);
 		Semantic->SetStringField(TEXT("usage"), Usage);
 		Semantic->SetObjectField(TEXT("settings"), Context.Fields(*Schema, Data));
+		GuardSettings(Script, *Schema, *Data, Semantic, Context);
 		Result->SetStringField(TEXT("owner"), Owner);
 		Result->SetStringField(TEXT("name"), Script.GetName());
 		Result->SetStringField(TEXT("usage"), Usage);

@@ -26,6 +26,8 @@
 #include "NiagaraScript.h"
 #include "NiagaraScriptSource.h"
 #include "NiagaraScriptVariable.h"
+#include "NiagaraValidationRule.h"
+#include "UObject/UnrealType.h"
 #include "NiagaraSystem.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/GCObjectScopeGuard.h"
@@ -606,6 +608,81 @@ bool FDreamFXGraphConsumer::RunTest(const FString& Parameters)
 	if (!RunGraphAction(Request, Rebuilt, Error)) { AddError(Error); return false; }
 	TestEqual(TEXT("consumer source stable"), Rebuilt->GetStringField(TEXT("source")), Export->GetStringField(TEXT("source")));
 	TestFalse(TEXT("no aliases outside graph action"), UsesGraphScripts());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXGraphScriptFields,
+	"DreamFX.Native.Graphs.NonDefaultScriptFields",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FDreamFXGraphScriptFields::RunTest(const FString& Parameters)
+{
+	using namespace UE::DreamFX::Editor;
+	auto Fixture = []()
+	{
+		auto* Script = NewObject<UNiagaraScript>();
+		auto* Graph = ScratchTests::NewGraph(*Script);
+		FGraphNodeCreator<UNiagaraNodeInput> Start(*Graph);
+		auto* In = Start.CreateNode();
+		In->Usage = ENiagaraInputNodeUsage::Parameter;
+		In->Input = FNiagaraVariable(FNiagaraTypeDefinition::GetParameterMapDef(), TEXT("MapIn"));
+		Start.Finalize();
+		FGraphNodeCreator<UNiagaraNodeOutput> End(*Graph);
+		auto* Out = End.CreateNode();
+		Out->SetUsage(ENiagaraScriptUsage::Module);
+		Out->Outputs.Emplace(FNiagaraTypeDefinition::GetParameterMapDef(), FName(TEXT("Output")));
+		End.Finalize();
+		In->GetOutputPin(0)->MakeLinkTo(Out->GetInputPin(0));
+		Graph->NotifyGraphChanged();
+		return Script;
+	};
+	auto* Original = Fixture();
+	FGCObjectScopeGuard Guard(Original);
+	auto* Existing = Fixture();
+	FGCObjectScopeGuard ExistingGuard(Existing);
+	FString Error;
+	const auto Baseline = MakeShared<FJsonObject>();
+	if (!ReadScriptGraph(*Original, TEXT("system"), Baseline, Error)
+		|| !CompareMaterializedScript(*Original, *Existing, Error)) { AddError(Error); return false; }
+	const FString Revision = Baseline->GetStringField(TEXT("revision"));
+	auto Check = [&](const FString& Field)
+	{
+		const auto Result = MakeShared<FJsonObject>();
+		if (!ReadScriptGraph(*Original, TEXT("system"), Result, Error)) { AddError(Error); return FString(); }
+		TestFalse(Field + TEXT(" blocks restore"), Result->GetBoolField(TEXT("canRestore")));
+		TestTrue(Field + TEXT(" changes revision"), Result->GetStringField(TEXT("revision")) != Revision);
+		TestTrue(Field + TEXT(" reported in gaps"), Result->GetArrayField(TEXT("gaps")).ContainsByPredicate(
+			[&](const auto& Gap) { return Gap->AsString().Contains(Field); }));
+		TestFalse(Field + TEXT(" blocks extraction reuse"), CompareMaterializedScript(*Original, *Existing, Error));
+		TestTrue(Field + TEXT(" identified in comparison"), Error.Contains(Field));
+		TestFalse(Field + TEXT(" blocks fresh restoration"), RestoreScriptGraph(*NewObject<UNiagaraScript>(), Result, Error));
+		return Result->GetStringField(TEXT("revision"));
+	};
+
+	UClass* RuleClass = FindObject<UClass>(nullptr, TEXT("/Script/NiagaraEditor.NiagaraValidationRule_NoWarmupTime"));
+	if (!RuleClass || !RuleClass->IsChildOf(UNiagaraValidationRule::StaticClass()))
+	{
+		AddError(TEXT("Missing installed validation rule."));
+		return false;
+	}
+	auto* Rule = NewObject<UNiagaraValidationRule>(Original, RuleClass);
+	Original->ValidationRules.Add(Rule);
+	const FString RuleRevision = Check(TEXT("ValidationRules"));
+	const auto* Severity = FindFProperty<FEnumProperty>(RuleClass, TEXT("Severity"));
+	if (!Severity) { AddError(TEXT("Missing severity field.")); return false; }
+	Severity->GetUnderlyingProperty()->SetIntPropertyValue(Severity->ContainerPtrToValuePtr<void>(Rule),
+		static_cast<int64>(ENiagaraValidationSeverity::Warning));
+	TestTrue(TEXT("rule contents affect revision"), Check(TEXT("ValidationRules")) != RuleRevision);
+	Original->ValidationRules.Reset();
+	const auto* Movie = FindFProperty<FStructProperty>(Original->GetClass(), TEXT("PreviewMoviePath"));
+	if (!Movie || Movie->Struct->GetFName() != TEXT("SoftObjectPath")) { AddError(TEXT("No preview movie path.")); return false; }
+	auto* Path = Movie->ContainerPtrToValuePtr<FSoftObjectPath>(Original);
+	*Path = FSoftObjectPath(TEXT("/Game/Movies/First.First"));
+	const FString First = Check(TEXT("PreviewMoviePath"));
+	*Path = FSoftObjectPath(TEXT("/Game/Movies/Second.Second"));
+	TestTrue(TEXT("movie change affects revision"), Check(TEXT("PreviewMoviePath")) != First);
+	Path->Reset();
+	if (!CompareMaterializedScript(*Original, *Existing, Error)) { AddError(Error); return false; }
 	return true;
 }
 

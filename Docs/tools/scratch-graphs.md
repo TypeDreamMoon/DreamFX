@@ -206,3 +206,14 @@ Niagara can substitute another type.
 With `layout: true`, standalone comment boxes travel in `comments` alongside
 the per-node layout. Bounds, text and style are restored outside the semantic
 graph. Moving a note or changing its type size leaves graph revisions unchanged.
+
+## Script-level gaps
+
+Inspection compares editable script properties to the class default object as
+well as checking version settings. A non-default property outside the supported
+schema, including validation rules and preview movies, blocks restoration and
+reuse of an old extraction. Only a digest of that unrepresented value enters
+the review document. For validation rules the digest includes the rule class
+and its editable settings. No rule instance, preview file or upgrade code is
+created from the digest. `DreamFX.Native.Graphs.NonDefaultScriptFields` covers
+an installed validation rule, a severity change, two movie paths and recovery.
