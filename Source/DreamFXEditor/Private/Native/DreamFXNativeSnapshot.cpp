@@ -7,6 +7,7 @@
 #include "Misc/Paths.h"
 #include "Misc/SecureHash.h"
 #include "NiagaraDataInterface.h"
+#include "NiagaraEditorDataBase.h"
 #include "NiagaraEffectType.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraEmitterHandle.h"
@@ -16,6 +17,7 @@
 #include "NiagaraRendererProperties.h"
 #include "NiagaraScript.h"
 #include "NiagaraScriptSource.h"
+#include "NiagaraScriptVariable.h"
 #include "NiagaraSimulationStageBase.h"
 #include "NiagaraSystem.h"
 #include "Serialization/JsonSerializer.h"
@@ -46,15 +48,40 @@ namespace UE::DreamFX::Editor::NativeScopes
 		return Name.Replace(TEXT("%"), TEXT("%25")).Replace(TEXT("/"), TEXT("%2F"));
 	}
 
+	// A save serializes both the package-wide map and per-object maps, including
+	// owners not reached by the stack walk. Sort the length-framed records so
+	// map insertion order is irrelevant. Do not expose artists' notes in JSON.
+	static FString PackageMetadata(const FMetaData& Metadata)
+	{
+		TArray<FString> Records;
+		auto Append = [&](const FString& Owner, const TMap<FName, FString>& Map)
+		{
+			for (const auto& Pair : Map)
+			{
+				const FString Key = Pair.Key.ToString();
+				Records.Add(FString::FromInt(Owner.Len()) + TEXT(":") + Owner
+					+ FString::FromInt(Key.Len()) + TEXT(":") + Key
+					+ FString::FromInt(Pair.Value.Len()) + TEXT(":") + Pair.Value);
+			}
+		};
+		Append(TEXT("root"), Metadata.RootMetaDataMap);
+		for (const auto& Pair : Metadata.ObjectMetaDataMap)
+		{
+			Append(TEXT("object:") + Pair.Key.ToString(), Pair.Value);
+		}
+		Records.Sort([](const FString& A, const FString& B) { return A.Compare(B, ESearchCase::CaseSensitive) < 0; });
+		return Digest(FString::Join(Records, TEXT("")));
+	}
+
 	// No schema probing, view models, exporting scripts or normalizing node identity.
 	// Include the complete value even when only a short heading will be shown.
-	static FObject Properties(const void* Address, const UStruct* Type)
+	static FObject Properties(const void* Address, const UStruct* Type, bool bPersistentEditorState = false)
 	{
 		FObject Fields = MakeShared<FJsonObject>();
 		for (TFieldIterator<FProperty> It(Type); It; ++It)
 		{
-			if (!It->HasAnyPropertyFlags(CPF_Edit) ||
-				It->HasAnyPropertyFlags(CPF_Transient | CPF_DuplicateTransient | CPF_Deprecated))
+			if ((!bPersistentEditorState && (!It->HasAnyPropertyFlags(CPF_Edit) || It->HasAnyPropertyFlags(CPF_DuplicateTransient)))
+				|| It->HasAnyPropertyFlags(CPF_Transient | CPF_SkipSerialization | CPF_Deprecated))
 			{
 				continue;
 			}
@@ -416,6 +443,7 @@ namespace UE::DreamFX::Editor::NativeScopes
 		}
 		if (bManaged) { Source = FProvenance::DescribeSourceLocation(Provenance); }
 		FReader Reader(*this);
+		Reader.State += PackageMetadata(Package->GetMetaData());
 		Reader.Observe(System);
 		Reader.Observe(System->GetEffectType());
 		Reader.Add(TEXT("system"), TEXT("system"), System->GetName());
@@ -437,6 +465,14 @@ namespace UE::DreamFX::Editor::NativeScopes
 		Inner.Sort([](const UObject& A, const UObject& B) { return A.GetPathName() < B.GetPathName(); });
 		for (UObject* Object : Inner)
 		{
+			// The editor's playback range, folders, stack notes, parameter metadata
+			// and overview graph contain saved fields without CPF_Edit.
+			if (Object->IsA<UNiagaraEditorDataBase>() || Object->IsA<UNiagaraEditorParametersAdapterBase>()
+				|| Object->IsA<UNiagaraScriptVariable>() || Object->GetTypedOuter<UNiagaraEditorDataBase>()
+				|| Object->GetTypedOuter<UNiagaraEditorParametersAdapterBase>())
+			{
+				Reader.State += Digest(Object->GetPathName()) + Digest(Compact(Properties(Object, Object->GetClass(), true)));
+			}
 			if (const UNiagaraDataInterface* Interface = Cast<UNiagaraDataInterface>(Object))
 			{
 				Reader.State += Interface->GetPathName() + Compact(Properties(Interface, Interface->GetClass()));

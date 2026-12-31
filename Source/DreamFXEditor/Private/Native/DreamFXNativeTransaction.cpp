@@ -165,6 +165,17 @@ namespace UE::DreamFX::Editor::NativeScopes
 				return false;
 			}
 			TransactionId = GUndo->GetContext().TransactionId;
+			// Editor checks and BeginTransaction can dispatch callbacks. Compare
+			// again before the first Modify, while we still own no changes.
+			FSnapshot Ready;
+			Ready.Capture(*System);
+			if (Ready.Stamp != Snapshot.Stamp)
+			{
+				Transaction.Cancel();
+				Result->SetBoolField(TEXT("dirty"), Package->IsDirty());
+				Error = TEXT("The package changed while starting the transaction. Inspect unsaved changes.");
+				return false;
+			}
 			TArray<UNiagaraScript*> Written;
 			bool bOK = TransactionId.IsValid();
 			for (UNiagaraScript* Script : Scripts)
@@ -262,11 +273,18 @@ namespace UE::DreamFX::Editor::NativeScopes
 			return false;
 		}
 		Result->SetStringField(TEXT("backupManifest"), Backup.Directory / TEXT("manifest.json"));
+		if (!CheckEditor(Snapshot, Editor, Error) || Editor != Record->Editor)
+		{
+			if (Error.IsEmpty()) { Error = TEXT("The asset editor changed during backup."); }
+			return false;
+		}
+		// This must be the last observation after all editor preflight calls.
 		FSnapshot BeforeSave;
 		BeforeSave.Capture(*Snapshot.System);
-		if (BeforeSave.Stamp != Snapshot.Stamp || !CheckEditor(BeforeSave, Editor, Error) || Editor != Record->Editor)
+		if (BeforeSave.Revision(Entry.Path) != Record->Revision)
 		{
-			if (Error.IsEmpty()) { Error = TEXT("The asset changed during backup. Inspect the pending edit."); }
+			Result->SetBoolField(TEXT("dirty"), BeforeSave.bDirty);
+			Error = TEXT("The package changed during backup. Inspect unsaved changes.");
 			return false;
 		}
 		TArray<FString> Issues;

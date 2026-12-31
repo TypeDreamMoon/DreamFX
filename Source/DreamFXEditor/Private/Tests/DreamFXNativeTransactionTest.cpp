@@ -15,6 +15,8 @@
 #include "Native/DreamFXNativeScopes.h"
 #include "Native/DreamFXNativeSnapshot.h"
 #include "NiagaraSystem.h"
+#include "NiagaraSystemEditorData.h"
+#include "UObject/MetaData.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 
@@ -115,6 +117,42 @@ bool FDreamFXNativeTransactionTest::RunTest(const FString& Parameters)
 	Request->SetStringField(TEXT("revision"), Read->GetStringField(TEXT("revision")));
 	TestFalse(TEXT("pre-apply revision rejected"), RunNativeScope(Request, MakeShared<FJsonObject>(), Error));
 	Request->SetStringField(TEXT("revision"), Applied->GetStringField(TEXT("revision")));
+	// The native edit has already dirtied the package. A second dirty flag alone
+	// cannot tell us whether this save would include somebody else's work.
+	auto RejectSave = [&](const TCHAR* Label)
+	{
+		Package->MarkPackageDirty();
+		const FObject Refused = MakeShared<FJsonObject>();
+		if (!TestFalse(Label, RunNativeScope(Request, Refused, Error))) { return false; }
+		return TestTrue(TEXT("stale request fails before backup"), Error.Contains(TEXT("pending native transaction"))
+				&& !Refused->HasField(TEXT("recoveryDirectory")) && !Refused->GetBoolField(TEXT("saved")))
+			&& TestTrue(TEXT("unsaved changes kept"), Package->IsDirty() && Refused->GetBoolField(TEXT("dirty")))
+			&& TestTrue(TEXT("disk unchanged"), FMD5Hash::HashFile(*File) == Original);
+	};
+	FMetaData& Metadata = Package->GetMetaData();
+	Metadata.SetValue(System.Get(), TEXT("Artist.Note"), TEXT("draft"));
+	if (!RejectSave(TEXT("refuse unrelated object metadata added after apply"))) { return false; }
+	TestEqual(TEXT("artist note remains in memory"), Metadata.GetValue(System.Get(), TEXT("Artist.Note")), FString(TEXT("draft")));
+	// Only this test fixture restores its previous contents, leaving the native
+	// transaction pending for each independent failure and the final retry.
+	Metadata.RemoveValue(System.Get(), TEXT("Artist.Note"));
+	Metadata.RootMetaDataMap.Add(TEXT("Artist.RootNote"), TEXT("unsaved root"));
+	if (!RejectSave(TEXT("refuse unrelated package metadata"))) { return false; }
+	TestEqual(TEXT("root note preserved"), Metadata.RootMetaDataMap.FindRef(TEXT("Artist.RootNote")), FString(TEXT("unsaved root")));
+	Metadata.RootMetaDataMap.Remove(TEXT("Artist.RootNote"));
+	UNiagaraSystemEditorData* EditorData = Cast<UNiagaraSystemEditorData>(System->GetEditorData());
+	if (!TestNotNull(TEXT("local system editor data"), EditorData)
+		|| !TestTrue(TEXT("fixture owns its editor state"), EditorData->IsIn(System.Get()))) { return false; }
+	Metadata.SetValue(EditorData, TEXT("Artist.Note"), TEXT("child draft"));
+	if (!RejectSave(TEXT("refuse unrelated subobject metadata"))) { return false; }
+	TestEqual(TEXT("child note preserved"), Metadata.GetValue(EditorData, TEXT("Artist.Note")), FString(TEXT("child draft")));
+	Metadata.RemoveValue(EditorData, TEXT("Artist.Note"));
+	const TRange<float> Range = EditorData->GetPlaybackRange();
+	const float End = Range.GetUpperBoundValue() + 10.0f;
+	EditorData->SetPlaybackRange(TRange<float>(Range.GetLowerBoundValue(), End));
+	if (!RejectSave(TEXT("refuse unreviewed editor playback change"))) { return false; }
+	TestEqual(TEXT("playback edit preserved"), EditorData->GetPlaybackRange().GetUpperBoundValue(), End);
+	EditorData->SetPlaybackRange(Range);
 	if (!TestTrue(TEXT("set test file read-only"), FPlatformFileManager::Get().GetPlatformFile().SetReadOnly(*File, true))) { return false; }
 	TestFalse(TEXT("read-only save refused"), RunNativeScope(Request, MakeShared<FJsonObject>(), Error));
 	TestTrue(TEXT("failure preserves disk and memory"), FMD5Hash::HashFile(*File) == Original && Package->IsDirty());

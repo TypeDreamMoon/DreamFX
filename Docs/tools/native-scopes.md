@@ -96,8 +96,12 @@ After an explicit native apply, request `saveSelected` with the same `asset` and
 `scope`, the **post-apply** `revision`, and `selected` containing that single
 **asset object path**. No selection, an empty array or more than one item fails.
 The save checks the pending operation in this editor session, the same asset
-editor, current package contents and other recorded state. A different edit
-requires manual review. There is no save-all fallback.
+editor, current package contents and other recorded state. This includes
+package-level metadata, per-object metadata and the persistent fields of
+Niagara editor objects such as playback range and stack notes. An artist's
+edit after apply can change the revision even when the package was already
+dirty. A stale save is refused before creating an archive and preserves the
+unsaved work. Review the current asset in Niagara. There is no save-all fallback.
 
 A verified original is placed in the [recovery archive](recovery.md) before
 saving. The response includes `backupManifest`, `recoveryDirectory`, `saved`,
