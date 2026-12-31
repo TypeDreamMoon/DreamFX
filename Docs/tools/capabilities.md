@@ -79,6 +79,10 @@ the inventory scope. No row counts toward automation or release coverage.
 | 5.8.4 source | Basic and batch exports, direct graph declarations and selected direct graph exports present. |
 | 5.9.0 installed | Basic external edit exports present. Optional direct HLSL and batch exports absent. |
 
+For the separate editor probes and limits of each release, see
+[engine checks](../generation/engines.md). The inventory remains an offline record
+even when that installation also ran a successful editor test.
+
 For each build record the plugin commit and local changes, sample version, runtime report,
 number of executed cases, failures and skips with reasons, and the matching logs and frames.
 Keep installation checks, link success, editing, rendering and target-device results separate.
