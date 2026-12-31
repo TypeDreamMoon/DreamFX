@@ -22,8 +22,8 @@
 
     Exit code 0 means all selected checks passed. Anything else is the first failing step's code.
 
-    Use a closed, dedicated host. Both system generation and automation can save packages.
-    Offline writers reject a busy project and serialize access by resolved host directory.
+    Use a closed, dedicated host. Offline writers reject a busy project and take an
+    exclusive lock derived from the resolved project directory.
 
 .EXAMPLE
     ./ci.ps1
