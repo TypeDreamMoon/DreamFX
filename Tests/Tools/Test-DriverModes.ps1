@@ -1,0 +1,101 @@
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$driver = Join-Path $repo '.skill/dfx.ps1'
+$fixture = Join-Path $repo ('.tmp/Driver fixture ' + [guid]::NewGuid().ToString('N'))
+$uproject = Join-Path $fixture 'Host.uproject'
+$otherProject = Join-Path $fixture 'Other/Host.uproject'
+$source = Join-Path $fixture 'Particle smoke.dfs'
+$editor = Join-Path $fixture 'Engine/Binaries/Win64/UnrealEditor-Cmd.exe'
+$common = @{ Project = $uproject; Engine = $fixture }
+
+function Assert-Check([bool]$Check, [string]$Message) {
+    if (!$Check) { throw $Message }
+}
+
+# Run the real driver with an inert directory in place of an executable. Even if
+# alias resolution breaks, this test can never start a real project.
+function Get-CimInstance {
+    [CmdletBinding()]
+    param($ClassName, $Filter)
+    $state.running
+}
+function Invoke-FixtureEditor {
+    $state.calls++
+    $state.arguments = $args
+    $log = ($args -like '-abslog=*').Substring(8)
+    if ($state.lines) { Set-Content -LiteralPath $log -Value $state.lines -Encoding utf8 }
+    $global:LASTEXITCODE = $state.exit
+}
+function Test-Invocation([string[]]$Options, [int]$ExpectedExit = 0, [string]$ErrorText) {
+    $state.calls = 0
+    $failure = $null
+    $parameters = @{ Command = $Options[0] }
+    for ($i = 1; $i -lt $Options.Count; $i++) {
+        $token = $Options[$i]
+        if (!$token.StartsWith('-')) { $parameters.Target = $token }
+        elseif ($token -in '-AllowLossyRebuild','-Out') { $parameters[$token.Substring(1)] = $Options[++$i] }
+        else { $parameters[$token.Substring(1)] = $true }
+    }
+    try {
+        $null = & $driver @parameters @common 6>&1 3>&1
+        $code = $LASTEXITCODE
+    } catch { $failure = $_.Exception.Message }
+    if ($ErrorText) {
+        Assert-Check ($failure -match $ErrorText) "Expected '$ErrorText' for $Options, got '$failure'"
+    } else {
+        Assert-Check (!$failure -and $code -eq $ExpectedExit) "Unexpected exit $code for $Options. $failure"
+    }
+}
+
+$state = @{ exit = 0; lines = @(); running = @() }
+$null = New-Item -ItemType Directory -Path $fixture
+try {
+    foreach ($dir in $editor, (Join-Path $fixture 'Saved/Logs'), (Split-Path -Parent $otherProject)) {
+        $null = New-Item -ItemType Directory -Path $dir -Force
+    }
+    foreach ($file in $uproject, $otherProject, $source) { Set-Content -LiteralPath $file -Value '{}' -Encoding utf8 }
+    Set-Alias -Name $editor -Value Invoke-FixtureEditor
+    $strict = @('build', $source, '-StrictGpu')
+    foreach ($options in @(
+        @('build','-All'), @('info'), @('verify',$source), @('build','script.dfm'), @('build','missing.dfs'),
+        @('build',$source,'-Preview'), @('build',$source,'-Incremental'), @('build',$source,'-CleanNew'),
+        @('build',$source,'-Force','-AllowLossyRebuild',('a' * 40))
+    )) {
+        Test-Invocation ($options + '-StrictGpu') -ErrorText 'StrictGpu'
+        Assert-Check ($state.calls -eq 0) "Invalid options reached the editor ($options)"
+    }
+
+    $state.running = @{CommandLine = 'UnrealEditor.exe -Project="' + $uproject.Replace('\','/') + '"'}
+    Test-Invocation $strict -ErrorText 'Close this project'
+    Assert-Check ($state.calls -eq 0) 'The open project was launched'
+    $state.running = @{CommandLine = 'UnrealEditor.exe'}
+    Test-Invocation $strict -ErrorText 'Close this project'
+    $state.running = @{CommandLine = 'UnrealEditor.exe "' + $otherProject + '"'}
+    $complete = 'Commandlet DreamFXStrictGpuBuildCommandlet_0 finished execution (result 0)'
+    $ordinary = $complete.Replace('StrictGpuBuild','SafeBuild')
+    $passed = 'LogDreamFX: Display: DreamFXValidation {"rhi":"D3D12","strictGpu":true,"succeeded":true,"shaderMap":"Passed"}'
+    $state.lines = @($ordinary)
+    Test-Invocation @('build',$source)
+    Assert-Check ($state.arguments -contains '-run=DreamFXSafeBuild' -and $state.arguments -contains '-nullrhi') 'Ordinary build changed'
+    Test-Invocation $strict 1
+    $state.lines = @($complete)
+    Test-Invocation $strict -ErrorText 'Missing DreamFXValidation'
+    foreach ($bad in $passed.Replace('Passed','Failed'), $passed.Replace('true','"false"'), $passed.Replace('D3D12','Null')) {
+        $state.lines = @($passed, $bad, $complete)
+        Test-Invocation $strict -ErrorText 'did not confirm'
+    }
+    $state.lines = @($passed, $complete)
+    $state.exit = 7
+    Test-Invocation $strict 7
+    $state.exit = 0
+    Test-Invocation ($strict + @('-Force','-NoSave'))
+    Assert-Check ($state.calls -eq 1 -and $state.arguments -notcontains '-nullrhi') 'Strict mode must start one graphics worker'
+    foreach ($flag in '-run=DreamFXStrictGpuBuild',"-File=$source",'-StrictGpu','-Force','-NoSave','-d3d12','-AllowCommandletRendering','-RenderOffscreen') {
+        Assert-Check ($state.arguments -contains $flag) "Missing argument $flag"
+    }
+    Write-Output 'Driver modes passed.'
+} finally {
+    $relative = [IO.Path]::GetRelativePath($repo, (Resolve-Path -LiteralPath $fixture).ProviderPath)
+    if ($relative.Replace('\','/') -cnotmatch '^\.tmp/Driver fixture [a-f0-9]{32}$') { throw "Unexpected fixture path $relative" }
+    Remove-Item -LiteralPath $fixture -Recurse -Force
+}

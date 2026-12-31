@@ -90,6 +90,9 @@ param(
     # Bypass the provenance-hash skip. Without it an unchanged source reports "up to date".
     [switch]$Force,
 
+    # Require a current GPU ShaderMap for one .dfs on a D3D12 worker.
+    [switch]$StrictGpu,
+
     # Single .dfs build only, after a human reviewed DFX8018's report.
     [string]$AllowLossyRebuild,
 
@@ -247,6 +250,18 @@ if ($PSBoundParameters.ContainsKey('AllowLossyRebuild')) {
         $AllowLossyRebuild -notmatch '\A[0-9a-fA-F]{40}\z') {
         throw 'Use -AllowLossyRebuild <40-hex LossId> only with build <one.dfs> -Force. Incompatible with -All, -NoSave and -Incremental.'
     }
+}
+
+if ($StrictGpu) {
+    if ($Command -ne 'build' -or !$Target -or [IO.Path]::GetExtension($Target) -ine '.dfs') {
+        throw 'Use -StrictGpu only with build <one.dfs>.'
+    }
+    foreach ($key in $PSBoundParameters.Keys) {
+        if ($key -notin 'Command','Target','Project','Engine','StrictGpu','Force','NoSave','Raw') {
+            throw "Unexpected option -$key for build -StrictGpu."
+        }
+    }
+    if (!(Test-Path -LiteralPath $Target -PathType Leaf)) { throw "Expected one existing .dfs file for -StrictGpu." }
 }
 
 if ($Video -and ($CaptureOnly -or !($Preview -or $Command -in 'preview','visual-diff'))) {
@@ -510,8 +525,8 @@ if ($Command -eq 'index') {
 
 # An obsolete DLL cannot claim the reviewed build route. Never retry on its legacy -Force path.
 $buildMode = $Command -eq 'build'
-$entry = if ($buildMode) { '-run=DreamFXSafeBuild' } else { '-run=DreamFX' }
-$arguments = @($uproject, $entry)
+$entry = if ($StrictGpu) { 'DreamFXStrictGpuBuild' } elseif ($buildMode) { 'DreamFXSafeBuild' } else { 'DreamFX' }
+$arguments = @($uproject, "-run=$entry")
 
 # Read by FGraphSurgeon::Create, not by the commandlet, so it is not part of any one command.
 if ($ForceReflectionBackend) { $arguments += '-DreamFXForceReflectionBackend' }
@@ -523,6 +538,7 @@ switch ($Command) {
             $arguments += "-File=$((Resolve-Path -LiteralPath $Target).Path)"
         }
         if ($Force) { $arguments += '-Force' }
+        if ($StrictGpu) { $arguments += '-StrictGpu' }
         if ($Preview) { $arguments += '-ReportPreviewTarget' }
         if ($AllowLossyRebuild) { $arguments += "-AllowLossyRebuild=$AllowLossyRebuild" }
         if ($NoSave) { $arguments += '-NoSave' }
@@ -600,7 +616,12 @@ switch ($Command) {
     }
 }
 
-$arguments += @('-unattended', '-nopause', '-nosplash', '-nullrhi')
+$arguments += @('-unattended', '-nopause', '-nosplash')
+if ($StrictGpu) {
+    $arguments += @('-AllowCommandletRendering', '-RenderOffscreen', '-d3d12')
+} else {
+    $arguments += '-nullrhi'
+}
 
 # ---------------------------------------------------------------- snapshot for -CleanNew
 
@@ -629,6 +650,7 @@ $before = if ($trackAssets) { Get-AssetSnapshot -Root $projectRoot -RequireCompl
 # never turn a startup failure into a successful build.
 $engineLog = Join-Path $projectRoot ('Saved/Logs/DreamFX-' + [guid]::NewGuid().ToString('N') + '.log')
 $arguments += "-abslog=$engineLog"
+if ($StrictGpu) { Assert-DreamFXOffline -ProjectFile $uproject }
 $output = & $editorCmd @arguments 2>&1
 $exit = $LASTEXITCODE
 
@@ -636,9 +658,9 @@ $exit = $LASTEXITCODE
 # exit-3 anomaly after a clean shutdown. Keep the unique log for diagnosis.
 if (Test-Path -LiteralPath $engineLog) {
     $lines = @(Get-Content -LiteralPath $engineLog -Encoding utf8)
-    $resolvedExit = Get-DreamFXExitCode -ProcessExit $exit -LogLines $lines -RequireSafeBuild:$buildMode
-    if ($buildMode -and !($lines -match 'Commandlet DreamFXSafeBuildCommandlet_\d+ finished execution')) {
-        Write-Warning "Safe build did not finish. Check $engineLog and rebuild the DreamFX editor module if it predates this driver."
+    $resolvedExit = Get-DreamFXExitCode -ProcessExit $exit -LogLines $lines -Entry $entry
+    if ($buildMode -and !($lines -match ("Commandlet " + $entry + 'Commandlet_\d+ finished execution'))) {
+        Write-Warning "$entry did not finish. Check $engineLog and rebuild the DreamFX editor module if it predates this driver."
     }
     if ($resolvedExit -ne $exit) {
         Write-Host "dfx: process exit $exit, DreamFX result $resolvedExit from $engineLog" -ForegroundColor DarkYellow
@@ -704,6 +726,8 @@ else {
         }
     }
 }
+
+if ($StrictGpu -and $exit -eq 0) { Assert-DreamFXStrictGpuResult -LogLines $lines }
 
 # ---------------------------------------------------------------- asset report
 

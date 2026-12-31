@@ -1,12 +1,16 @@
 $ErrorActionPreference = 'Stop'
 # Shared driver decisions. The caller owns process launch and file deletion.
 function Get-DreamFXExitCode {
-    param([int]$ProcessExit, [string[]]$LogLines, [switch]$RequireSafeBuild)
+    param(
+        [int]$ProcessExit, [string[]]$LogLines, [switch]$RequireSafeBuild,
+        [ValidateSet('DreamFX', 'DreamFXSafeBuild', 'DreamFXStrictGpuBuild')] [string]$Entry = 'DreamFX'
+    )
 
-    $commandlet = if ($RequireSafeBuild) { 'DreamFXSafeBuildCommandlet' } else { 'DreamFXCommandlet' }
+    if ($RequireSafeBuild) { $Entry = 'DreamFXSafeBuild' }
+    $commandlet = $Entry + 'Commandlet'
     $reported = @($LogLines | Select-String -Pattern ("Commandlet " + $commandlet + '_\d+ finished execution \(result (-?\d+)\)'))
     if ($reported.Count -eq 0) {
-        if ($RequireSafeBuild -and $ProcessExit -eq 0) { return 1 }
+        if ($Entry -ne 'DreamFX' -and $ProcessExit -eq 0) { return 1 }
         return $ProcessExit
     }
     $result = [int]$reported[-1].Matches[0].Groups[1].Value
@@ -18,6 +22,40 @@ function Get-DreamFXExitCode {
     $fatal = @($LogLines | Where-Object { $_ -match 'Fatal error:|Unhandled Exception:|Assertion failed:' }).Count -gt 0
     if ($ProcessExit -eq 3 -and $cleanShutdown -and -not $fatal) { return 0 }
     return $ProcessExit
+}
+
+# Fail closed if a running Unreal process does not identify its project. Compare
+# resolved paths so independent test hosts can use identically named descriptors.
+function Assert-DreamFXOffline {
+    param([string]$ProjectFile)
+
+    if (!$IsWindows) { throw 'Checking active Unreal projects requires Windows.' }
+    $projectPath = (Resolve-Path -LiteralPath $ProjectFile).ProviderPath
+    foreach ($proc in Get-CimInstance Win32_Process -Filter "Name LIKE 'UnrealEditor%.exe'" -ErrorAction Stop) {
+        $projects = [regex]::Matches([string]$proc.CommandLine,
+            '(?i)(?:^|\s)(?:-Project=)?(?:"(?:-Project=)?([^"]+\.uproject)"|([^\s"]+\.uproject))(?=\s|$)')
+        $other = if ($projects.Count -eq 1) { $projects[0].Groups[1].Value + $projects[0].Groups[2].Value }
+        if (!$other -or ![IO.Path]::IsPathFullyQualified($other) -or
+            !(Test-Path -LiteralPath $other -PathType Leaf) -or
+            (Resolve-Path -LiteralPath $other).ProviderPath -eq $projectPath) {
+            throw 'Close this project and stop its Unreal commandlets first. An active Unreal process uses this project or could not be identified.'
+        }
+    }
+}
+
+function Assert-DreamFXStrictGpuResult {
+    param([string[]]$LogLines)
+
+    # Binding refresh can trigger a second compile. Only the final report counts.
+    $reports = @($LogLines | Select-String -Pattern 'LogDreamFX: Display: DreamFXValidation (.*)$')
+    if (!$reports.Count) { throw 'Missing DreamFXValidation in the strict GPU build log.' }
+    $report = $reports[-1].Matches[0].Groups[1].Value | ConvertFrom-Json -AsHashtable -NoEnumerate
+    if ($report -isnot [Collections.IDictionary] -or $report.strictGpu -isnot [bool] -or !$report.strictGpu -or
+        $report.succeeded -isnot [bool] -or !$report.succeeded -or
+        $report.rhi -isnot [string] -or $report.rhi -cne 'D3D12' -or
+        $report.shaderMap -isnot [string] -or $report.shaderMap -cne 'Passed') {
+        throw 'Strict GPU validation did not confirm a passing D3D12 ShaderMap.'
+    }
 }
 
 function Get-DreamFXAssetChanges {

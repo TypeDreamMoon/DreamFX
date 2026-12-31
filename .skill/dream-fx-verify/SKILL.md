@@ -45,6 +45,7 @@ has the measurements.
 | *(positional)* | the source file — absolute, or relative to the working directory |
 | `-All` | every source under every source root (`DreamSource/FX/` of the project and of each plugin, or a legacy `DFX/`) |
 | `-Force` | bypass the provenance-hash skip. Without it an unchanged file reports `up to date` and proves nothing |
+| `-StrictGpu` | require a passing D3D12 ShaderMap for one GPU system on a graphics worker. See [strict GPU builds](../../Docs/tools/strict-gpu-driver.md). A successful build does not verify rendered frames. |
 | `-Incremental` | build only the difference from the plan the asset's last build stored, falling back to a full rebuild when that plan cannot be trusted (the log line says which). Off by default, and **not for gates**: CI and `verify` want the full rebuild's answer. It is a local edit-loop flag — see [Docs/tools/incremental-builds.md](../../Docs/tools/incremental-builds.md) |
 | `-NoSave` | build in memory without writing packages — the right flag for checking that source is valid |
 | `-CleanNew` | delete the `.uasset` files this run wrote, **but only those git reports untracked**, then report the rest |
