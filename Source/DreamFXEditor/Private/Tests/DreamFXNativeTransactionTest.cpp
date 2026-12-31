@@ -17,6 +17,13 @@
 #include "Misc/ScopeExit.h"
 #include "Misc/SecureHash.h"
 #include "Native/DreamFXNativeScopes.h"
+#include "Native/DreamFXGraphs.h"
+#include "NiagaraEmitter.h"
+#include "NiagaraEmitterHandle.h"
+#include "NiagaraGraph.h"
+#include "NiagaraNodeAssignment.h"
+#include "NiagaraScriptSource.h"
+#include "UObject/UnrealType.h"
 #include "Native/DreamFXNativeSnapshot.h"
 #include "Native/DreamFXReviewMirror.h"
 #include "NiagaraSystem.h"
@@ -24,6 +31,46 @@
 #include "UObject/MetaData.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
+
+namespace UE::DreamFX::Editor::NativeReviewTests
+{
+	static bool CheckInvalidOwners(FAutomationTestBase& Test, UNiagaraSystem& System)
+	{
+		const auto* Source = Cast<UNiagaraScriptSource>(System.GetSystemSpawnScript()->GetLatestSource());
+		const auto* Data = System.GetEmitterHandles().Num() == 1 ? System.GetEmitterHandles()[0].GetEmitterData() : nullptr;
+		const auto* Emitter = Data ? Cast<UNiagaraScriptSource>(Data->GraphSource) : nullptr;
+		if (!Source || !Source->NodeGraph || !Emitter || !Emitter->NodeGraph) { return false; }
+		auto Check = [&](const UNiagaraGraph& Graph, const TCHAR* Expected)
+		{
+			const auto Result = MakeShared<FJsonObject>();
+			FString Error;
+			if (!SerializeGraph(Graph, Result, Error)) { Test.AddError(Error); return false; }
+			const auto& Gaps = Result->GetArrayField(TEXT("gaps"));
+			return Test.TestFalse(TEXT("stack is always review-only"), Result->GetBoolField(TEXT("canRestore")))
+				&& (Expected ? Gaps.ContainsByPredicate([&](const auto& Gap) { return Gap->AsString().Contains(Expected); })
+					: Gaps.IsEmpty());
+		};
+		bool bLink = false, bSetter = false;
+		for (UEdGraphNode* Node : Source->NodeGraph->Nodes)
+		{
+			if (!Node || Node->GetClass()->GetName() != TEXT("NiagaraNodeEmitter")) { continue; }
+			auto* Id = FindFProperty<FStructProperty>(Node->GetClass(), TEXT("EmitterHandleId"));
+			if (!Id || Id->Struct != TBaseStructure<FGuid>::Get()) { return false; }
+			TGuardValue<FGuid> Broken(*Id->ContainerPtrToValuePtr<FGuid>(Node), FGuid());
+			bLink = Check(*Source->NodeGraph, TEXT("missing system emitter handle"));
+			break;
+		}
+		for (UEdGraphNode* Node : Emitter->NodeGraph->Nodes)
+		{
+			auto* Assignment = Cast<UNiagaraNodeAssignment>(Node);
+			if (!Assignment) { continue; }
+			TGuardValue<TObjectPtr<UNiagaraScript>> Foreign(Assignment->FunctionScript, System.GetSystemSpawnScript());
+			bSetter = Check(*Emitter->NodeGraph, TEXT("generated script owner"));
+			break;
+		}
+		return bLink && bSetter && Check(*Source->NodeGraph, nullptr) && Check(*Emitter->NodeGraph, nullptr);
+	}
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFXNativeTransactionTest,
 	"DreamFX.Native.Scopes.Transaction",
@@ -82,6 +129,8 @@ bool FDreamFXNativeTransactionTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("system emitter link and generated setter are reviewable"),
 			Json.Contains(TEXT("emitterLink")) && Json.Contains(TEXT("generated:assignment/"))
 			&& Json.Contains(TEXT("Particles.Color")) && !Json.Contains(TEXT("unresolved:NiagaraScript")));
+		TestTrue(TEXT("detect dangling handles and foreign assignment scripts, then recover"),
+			NativeReviewTests::CheckInvalidOwners(*this, *System.Get()));
 		TestTrue(TEXT("stack review leaves the saved package alone"), !Package->IsDirty() && FMD5Hash::HashFile(*File) == Original);
 	}
 	const FObject Request = MakeShared<FJsonObject>();
