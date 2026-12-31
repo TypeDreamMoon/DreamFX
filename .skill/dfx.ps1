@@ -453,8 +453,10 @@ if ($Command -eq 'corpus') {
     # -stdout and -FullStdOutLogOutput are load-bearing: without them UnrealEditor-Cmd writes only to
     # the log file, this script reads an empty stream, and a run that failed looks exactly like a run
     # that passed. -TestExit is what makes the process leave once the queue drains.
+    # Earlier controllers print localized result tokens. Keep this worker's
+    # machine-readable lifecycle in English regardless of the desktop language.
     $corpusArguments = @(
-        $uproject,
+        $uproject, '-culture=en',
         "-ExecCmds=Automation RunTests $filter",
         '-TestExit=Automation Test Queue Empty',
         '-unattended', '-nopause', '-nosplash', '-nullrhi', '-NoLiveCoding',

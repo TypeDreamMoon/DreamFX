@@ -22,6 +22,15 @@ function Get-CimInstance {
 function Invoke-FixtureEditor {
     $state.calls++
     $state.arguments = $args
+    if ($args -like '-ExecCmds=Automation RunTests *') {
+        $global:LASTEXITCODE = $state.exit
+        'LogAutomationCommandLine: Display: Found 1 automation tests based on DreamFX'
+        'LogAutomationCommandLine: Display: DreamFX.Read'
+        'LogAutomationController: Display: Test Started. Name={Read} Path={DreamFX.Read}'
+        'LogAutomationController: Display: Test Completed. Result={Success} Name={Read} Path={DreamFX.Read}'
+        'LogAutomationCommandLine: Display: ...Automation Test Queue Empty 1 tests performed.'
+        return
+    }
     $log = ($args -like '-abslog=*').Substring(8)
     if ($state.lines) { Set-Content -LiteralPath $log -Value $state.lines -Encoding utf8 }
     if ($state.reply) {
@@ -103,8 +112,11 @@ try {
     $complete = 'Commandlet DreamFXStrictGpuBuildCommandlet_0 finished execution (result 0)'
     $ordinary = $complete.Replace('StrictGpuBuild','SafeBuild')
     $passed = 'LogDreamFX: Display: DreamFXValidation {"rhi":"D3D12","strictGpu":true,"succeeded":true,"shaderMap":"Passed"}'
+    Test-Invocation @('corpus','DreamFX')
+    Assert-Check ($state.arguments -contains '-culture=en') 'Localized automation controller would change result tokens'
     $state.lines = @($ordinary)
     Test-Invocation @('build',$source)
+    Assert-Check ($state.arguments -notcontains '-culture=en') 'Corpus culture leaked into normal builds'
     Assert-Check ($state.arguments -contains '-run=DreamFXSafeBuild' -and $state.arguments -contains '-nullrhi') 'Ordinary build changed'
     Test-Invocation $strict 1
     $state.lines = @($complete)
