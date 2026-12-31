@@ -128,7 +128,7 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 				Test.TestTrue(TEXT("language restored"), Restored && Caption(Restored.ToSharedRef()) == Before);
 				if (Index == 0)
 				{
-					if (!Click(TEXT("Review")) || !Click(TEXT("Capabilities"))) { return Fail(TEXT("review controls missing")); }
+					if (!Click(TEXT("Review")) || !Shown(TEXT("Capabilities")) || !Click(TEXT("Capabilities"))) { return Fail(TEXT("review controls missing")); }
 					const auto Details = StaticCastSharedPtr<SMultiLineEditableTextBox>(Find(Window, TEXT("CheckDetails"), true));
 					if (!Details) { return Fail(TEXT("missing capability report")); }
 					const FString Evidence = Details->GetText().ToString();
@@ -627,6 +627,9 @@ namespace UE::DreamFX::Editor::WorkbenchCapture
 			if (const auto Button = StaticCastSharedPtr<SButton>(Find(Window, Tag)))
 			{
 				Button->SimulateClick();
+				// The next simulated click can arrive in this same update. Resolve the side-panel
+				// visibility bindings before testing the new subtree.
+				if (Tag == TEXT("Review") || Tag == TEXT("CloseReview")) { Window->GetContent()->SlatePrepass(1.f); }
 				return true;
 			}
 			Test.AddError(TEXT("No button: ") + Tag.ToString());
